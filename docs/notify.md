@@ -62,4 +62,4 @@ cc-cluster notify rounds 6         # 槽位连续 6 轮检测无法连接后通�
 cc-cluster notify rm phone
 ```
 
-修改已有渠道的事件等设置，在网页的“系统”页进行；命令行中先 `notify rm` 再 `notify add`。
+修改已有渠道的事件等设置，在网页的“系统”页进行；命令行中先 `notify rm` 再 `notify add`。修改时地址与密钥留空表示不修改；更换地址时须重新填写密钥，已保存的密钥只用于原地址。

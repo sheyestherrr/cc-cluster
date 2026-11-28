@@ -70,6 +70,26 @@ func TestNotifierSettings(t *testing.T) {
 	if err := eng.UpdateNotifier(model.Notifier{ID: "hook", Kind: model.NotifyBark}); err == nil {
 		t.Error("更换类型而不给地址应被拒绝")
 	}
+	// 已保存的密钥只用于原地址：更换地址而不重新给出密钥时拒绝，渠道保持原样。
+	moved := "https://other.example.com/hook"
+	if err := eng.UpdateNotifier(model.Notifier{ID: "hook", Kind: model.NotifyWebhook, URL: moved}); err == nil || !strings.Contains(err.Error(), "重新填写密钥") {
+		t.Errorf("更换地址而不给密钥应被拒绝: %v", err)
+	}
+	cfg, _ = eng.NotifyConfig()
+	if got, _ := cfg.Target("hook"); got.URL != hookURL || got.Secret != hookSecret {
+		t.Errorf("被拒绝的修改不应生效: %+v", got)
+	}
+	// 地址原样重填不算更换；同时给出新的密钥时可以更换。
+	if err := eng.UpdateNotifier(model.Notifier{ID: "hook", Kind: model.NotifyWebhook, URL: hookURL}); err != nil {
+		t.Errorf("地址未变时密钥应保持原值: %v", err)
+	}
+	if err := eng.UpdateNotifier(model.Notifier{ID: "hook", Kind: model.NotifyWebhook, URL: moved, Secret: "new-token"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ = eng.NotifyConfig()
+	if got, _ := cfg.Target("hook"); got.URL != moved || got.Secret != "new-token" {
+		t.Errorf("同时给出地址与密钥时应一并更换: %+v", got)
+	}
 	if err := eng.UpdateNotifier(model.Notifier{ID: "none", Kind: model.NotifyWebhook, URL: hookURL}); err == nil {
 		t.Error("修改不存在的渠道应报错")
 	}

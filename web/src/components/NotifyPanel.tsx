@@ -58,6 +58,8 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
   // 修改且类型不变时，地址与密钥可以留空（保持原值）。
   const keep = !!editing && editing.kind === form.kind;
   const kept = keep ? "留空表示不修改" : undefined;
+  // 已保存的密钥只用于原地址：填写了新的地址时，密钥须重新填写。
+  const rekey = keep && !!editing?.has_secret && form.url.trim() !== "";
   const toggle = (event: string, on: boolean) => setForm({ ...form, events: on ? [...form.events, event] : form.events.filter((e) => e !== event) });
 
   const save = async () => {
@@ -110,8 +112,8 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
             <Input aria-label={fields.url.label} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required={!fields.url.optional && !keep} placeholder={kept ?? "https://…"} value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
           </Field>
           {fields.secret && (
-            <Field label={fields.secret.label} wide={!fields.chat} required={fields.secret.required && !keep} hint={fields.secret.hint}>
-              <Input aria-label={fields.secret.label} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required={fields.secret.required && !keep} placeholder={kept} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
+            <Field label={fields.secret.label} wide={!fields.chat} required={(fields.secret.required && !keep) || rekey} hint={fields.secret.hint}>
+              <Input aria-label={fields.secret.label} type="password" autoComplete="off" autoCapitalize="none" spellCheck={false} required={(fields.secret.required && !keep) || rekey} placeholder={rekey ? "更换地址时须重新填写" : kept} value={form.secret} onChange={(e) => setForm({ ...form, secret: e.target.value })} />
             </Field>
           )}
           {fields.chat && (

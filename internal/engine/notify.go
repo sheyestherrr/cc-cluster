@@ -50,6 +50,9 @@ func (e *Engine) AddNotifier(n model.Notifier) (err error) {
 
 // UpdateNotifier 修改一个已有的通知渠道。类型不变时，地址与密钥留空表示保持原值
 // （它们保存后不再显示，修改其他项时不必重新填写）。
+//
+// 已保存的密钥只用于保存它时的地址：更换地址而不重新给出密钥时拒绝。
+// 否则把地址改到别处再发送测试消息，就能取走已保存的密钥。
 func (e *Engine) UpdateNotifier(n model.Notifier) (err error) {
 	unlock, err := e.st.Lock()
 	if err != nil {
@@ -66,6 +69,9 @@ func (e *Engine) UpdateNotifier(n model.Notifier) (err error) {
 			continue
 		}
 		if old.Kind == n.Kind {
+			if n.URL != "" && n.URL != old.URL && n.Secret == "" && old.Secret != "" {
+				return fmt.Errorf("通知渠道 %s：更换地址时须重新填写密钥，已保存的密钥只用于原地址", n.ID)
+			}
 			if n.URL == "" {
 				n.URL = old.URL
 			}
