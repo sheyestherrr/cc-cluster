@@ -4,6 +4,36 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.5
+
+安全加固与缺陷修复。
+
+- **挂载的检查更严格**：符号链接按其实际指向的位置判断，指向主目录或数据目录的不能挂载；Docker socket 所在的目录、数据目录内的任何目录不能挂载。每次启动槽位时重新检查。已有的槽位若有不符合的挂载，启动时报错并指出路径，执行 `cc-cluster slot unmount <槽位> <路径>` 去掉后即可启动。
+- **网关的出口网络**须为 Docker 网络的名称，不再接受 `host`、`none` 与 `container:<名称>`。
+- **下载订阅**时不再跟随从 HTTPS 到 HTTP 的重定向。
+- **持续检测更稳定**：后台的持续检测、订阅刷新与流量采样中的一轮出错时只跳过该轮，不再使整个网页进程退出；原因记录在数据目录的 `web.log` 中。
+- 内存大小与 CPU 限额不再接受 `nan`、`inf` 与超出范围的数。
+- 断网原因须为单行文字，最长 200 个字符。
+- 保留 HOME 删除槽位后以相同名称重新登记，不再显示上一次的检测结果。
+- 操作记录较长时，总览页的“最近操作”不再变慢。
+
+升级：执行 `cc-cluster update`。镜像的内容与 v0.0.4 相同，无需更新镜像。
+
+---
+
+Security hardening and bug fixes.
+
+- **Stricter mount checks**: symbolic links are judged by where they actually point, so a link to the home directory or the data directory cannot be mounted; neither can a directory that contains the Docker socket, nor anything inside the data directory. Mounts are checked again every time a slot starts. If an existing slot has a mount that no longer passes, starting it fails with the offending path; remove it with `cc-cluster slot unmount <slot> <path>` and start again.
+- **A gateway's egress network** must be the name of a Docker network; `host`, `none` and `container:<name>` are no longer accepted.
+- **Subscription downloads** no longer follow a redirect from HTTPS to HTTP.
+- **More robust watching**: if one round of the background watch, subscription refresh or traffic sampling fails, only that round is skipped instead of the whole web process exiting; the cause is written to `web.log` in the data directory.
+- Memory sizes and CPU limits no longer accept `nan`, `inf` or out-of-range numbers.
+- A hold reason must be a single line of at most 200 characters.
+- Removing a slot while keeping its HOME and adding it again under the same name no longer shows the previous watch result.
+- The "最近操作" (recent operations) card on the overview no longer slows down as the operation log grows.
+
+To upgrade: run `cc-cluster update`. The images are identical to v0.0.4, so there is no need to update them.
+
 ## v0.0.4
 
 网页界面的交互与显示改进。
