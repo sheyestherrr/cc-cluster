@@ -42,7 +42,7 @@
   {"event": "unreachable", "title": "cc-cluster：槽位无法连接", "text": "槽位 work 已连续 3 轮检测无法连接，当前无网络；出口恢复后自动恢复。（宿主：myhost）", "time": "2026-01-02T03:04:05Z", "source": "cc-cluster"}
   ```
 
-  应答的状态码为 2xx 即视为送达；不跟随重定向。测试消息的 `event` 为 `test`。
+  响应的状态码为 2xx 即视为送达；不跟随重定向。测试消息的 `event` 为 `test`。
 - 请求使用环境变量 `HTTPS_PROXY`、`HTTP_PROXY` 指定的代理（如有）。
 
 ## 命令行

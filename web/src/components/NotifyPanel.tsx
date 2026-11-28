@@ -12,7 +12,7 @@ import { Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorText, type Notifier, type NotifierInput, type NotifySettings } from "@/lib/api";
 
-/** 各类型要填写的项。url 为 "optional" 时可以不填；secret 没有时该类型不使用密钥。 */
+/** 各类型要填写的项。url 为 "optional" 时可留空；secret 没有时该类型不使用密钥。 */
 const FIELDS: Record<string, { url: { label: string; hint: string; optional?: boolean }; secret?: { label: string; hint: string; required?: boolean }; chat?: boolean }> = {
   webhook: {
     url: { label: "推送地址", hint: "以 POST 发送 JSON：event、title、text、time。" },

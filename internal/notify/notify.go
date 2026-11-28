@@ -201,7 +201,7 @@ func errcode(codeField, msgField string) checker {
 		var r map[string]any
 		if err := json.Unmarshal(body, &r); err != nil {
 			if code/100 == 2 {
-				return errors.New("推送服务的应答无法解析")
+				return errors.New("推送服务的响应无法解析")
 			}
 			return failed(code, "")
 		}
