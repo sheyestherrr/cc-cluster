@@ -13,6 +13,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/cli"
 	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
+	"github.com/sheyestherrr/cc-cluster/internal/forward"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
@@ -258,6 +261,62 @@ func (e *env) exec(container string, cmd ...string) string {
 		e.t.Fatalf("在 %s 里执行 %v: %v", container, cmd, err)
 	}
 	return strings.TrimSpace(res.Stdout + res.Stderr)
+}
+
+// checkForward 在槽内启动一个只监听回环地址的服务，确认经端口转发能从宿主访问到它，且转发不改动 worker 的网络。
+func (e *env) checkForward(t *testing.T, slot string) {
+	t.Helper()
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Log("未找到 docker 命令行，跳过端口转发")
+		return
+	}
+	worker := e.eng.WorkerContainer(slot)
+	must(t, forward.Check(e.ctx, docker, worker))
+	nics := func() string { return e.wsh(slot, "ls /sys/class/net | sort | tr '\\n' ' ' | sed 's/ $//'") }
+	before := nics()
+	e.wsh(slot, `nohup node -e 'require("http").createServer((q,s)=>s.end("in-slot:"+q.url)).listen(3000,"127.0.0.1")' >/dev/null 2>&1 &`)
+	defer e.wsh(slot, "pkill -f 'listen(3000' || true")
+	probe := `bash -c 'exec 3<>/dev/tcp/127.0.0.1/3000' 2>/dev/null && echo up || echo down`
+	for i := 0; i < 50 && e.wsh(slot, probe) != "up"; i++ {
+		time.Sleep(200 * time.Millisecond)
+	}
+	e.expect("槽内的服务已监听", `^up$`, e.wsh(slot, probe))
+
+	get := func(port int) (string, error) {
+		c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
+		if err != nil {
+			return "", err
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+		fmt.Fprint(c, "GET /from-host HTTP/1.0\r\n\r\n")
+		b, err := io.ReadAll(c)
+		return string(b), err
+	}
+	f, err := forward.Start(e.ctx, 0, forward.ExecDialer(docker, worker, 3000))
+	must(t, err)
+	for i := 0; i < 2; i++ {
+		body, err := get(f.HostPort())
+		if err != nil || !strings.HasSuffix(body, "in-slot:/from-host") {
+			t.Fatalf("经转发应读到槽内服务的应答: %q %v", body, err)
+		}
+	}
+	port := f.HostPort()
+	f.Close()
+	if _, err := get(port); err == nil {
+		t.Error("停止转发后端口不应再监听")
+	}
+	// 槽内没有服务监听的端口：连接直接结束，不挂起。
+	f, err = forward.Start(e.ctx, 0, forward.ExecDialer(docker, worker, 3999))
+	must(t, err)
+	if body, _ := get(f.HostPort()); body != "" {
+		t.Errorf("槽内无人监听时不应有应答: %q", body)
+	}
+	f.Close()
+	if after := nics(); after != before {
+		t.Errorf("转发不应改动 worker 的网卡：之前 %q，之后 %q", before, after)
+	}
 }
 
 func (e *env) logs(service string) string {
@@ -799,6 +858,18 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("端口转发需要bash", func(t *testing.T) {
+		e.t = t
+		docker, err := exec.LookPath("docker")
+		if err != nil {
+			t.Skip("未找到 docker 命令行")
+		}
+		// 这两个槽位用的是网关镜像，里面没有 bash：开启转发之前就应说明，而不是把 docker 的报错转给客户端。
+		if err := forward.Check(e.ctx, docker, e.eng.WorkerContainer("a")); err == nil || !strings.Contains(err.Error(), "bash") {
+			t.Errorf("镜像中没有 bash 时应说明原因: %v", err)
+		}
+	})
+
 	t.Run("在项目目录里进入槽位", func(t *testing.T) {
 		e.t = t
 		// 项目放在单独的 work 目录下：数据目录的上级不允许挂进槽位。
@@ -1108,6 +1179,9 @@ func TestEndToEnd(t *testing.T) {
 		if before.ID != after.ID {
 			t.Error("worker 不应被重建")
 		}
+
+		// 端口转发：这个槽位用的是 worker 镜像，里面有 bash 和 node。
+		e.checkForward(t, "t")
 
 		// 停止槽位不结束宿主上的 tmux；它还在时不允许连 HOME 一起删除槽位。
 		must(t, e.eng.SlotStop(e.ctx, "t"))

@@ -45,6 +45,7 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
   enter  [槽位] [目录]      进入槽位的 shell。目录默认为当前目录，不在挂载范围内时提示挂载
   claude [槽位] [目录]      同上，并直接启动 Claude Code（首次使用时提示在槽内安装）
   tmux   <槽位>             接入该槽位的宿主 tmux；--on、--off 开启或关闭宿主桥接，--kill 结束宿主 tmux
+  forward <槽位> <端口>     将宿主 127.0.0.1 上的端口转发到槽内的同一端口（<端口>:<宿主端口> 可另选宿主端口）
   status                    显示网关与槽位的状态
   up                        重新启动此前已就绪、现未接线的槽位（宿主或 Docker 重启后使用）
   service install|uninstall|status
@@ -153,6 +154,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.cmdImages(ctx, args)
 	case "update", "upgrade":
 		return a.cmdUpdate(ctx, args)
+	case "forward":
+		return a.cmdForward(ctx, args)
 	}
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
