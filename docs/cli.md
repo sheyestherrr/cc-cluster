@@ -128,6 +128,7 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 | `slot add\|list\|note\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|unmount` | 槽位 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
+| `up` / `service install\|uninstall\|status` | 宿主重启后恢复此前已就绪的槽位 / 开机自动运行（systemd 用户服务） |
 | `render <网关>` | 预览网关的核心配置（默认隐藏凭据） |
 | `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估 |
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
@@ -136,6 +137,16 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 `init` 的参数：`--gateway-image`、`--worker-image` 指定两个镜像（发布版默认为与自身版本相同的发布镜像，源码构建的版本默认为本机构建的 `cc-cluster-gateway:dev` 与 `cc-cluster-worker:dev`）；`--name` 为容器名前缀，默认为 `cc-<用户名>`，容器名为 `cc-<用户名>-w-<槽位>`、`cc-<用户名>-gw-<网关>`，同一台机器上的多个用户不会重名；同一用户使用多个数据目录时，请为每个目录指定不同的前缀。
 
 `web`：默认在后台启动网页界面并输出地址，日志写入数据目录的 `web.log`；同一数据目录只运行一个实例，重复执行只输出现有的地址；二进制更新后再次执行，会将运行中的旧版本重启为新版本（沿用原来的端口与选项），以 `--foreground` 运行的除外。`web stop` 停止；`--foreground` 在前台运行（由 systemd 等管理时使用）。`--port` 指定端口（默认 7878；未指定且被占用时自动改用后面的空闲端口，指定后只使用该端口）。访问令牌保存在数据目录的 `web.token` 中，固定不变；需要更换时删除该文件并重启。在终端中用 `enter`、`claude` 或不带参数的 `cc-cluster` 进入槽位时，网页界面未运行则自动启动。
+
+`up`：宿主或 Docker 重启后，重新启动此前已就绪、现未接线的槽位，逐个输出结果。用 `slot stop` 停止的和手动断网的槽位不在其内；配置待应用的槽位仍接着线，不作处理。启动的流程与 `slot up` 相同（探测链路、核对出口），出口不符时不接线。
+
+`service`：开机自动运行，仅支持使用 systemd 的 Linux，不需要 root。
+
+- `service install [--port 端口] [--name 名称]`：安装并启动一个 systemd 用户服务，运行 `cc-cluster web --foreground --restore`：网页界面、持续检测、流量记录与订阅刷新随之常驻，启动时恢复此前已就绪的槽位（Docker 或网络尚未就绪时每 30 秒重试，至多 10 次）。后台已在运行的网页界面先停止，改由服务运行，访问令牌不变。单元文件位于 `~/.config/systemd/user/<名称>.service`，日志用 `journalctl --user -u <名称>` 查看。
+- 当前用户未开启 linger 时，开机后需该用户登录服务才会启动；安装时给出提示，开启的命令为 `sudo loginctl enable-linger <用户名>`。
+- `service uninstall [--name 名称]`：停止并移除该服务，开机后不再自动运行；槽位与网关不受影响。之后需要网页界面时执行 `cc-cluster web`。
+- `service status [--name 名称]`：显示是否已安装、是否开机启动与当前状态。
+- 名称默认为 `cc-cluster`；同一用户使用多个数据目录时，为每个目录指定不同的 `--name`。`cc-cluster update` 更新后自动重启该服务。
 
 `update`：从 GitHub Releases 下载与本机系统和架构对应的安装包，验证 `SHA256SUMS` 中的校验和，解出其中的 `cc-cluster` 并运行 `version` 确认版本，然后原子替换当前的二进制文件。任一步骤失败，原文件保持不变。更新只替换这一个文件：槽位、节点、订阅与设置不变，运行中的容器不受影响。后台运行的网页界面会自动重启为新版本，端口、令牌与启动选项不变；以 `--foreground` 运行的（例如由 systemd 管理）需手动重启。
 
