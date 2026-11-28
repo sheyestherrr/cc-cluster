@@ -333,6 +333,8 @@ type Applied struct {
 	ExitCountry string `json:"exit_country,omitempty"`
 	ExitOrg     string `json:"exit_org,omitempty"`
 	ExitTZ      string `json:"exit_tz,omitempty"`
+	// Stopped 表示使用者在这次应用之后停止了槽位；宿主重启后恢复现场时不启动它。
+	Stopped bool `json:"stopped,omitempty"`
 }
 
 // Hold 是手动断网的持久标记；存在时拒绝接线。

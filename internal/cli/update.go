@@ -145,6 +145,11 @@ func (a *app) restartWeb(ctx context.Context, exe, v string) {
 		return
 	}
 	if r.Foreground {
+		// 由 service install 安装的服务在运行它：重启该服务。其他方式启动的只提示。
+		if restartService(ctx, r.PID) {
+			fmt.Fprintf(a.out, "已重启服务，网页界面现为 %s。\n", v)
+			return
+		}
 		fmt.Fprintf(a.out, "网页界面以前台方式运行，请手动重启以使用 %s。\n", v)
 		return
 	}

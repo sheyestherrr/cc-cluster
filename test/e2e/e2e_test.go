@@ -756,6 +756,49 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("宿主重启后恢复现场", func(t *testing.T) {
+		e.t = t
+		has := func(list []string, id string) bool {
+			for _, v := range list {
+				if v == id {
+					return true
+				}
+			}
+			return false
+		}
+		if list, err := e.eng.Restorable(e.ctx); err != nil || has(list, "a") || has(list, "b") {
+			t.Fatalf("已就绪的槽位不需要恢复: %v %v", list, err)
+		}
+		// B 由使用者停止；随后模拟宿主重启：A 的 worker 与网关都停了。
+		must(t, e.eng.SlotStop(e.ctx, "b"))
+		must(t, e.dk.ContainerStop(e.ctx, e.eng.WorkerContainer("a"), time.Second))
+		must(t, e.dk.ContainerStop(e.ctx, e.eng.GatewayContainer("main"), time.Second))
+		list, err := e.eng.Restorable(e.ctx)
+		must(t, err)
+		if !has(list, "a") || has(list, "b") {
+			t.Fatalf("应只恢复重启前已就绪、且不是使用者停止的槽位: %v", list)
+		}
+		res, err := e.eng.RestoreSlots(e.ctx)
+		must(t, err)
+		for _, r := range res {
+			if r.Slot == "a" && (r.Err != nil || r.ExitIP != ipLandA) {
+				t.Fatalf("A 应恢复到原来的出口: %+v", r)
+			}
+			if r.Slot == "b" {
+				t.Fatal("使用者停止的槽位不应被恢复")
+			}
+		}
+		e.expect("A 恢复后出口正确", seenA, e.w("a", "get", ipTarget, "80"))
+		if got := e.state("b"); got != engine.StateStopped {
+			t.Errorf("B 应保持停止，得到 %s", got)
+		}
+		// 使用者自己启动之后，B 重新计入“已就绪”。
+		e.up("b", ipLandB)
+		if list, _ := e.eng.Restorable(e.ctx); has(list, "b") {
+			t.Errorf("B 已就绪，不需要恢复: %v", list)
+		}
+	})
+
 	t.Run("在项目目录里进入槽位", func(t *testing.T) {
 		e.t = t
 		// 项目放在单独的 work 目录下：数据目录的上级不允许挂进槽位。

@@ -1205,6 +1205,15 @@ func (e *Engine) SlotStop(ctx context.Context, id string) (err error) {
 	if _, err := e.st.Slot(id); err != nil {
 		return err
 	}
+	// 记下“是使用者停的”：恢复现场（RestoreSlots）时不把它启动起来。
+	if a, ok, err := e.st.Applied(id); err != nil {
+		return err
+	} else if ok && !a.Stopped {
+		a.Stopped = true
+		if err := e.st.SaveApplied(id, a); err != nil {
+			return err
+		}
+	}
 	return e.dk.ContainerStop(ctx, e.WorkerContainer(id), 10*time.Second)
 }
 

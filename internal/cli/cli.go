@@ -46,6 +46,9 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
   claude [槽位] [目录]      同上，并直接启动 Claude Code（首次使用时提示在槽内安装）
   tmux   <槽位>             接入该槽位的宿主 tmux；--on、--off 开启或关闭宿主桥接，--kill 结束宿主 tmux
   status                    显示网关与槽位的状态
+  up                        重新启动此前已就绪、现未接线的槽位（宿主或 Docker 重启后使用）
+  service install|uninstall|status
+                            开机自动运行网页界面并恢复槽位（systemd 用户服务）
   traffic [槽位]            各槽位的流量；指定槽位时列出其当前连接与访问过的目标
   web [stop]                网页界面，默认在后台运行；运行期间执行持续检测，并记录流量与连接历史（--foreground 在前台运行）
   watch                     持续检测各槽位的连通性与出口，出口变更时断网并保持（--once 仅检测一次）；同时记录流量与连接历史
@@ -160,6 +163,10 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.cmdDoctor(ctx, args)
 	case "status":
 		return a.cmdStatus(ctx, args)
+	case "up":
+		return a.cmdUp(ctx, args)
+	case "service":
+		return a.cmdService(ctx, args)
 	case "traffic":
 		return a.cmdTraffic(ctx, args)
 	case "enter", "claude":

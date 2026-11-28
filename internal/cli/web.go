@@ -120,6 +120,8 @@ type webOptions struct {
 	Interval time.Duration
 	// NoUpdateCheck 为真时不自动检查新版本。
 	NoUpdateCheck bool
+	// Restore 为真时启动后恢复现场（见 restoreLoop）。
+	Restore bool
 }
 
 // cmdWeb 让网页界面在后台运行并打印它的地址；已经在运行时只打印地址。
@@ -132,14 +134,18 @@ func (a *app) cmdWeb(ctx context.Context, args []string) error {
 	port := fs.Int("port", DefaultWebPort, "监听的本机端口；未指定且默认端口被占用时，自动改用后续的空闲端口；0 表示由系统分配")
 	interval := fs.Duration("watch", engine.DefaultWatchInterval, "持续检测的间隔：定期检测各槽位的连通性与出口，出口变更时为该槽位断网并保持；0 表示不检测")
 	foreground := fs.Bool("foreground", false, "在前台运行，按 Ctrl-C 停止（适用于由 systemd 等管理的场景）")
+	restore := fs.Bool("restore", false, "启动后重新启动此前已就绪、现未接线的槽位（与 --foreground 同用，供开机自动运行）")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if *restore && !*foreground {
+		return errors.New("--restore 须与 --foreground 同用；手动恢复请执行 cc-cluster up")
 	}
 	if fs.NArg() > 0 {
 		fs.Usage()
 		return errUsage
 	}
-	opt := webOptions{Port: *port, Interval: *interval, NoUpdateCheck: os.Getenv(update.EnvNoCheck) != ""}
+	opt := webOptions{Port: *port, Interval: *interval, NoUpdateCheck: os.Getenv(update.EnvNoCheck) != "", Restore: *restore}
 	watchSet := false
 	fs.Visit(func(f *flag.Flag) {
 		opt.Fixed = opt.Fixed || f.Name == "port"
@@ -235,6 +241,9 @@ func (a *app) webServe(ctx context.Context, opt webOptions) error {
 	fmt.Fprint(a.out, "网页界面已启动，请在本机浏览器中打开：\n\n")
 	a.printWebAddr(addr.Port, token)
 	fmt.Fprintln(a.out, "按 Ctrl-C 停止。")
+	if opt.Restore {
+		go a.restoreLoop(ctx, restoreWait)
+	}
 	return srv.Serve(ctx, ln)
 }
 
