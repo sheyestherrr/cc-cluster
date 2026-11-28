@@ -134,6 +134,7 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
 | `up` / `service install\|uninstall\|status` | 宿主重启后恢复此前已就绪的槽位 / 开机自动运行（systemd 用户服务） |
 | `render <网关>` | 预览网关的核心配置（默认隐藏凭据） |
+| `notify add\|list\|test\|rm\|rounds` | [通知渠道](notify.md)：出口变更、槽位无法连接等情况发生时发送通知 |
 | `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估 |
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
 | `update [--check] [--version 版本] [--images]` | 更新 `cc-cluster` 至最新或指定的版本 |
