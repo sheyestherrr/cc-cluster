@@ -72,6 +72,9 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
   exit-report [on|off]      启动槽位时是否查询第三方对出口 IP 的评估
   images                    查看或更换网关镜像与默认的 worker 镜像
   update                    更新 cc-cluster 至最新版本（--check 仅检查；--images 同时更新镜像设置）
+  export [--with-home] <文件>
+                            将设置、节点、订阅、网关、槽位与身份导出为一个文件，用于备份或迁移
+  import <文件>             将导出文件恢复到新的数据目录（用 --data-dir 指定）
   version                   显示版本
 
 各命令与子命令均可加 -h 查看参数，例如 cc-cluster slot add -h。
@@ -158,6 +161,10 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.cmdUpdate(ctx, args)
 	case "forward":
 		return a.cmdForward(ctx, args)
+	case "export":
+		return a.cmdExport(ctx, args)
+	case "import":
+		return a.cmdImport(ctx, args)
 	}
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()

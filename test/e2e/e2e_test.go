@@ -1347,6 +1347,72 @@ func TestEndToEnd(t *testing.T) {
 		must(t, e.eng.SlotRemove(e.ctx, "t", true))
 	})
 
+	t.Run("导出导入与环境检查", func(t *testing.T) {
+		e.t = t
+		check := func(eng *engine.Engine) engine.Check {
+			t.Helper()
+			for _, c := range eng.Doctor(e.ctx) {
+				if c.Name == "数据目录与容器" {
+					return c
+				}
+			}
+			t.Fatal("环境检查中应有“数据目录与容器”一项")
+			return engine.Check{}
+		}
+		if c := check(e.eng); !c.OK {
+			t.Errorf("worker 挂载的就是当前数据目录: %s", c.Detail)
+		}
+		// 有 worker 容器的槽位：迁到新目录后，它们挂载的仍是原来的目录。
+		slots, err := e.st.Slots()
+		must(t, err)
+		var live []string
+		for _, sl := range slots {
+			if _, err := e.dk.ContainerInspect(e.ctx, e.eng.WorkerContainer(sl.ID)); err == nil {
+				live = append(live, sl.ID)
+			}
+		}
+		if len(live) == 0 {
+			t.Fatal("此时应仍有 worker 容器")
+		}
+		file := filepath.Join(t.TempDir(), "export.tar.gz")
+		moved := filepath.Join(t.TempDir(), "moved")
+		run := func(dataDir string, args ...string) string {
+			t.Helper()
+			var out strings.Builder
+			if code := cli.Run(append([]string{"--data-dir", dataDir}, args...), strings.NewReader(""), &out, &out); code != 0 {
+				t.Fatalf("%v 失败: %s", args, out.String())
+			}
+			return out.String()
+		}
+		if out := run(e.st.Dir(), "export", "--with-home", file); !strings.Contains(out, fmt.Sprintf("%d 个槽位", len(slots))) {
+			t.Errorf("导出的说明不对: %s", out)
+		}
+		run(moved, "import", file)
+		st2, err := store.Open(moved)
+		must(t, err)
+		eng2, err := engine.New(st2, e.dk, io.Discard)
+		must(t, err)
+		// 槽位、身份与 HOME 原样恢复。
+		for _, id := range live {
+			a, _, err := e.st.Identity(id)
+			must(t, err)
+			b, _, err := st2.Identity(id)
+			must(t, err)
+			if a.Hostname != b.Hostname || a.MachineID != b.MachineID {
+				t.Errorf("槽位 %s 的身份应原样恢复", id)
+			}
+		}
+		c := check(eng2)
+		if c.OK || !strings.Contains(c.Detail, e.st.Dir()) || !strings.Contains(c.Detail, "--recreate") {
+			t.Errorf("迁移后应指出 worker 挂载的是原来的数据目录: %+v", c)
+		}
+		for _, id := range live {
+			if !strings.Contains(c.Detail, id) {
+				t.Errorf("应列出槽位 %s: %s", id, c.Detail)
+			}
+		}
+	})
+
 	t.Run("操作记录", func(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(e.st.Dir(), "ops.jsonl"))
 		must(t, err)
