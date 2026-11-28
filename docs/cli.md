@@ -72,6 +72,7 @@ cc-cluster slot stop work          # 停止 worker，保留 HOME 与身份
 cc-cluster slot up work            # 再次启动；worker 或网关重启后也需执行，以重新接线
 cc-cluster up                      # 宿主或 Docker 重启后：重新启动此前已就绪的全部槽位
 cc-cluster forward work 3000       # 将本机 127.0.0.1:3000 转发到槽内的 127.0.0.1:3000，按 Ctrl-C 停止；3000:8080 可另选宿主端口
+cc-cluster slot set work --memory 8g --cpus 4     # 修改已有槽位的配置（限额、时区、镜像、落地、网关），slot up 后生效
 
 cc-cluster slot hold work --reason "出口异常"     # 立即断网并保持
 cc-cluster slot release work && cc-cluster slot up work
@@ -127,7 +128,7 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 | `sub add\|list\|nodes\|note\|set\|test\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`set` 修改来源与自动刷新 |
 | `node add\|list\|note\|resolve\|report\|rm` | 代理节点（中转 / 落地）；`report` 重新查询落地出口的第三方评估 |
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
-| `slot add\|list\|note\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|unmount` | 槽位 |
+| `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
 | `forward <槽位> <端口>[:<宿主端口>]` | 将宿主 `127.0.0.1` 上的端口转发到槽内的 `127.0.0.1` |
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
@@ -162,6 +163,15 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 源码构建的二进制不支持自动更新（`update --check` 仍可用）。二进制所在的目录需可写；安装在系统目录时，请以有权限的用户执行。网页界面每 6 小时检查一次新版本，结果只保存在内存中；启动网页界面时设置环境变量 `CC_CLUSTER_NO_UPDATE_CHECK=1` 可关闭自动检查，此时只在点击“检查更新”时检查。
 
 `slot add` 的常用参数：`--memory 8g`、`--cpus 4`、`--mount 宿主目录[:容器路径[:ro]]`、`--tz Asia/Tokyo`、`--user`（槽内的用户名，默认为 `user`）、`--hostname`、`--env 名=值`、`--fake-dmi`、`--fake-proc`。
+
+`slot set <槽位>`：修改已有槽位的配置，HOME、身份与名称不变。可修改的项：`--landing`（落地）、`--gateway`（网关）、`--image`、`--memory`、`--cpus`、`--pids`、`--tz`、`--lang`、`--fake-dmi`、`--fake-proc`；只修改给出的项，`--memory 0`、`--cpus 0` 表示不限，`--fake-dmi=false` 表示关闭。修改只写入配置，执行 `slot up <槽位>` 后生效；提示 worker 与当前配置不一致时加 `--recreate`（重建 worker，槽内正在运行的程序将中断）。
+
+- 更换落地或网关时，槽位立即撤线，槽内无网络，重新启动并通过出口核对后恢复。更换落地后出口 IP 改变，槽内已登录的账号将从新的地址访问。
+- 更换网关时，槽位在新网关的地址池中重新分配网段。
+- 直出的槽位不能更换落地与网关：删除槽位（不加 `--purge`）后以相同的名称重新创建。
+- 用户名与主机名属于槽位的身份，创建后不可修改。
+
+`slot mount <槽位> <宿主目录>` 添加一个挂载的目录（槽内路径相同），`slot unmount <槽位> <槽内路径>` 移除，均在重建 worker 后生效。网页的槽位详情“环境与挂载”页签中也可修改配置与增删挂载。
 
 挂载的限制：不能挂载主目录、数据目录、Docker socket，或包含它们的上级目录，也不能挂载数据目录内的任何目录；符号链接按其实际指向的位置判断。每次启动槽位时重新检查，不符合的挂载用 `slot unmount` 去掉后再启动。每个挂载在槽内的 `~` 下有同名的快捷方式；`~` 中已有同名文件时不创建。
 

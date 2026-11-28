@@ -14,7 +14,7 @@ make -C cc-cluster image-worker                                   # 按宿主的
 cc-cluster slot add work … --image cc-cluster-worker:dev --tmux-bridge
 ```
 
-槽位的镜像在创建时确定。已有的槽位更换镜像时：先执行 `slot rm`（不加 `--purge`，保留 HOME 与身份），再以相同的名称重新 `slot add --image …`。
+已有的槽位更换镜像：执行 `slot set <槽位> --image …`，再执行 `slot up <槽位> --recreate`（HOME 与身份保留）。
 
 ## 开启与使用
 
