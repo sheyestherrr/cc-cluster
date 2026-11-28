@@ -481,10 +481,25 @@ export const api = {
   slotHold: (slot: string, reason: string) => post(`slots/${id(slot)}/hold`, { reason }),
   slotRelease: (slot: string) => post(`slots/${id(slot)}/release`),
   removeSlot: (slot: string, purge: boolean) => del(`slots/${id(slot)}${purge ? "?purge=1" : ""}`),
+  /** 修改已有槽位的配置：只发送要改的字段，重新启动后生效。 */
+  slotSet: (slot: string, config: SlotConfig) => post<{ warnings: string[] }>(`slots/${id(slot)}/config`, config),
+  slotMountAdd: (slot: string, dir: string) => post(`slots/${id(slot)}/mounts`, { dir }),
+  slotMountRemove: (slot: string, target: string) => del(`slots/${id(slot)}/mounts?target=${id(target)}`),
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
   slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),
 };
+
+/** 槽位里可以修改的配置；memory 的写法与新建时相同，空串表示不限。 */
+export interface SlotConfig {
+  gateway?: string;
+  landing?: string;
+  tz?: string;
+  memory?: string;
+  cpus?: number;
+  fake_dmi?: boolean;
+  fake_proc?: boolean;
+}
 
 /** 一条端口转发：宿主 127.0.0.1 上的 host_port 接到槽内 127.0.0.1 的 port。 */
 export interface Forward {

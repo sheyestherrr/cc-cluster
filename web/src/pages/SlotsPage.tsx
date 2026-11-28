@@ -1,6 +1,6 @@
 // 槽位：一格一张卡片，点开是带页签的详情页（概况、流量与连接、环境与挂载、运维）。
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
-import { ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, Sparkles, Terminal, Trash2 } from "lucide-react";
+import { ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ActionNotice, useActions } from "@/components/Actions";
@@ -10,6 +10,7 @@ import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
+import { SlotEditDialog } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
 import { SlotTraffic } from "@/components/SlotTraffic";
@@ -57,6 +58,10 @@ interface Actions {
   release: (s: Slot) => void;
   enter: (s: Slot) => void;
   note: (s: Slot) => void;
+  edit: (s: Slot) => void;
+  /** 添加一个挂载目录；成功时返回 true。 */
+  mount: (s: Slot, dir: string) => Promise<boolean>;
+  unmount: (s: Slot, target: string) => void;
   remove: (s: Slot) => void;
   report: (s: Slot) => void;
 }
@@ -68,6 +73,7 @@ function menuItems(s: Slot, a: Actions): (MenuEntry | "sep")[] {
     { label: "重建 worker 并接线", icon: RotateCw, onSelect: () => a.up(s, true), disabled: s.state === "hold" },
     s.state === "hold" ? { label: "解除手动断网", icon: ShieldCheck, onSelect: () => a.release(s) } : { label: "手动断网", icon: Ban, onSelect: () => a.hold(s) },
     { label: "备注…", icon: Pencil, onSelect: () => a.note(s) },
+    { label: "修改配置…", icon: SlidersHorizontal, onSelect: () => a.edit(s) },
     "sep",
     { label: "删除…", icon: Trash2, onSelect: () => a.remove(s), danger: true },
   ];
@@ -99,6 +105,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const [entering, setEntering] = useState<Slot | null>(null);
   const [deleting, setDeleting] = useState<Slot | null>(null);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
+  const [editing, setEditing] = useState<Slot | null>(null);
   const [purge, setPurge] = useState(false);
   // 各槽位此刻的流量。
   const traffic = usePolling(api.traffic, 5000);
@@ -114,6 +121,9 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
     release: (s) => run(s, "解除中…", () => api.slotRelease(s.id), `已解除 ${s.id} 的手动断网，启动后恢复网络`),
     enter: setEntering,
     note: (s) => setNoting({ kind: "slots", what: "槽位", id: s.id, note: s.note }),
+    edit: setEditing,
+    mount: (s, dir) => run(s, "保存中…", () => api.slotMountAdd(s.id, dir), `已为 ${s.id} 添加挂载 ${dir}，重建 worker 后生效`),
+    unmount: (s, target) => void run(s, "保存中…", () => api.slotMountRemove(s.id, target), `已移除 ${s.id} 的挂载 ${target}，重建 worker 后生效`),
     remove: (s) => {
       setPurge(false);
       setDeleting(s);
@@ -155,6 +165,20 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
             await refresh();
             toast(`已创建槽位 ${id}，点击“启动”接线。`);
             // 创建时的提醒需要读完并处理，留在页面上，不放进短暂的提示条。
+            if (warnings.length) setNotice({ tone: "warning", text: warnings.join("\n") });
+          }}
+        />
+      )}
+
+      {state && (
+        <SlotEditDialog
+          slot={editing}
+          state={state}
+          onClose={() => setEditing(null)}
+          onSaved={async (s, warnings) => {
+            setEditing(null);
+            await refresh();
+            toast(`已保存槽位 ${s.id} 的配置，重新接线后生效。`);
             if (warnings.length) setNotice({ tone: "warning", text: warnings.join("\n") });
           }}
         />
@@ -354,6 +378,23 @@ interface DetailProps {
   onBack: () => void;
 }
 
+/** 添加一个挂载目录。 */
+function MountForm({ busy, onAdd }: { busy: boolean; onAdd: (dir: string) => Promise<boolean> }) {
+  const [dir, setDir] = useState("");
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (await onAdd(dir.trim())) setDir("");
+      }}
+    >
+      <Input aria-label="要挂载的目录" className="min-w-0 flex-1" required pattern="\s*/.*" title="本机的绝对路径" spellCheck={false} placeholder="本机的绝对路径，例如 /data/projects/app" value={dir} onChange={(e) => setDir(e.target.value)} />
+      <Button type="submit" variant="outline" size="sm" disabled={busy}><Plus />添加</Button>
+    </form>
+  );
+}
+
 /** 链路上的一站。 */
 function Hop({ label, name, sub, icon }: { label: string; name: string; sub?: string; icon?: React.ReactNode }) {
   return (
@@ -502,6 +543,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               <h4>槽内环境</h4>
               <p>槽内程序可见的身份与硬件信息。</p>
             </div>
+            <div><Button variant="outline" size="sm" onClick={() => a.edit(s)}><SlidersHorizontal />修改配置</Button></div>
             <div className="kv-grid">
               <div className="kv"><span>用户</span><strong className="mono">{s.user}</strong></div>
               <div className="kv"><span>主机名</span><strong className="mono">{s.hostname}</strong></div>
@@ -526,7 +568,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
 
             <div className="platform-drawer-section-head mt-2">
               <h4>挂载的目录</h4>
-              <p>槽内路径与宿主相同，~ 下有同名的快捷方式。</p>
+              <p>槽内路径与宿主相同，~ 下有同名的快捷方式。增删后需重建 worker 才生效。</p>
             </div>
             {s.mounts.length === 0 ? (
               <div className="empty-box plain"><p>未挂载项目目录。在项目目录中执行进入命令时，会询问是否挂载。</p></div>
@@ -536,10 +578,12 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
                   <div key={m.target} className="flex items-center gap-2">
                     <code className="code-line min-w-0 flex-1">{m.source === m.target ? m.source : `${m.source} → ${m.target}`}</code>
                     {m.read_only && <Tag>只读</Tag>}
+                    <Button variant="outline" size="sm" aria-label={`移除挂载 ${m.target}`} disabled={!!busy} onClick={() => a.unmount(s, m.target)}><X />移除</Button>
                   </div>
                 ))}
               </div>
             )}
+            <MountForm busy={!!busy} onAdd={(dir) => a.mount(s, dir)} />
           </div>
         )}
 

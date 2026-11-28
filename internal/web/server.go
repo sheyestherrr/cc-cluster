@@ -305,6 +305,24 @@ func (s *Server) Handler(port int) http.Handler {
 	})
 
 	// 端口转发：宿主 127.0.0.1 上的端口接到槽内的 127.0.0.1，存在于本进程内。
+	api("POST /api/slots/{id}/config", true, s.slotSet)
+	api("POST /api/slots/{id}/mounts", false, func(c *call) (any, error) {
+		var in struct {
+			Dir string `json:"dir"`
+		}
+		if err := c.body(&in); err != nil {
+			return nil, err
+		}
+		// 与新建槽位时相同：只填宿主目录，worker 内使用相同的路径。
+		dir := strings.TrimSpace(in.Dir)
+		if !filepath.IsAbs(dir) {
+			return nil, fmt.Errorf("挂载目录 %q 须为绝对路径", dir)
+		}
+		return nil, c.eng.SlotAddWorkspace(c.id, dir)
+	})
+	api("DELETE /api/slots/{id}/mounts", false, func(c *call) (any, error) {
+		return nil, c.eng.SlotRemoveMount(c.id, c.r.URL.Query().Get("target"))
+	})
 	api("GET /api/slots/{id}/forwards", false, s.forwardList)
 	api("POST /api/slots/{id}/forwards", true, s.forwardAdd)
 	api("DELETE /api/slots/{id}/forwards/{port}", false, s.forwardRemove)
@@ -974,6 +992,38 @@ func (s *Server) slotAdd(c *call) (any, error) {
 	}
 	if direct {
 		warnings = append(warnings, engine.DirectNotice)
+	}
+	return map[string]any{"warnings": orEmpty(warnings)}, nil
+}
+
+// slotSet 修改已有槽位的配置。只处理请求里给出的字段；内存上限用和新建时相同的写法，空串表示不限。
+func (s *Server) slotSet(c *call) (any, error) {
+	var in struct {
+		Gateway  *string  `json:"gateway"`
+		Landing  *string  `json:"landing"`
+		TZ       *string  `json:"tz"`
+		Memory   *string  `json:"memory"`
+		CPUs     *float64 `json:"cpus"`
+		FakeDMI  *bool    `json:"fake_dmi"`
+		FakeProc *bool    `json:"fake_proc"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	ed := engine.SlotEdit{Gateway: in.Gateway, Landing: in.Landing, TZ: in.TZ, CPUs: in.CPUs, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc}
+	if in.Memory != nil {
+		n, err := model.ParseBytes(*in.Memory)
+		if err != nil {
+			return nil, err
+		}
+		ed.MemoryBytes = &n
+	}
+	if ed.Empty() {
+		return nil, errors.New("未给出要修改的配置")
+	}
+	_, warnings, err := c.eng.SetSlot(c.ctx, c.id, ed)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"warnings": orEmpty(warnings)}, nil
 }
