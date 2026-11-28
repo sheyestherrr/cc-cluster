@@ -355,6 +355,10 @@ type Watch struct {
 	Expect string `json:"expect,omitempty"`
 	ExitIP string `json:"exit_ip,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Rounds 是连续处于当前状态的检测轮数。
+	Rounds int `json:"rounds,omitempty"`
+	// Notified 表示当前状态（出口变更或无法连接）的通知已经送达。
+	Notified bool `json:"notified,omitempty"`
 }
 
 // Op 是操作记录的一行，不含密钥。

@@ -67,6 +67,8 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
   slot add|list|note|set|up|stop|hold|release|rm|exec|enter|mounts|mount|unmount
                             工作槽位
   render <网关>             预览网关的核心配置（默认隐藏凭据）
+  notify add|list|test|rm|rounds
+                            通知渠道：出口变更、槽位无法连接等情况发生时发送通知
   exit-report [on|off]      启动槽位时是否查询第三方对出口 IP 的评估
   images                    查看或更换网关镜像与默认的 worker 镜像
   update                    更新 cc-cluster 至最新版本（--check 仅检查；--images 同时更新镜像设置）
@@ -180,6 +182,8 @@ func (a *app) dispatch(ctx context.Context, cmd string, args []string) error {
 		return a.cmdNode(args)
 	case "sub":
 		return a.cmdSub(ctx, args)
+	case "notify":
+		return a.cmdNotify(ctx, args)
 	case "gateway":
 		return a.cmdGateway(ctx, args)
 	case "slot":

@@ -15,11 +15,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -317,6 +320,55 @@ func (e *env) checkForward(t *testing.T, slot string) {
 	if after := nics(); after != before {
 		t.Errorf("转发不应改动 worker 的网卡：之前 %q，之后 %q", before, after)
 	}
+}
+
+// pushRecorder 是假的推送服务，监听在本机：记下各渠道收到的通知；fail 为真时应答 500。
+type pushRecorder struct {
+	*httptest.Server
+	mu   sync.Mutex
+	fail bool
+	got  []pushed
+}
+
+// pushed 是收到的一条通知：Path 区分渠道。
+type pushed struct {
+	Path  string
+	Event string `json:"event"`
+	Text  string `json:"text"`
+}
+
+func newPushRecorder(t *testing.T) *pushRecorder {
+	p := &pushRecorder{}
+	p.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		msg := pushed{Path: r.URL.Path}
+		_ = json.NewDecoder(r.Body).Decode(&msg)
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.got = append(p.got, msg)
+		if p.fail {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(p.Close)
+	return p
+}
+
+func (p *pushRecorder) setFail(fail bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fail = fail
+}
+
+// take 取走到目前为止收到的通知，按渠道的路径索引。
+func (p *pushRecorder) take() map[string]pushed {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := map[string]pushed{}
+	for _, m := range p.got {
+		out[m.Path] = m
+	}
+	p.got = nil
+	return out
 }
 
 func (e *env) logs(service string) string {
@@ -680,6 +732,16 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("两个槽都正常时的检测结果: %+v", w)
 		}
 
+		// 通知：两个渠道，一个的内容包含出口 IP；连续 2 轮无法连接后通知。通知由测试进程（宿主）直接发出。
+		push := newPushRecorder(t)
+		must(t, e.eng.AddNotifier(model.Notifier{ID: "plain", Kind: model.NotifyWebhook, URL: push.URL + "/plain"}))
+		must(t, e.eng.AddNotifier(model.Notifier{ID: "detail", Kind: model.NotifyWebhook, URL: push.URL + "/detail", WithIP: true}))
+		must(t, e.eng.SetNotifyRounds(2))
+		defer func() {
+			_ = e.eng.RemoveNotifier("plain")
+			_ = e.eng.RemoveNotifier("detail")
+		}()
+
 		// 落地连不上：只记下来，不断网保持；落地回来后自己恢复。
 		must(t, e.dk.ContainerStop(e.ctx, cluster+"-svc-land-b", 0))
 		if w := watch(); w["b"].Status != engine.WatchUnreachable || w["a"].Status != engine.WatchOK {
@@ -689,14 +751,33 @@ func TestEndToEnd(t *testing.T) {
 		if got := e.state("b"); got != engine.StateReady {
 			t.Errorf("连不上不应让槽位被断网保持，状态是 %s", got)
 		}
+		if got := push.take(); len(got) != 0 {
+			t.Errorf("只有一轮无法连接时不应通知: %+v", got)
+		}
+		// 第二轮仍然连不上：通知一次，之后不重复。
+		if w := watch(); w["b"].Status != engine.WatchUnreachable || w["b"].Rounds != 2 || !w["b"].Since.Before(w["b"].At) {
+			t.Errorf("第二轮的检测结果: %+v", w["b"])
+		}
+		got := push.take()
+		if len(got) != 2 || got["/plain"].Event != model.EventUnreachable || !strings.Contains(got["/plain"].Text, "槽位 b 已连续 2 轮检测无法连接") {
+			t.Errorf("连续两轮无法连接应通知两个渠道: %+v", got)
+		}
+		if w, _, _ := e.st.Watch("b"); !w.Notified {
+			t.Errorf("通知送达后应在检测结果上标记: %+v", w)
+		}
 		must(t, e.dk.ContainerStart(e.ctx, cluster+"-svc-land-b"))
 		time.Sleep(time.Second)
 		if w := watch(); w["b"].Status != engine.WatchOK {
 			t.Errorf("落地 B 回来后的检测结果: %+v", w["b"])
 		}
 		e.expect("落地回来后 B 自己恢复", seenB, e.w("b", "get", ipTarget, "80"))
+		if got := push.take(); got["/plain"].Event != model.EventRecovered || !strings.Contains(got["/plain"].Text, "槽位 b 已恢复连接") {
+			t.Errorf("恢复后应通知: %+v", got)
+		}
 
 		// 出口变了：把记录里“接线时核对过的出口”改成另一个地址，等于现在看到的出口与当时不同。
+		// 这一轮推送服务出错：通知没有送达，留到下一轮再发。
+		push.setFail(true)
 		applied, ok, err := e.st.Applied("a")
 		must(t, err)
 		if !ok {
@@ -714,8 +795,30 @@ func TestEndToEnd(t *testing.T) {
 		}
 		e.expect("断网保持后 A 没有网络", `^ERR`, e.w("a", "get", ipTarget, "80"))
 		e.expect("B 不受影响", seenB, e.w("b", "get", ipTarget, "80"))
+		if got := push.take(); len(got) != 2 || got["/plain"].Event != model.EventExitChanged {
+			t.Errorf("出口变更时应尝试通知两个渠道: %+v", got)
+		}
+		if w, _, _ := e.st.Watch("a"); w.Notified {
+			t.Error("通知没有送达时不应标记为已通知")
+		}
+		push.setFail(false)
 		if w := watch(); len(w) != 1 || w["b"].Status != engine.WatchOK {
 			t.Errorf("被断网保持的槽位不再检测: %+v", w)
+		}
+		// 上一轮没有送达的通知这一轮补发：默认不含出口 IP，开启了的渠道给出变更前后的地址。
+		got = push.take()
+		if !strings.Contains(got["/plain"].Text, "槽位 a 的出口已变更，已自动断网") || strings.Contains(got["/plain"].Text, "198.51.100") {
+			t.Errorf("不含出口 IP 的通知不对: %+v", got["/plain"])
+		}
+		if !strings.Contains(got["/detail"].Text, "槽位 a：出口由 198.51.100.77 变更为 "+ipLandA+"，已自动断网") {
+			t.Errorf("含出口 IP 的通知不对: %+v", got["/detail"])
+		}
+		if w, _, _ := e.st.Watch("a"); !w.Notified {
+			t.Error("补发送达后应标记为已通知")
+		}
+		watch()
+		if got := push.take(); len(got) != 0 {
+			t.Errorf("送达之后不应重复通知: %+v", got)
 		}
 		must(t, e.eng.SlotRelease("a"))
 		e.up("a", ipLandA)

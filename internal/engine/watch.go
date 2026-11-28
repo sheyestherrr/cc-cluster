@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/model"
@@ -31,21 +32,31 @@ const (
 // DefaultWatchInterval 是持续检测的默认间隔。
 const DefaultWatchInterval = 5 * time.Minute
 
+// watchHoldPrefix 是持续检测自动断网时写下的原因的开头，用来与使用者手动断网区分。
+const watchHoldPrefix = "持续检测："
+
 // WatchOnce 检测一遍所有已就绪的槽位，返回各自的结果（没有检测的槽位不在其中）。
+// 需要通知的事（出口变更、连续多轮无法连接、恢复）在这一轮结束时合并发出。
 func (e *Engine) WatchOnce(ctx context.Context) ([]model.Watch, error) {
 	slots, err := e.st.Slots()
 	if err != nil {
 		return nil, err
 	}
+	cfg, _ := e.st.Notify()
 	var out []model.Watch
+	var events []watchEvent
+	defer func() { e.notifyWatch(ctx, cfg, events) }()
 	for _, sl := range slots {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		w, checked, err := e.watchSlot(ctx, sl)
+		w, checked, ev, err := e.watchSlot(ctx, sl, cfg.Rounds())
 		if err != nil {
 			e.logf("提醒：检测槽位 %s 时出错：%v", sl.ID, err)
 			continue
+		}
+		if ev != nil {
+			events = append(events, *ev)
 		}
 		if checked {
 			out = append(out, w)
@@ -54,18 +65,29 @@ func (e *Engine) WatchOnce(ctx context.Context) ([]model.Watch, error) {
 	return out, nil
 }
 
-func (e *Engine) watchSlot(ctx context.Context, sl model.Slot) (w model.Watch, checked bool, err error) {
+// watchSlot 检测一个槽位。rounds 是连续几轮无法连接后通知；ev 不为 nil 时是这个槽位需要通知的事。
+func (e *Engine) watchSlot(ctx context.Context, sl model.Slot, rounds int) (w model.Watch, checked bool, ev *watchEvent, err error) {
 	st, err := e.slotStatus(ctx, sl)
-	if err != nil || st.State != StateReady || st.ExitIP == "" {
-		return w, false, err
+	if err != nil {
+		return w, false, nil, err
+	}
+	if st.State != StateReady || st.ExitIP == "" {
+		// 出口变更后已被自动断网的槽位不再检测；它的通知还没有送达时，这一轮再发。
+		if st.State == StateHold {
+			prev, had, _ := e.st.Watch(sl.ID)
+			if h, held, _ := e.st.Hold(sl.ID); had && held && prev.Status == WatchChanged && !prev.Notified && strings.HasPrefix(h.Reason, watchHoldPrefix) {
+				ev = &watchEvent{slot: sl.ID, event: model.EventExitChanged, from: prev.Expect, to: prev.ExitIP}
+			}
+		}
+		return w, false, ev, nil
 	}
 	p, err := e.plan(sl.Gateway)
 	if err != nil {
-		return w, false, err
+		return w, false, nil, err
 	}
 	rt, err := e.gatewayRuntime(ctx, p.gw)
 	if err != nil {
-		return w, false, err
+		return w, false, nil, err
 	}
 	// 只要出口 IP：从清单的末尾问起，那里是纯文本、不容易被限流的保底地址；最多问两个，
 	// 连不上的槽位不至于把一轮检测拖得很久。
@@ -83,11 +105,12 @@ func (e *Engine) watchSlot(ctx context.Context, sl model.Slot) (w model.Watch, c
 	if perr != nil { // 偶尔一次超时不算数，隔一会儿再试一次
 		select {
 		case <-ctx.Done():
-			return w, false, ctx.Err()
+			return w, false, nil, ctx.Err()
 		case <-time.After(3 * time.Second):
 		}
 		ip, perr = probe()
 	}
+	holdFailed := false
 	switch {
 	case perr != nil:
 		w.Status, w.Detail = WatchUnreachable, "经链路无法访问探测地址；槽位当前无网络，出口恢复后自动恢复"
@@ -101,16 +124,17 @@ func (e *Engine) watchSlot(ctx context.Context, sl model.Slot) (w model.Watch, c
 		}
 		w.Status, w.ExitIP = WatchChanged, ip
 		w.Detail = fmt.Sprintf("出口由 %s 变更为 %s", st.ExitIP, ip)
-		if herr := e.holdIfUnchanged(ctx, sl.ID, st.ExitIP, "持续检测："+w.Detail+"，已自动断网；确认后请执行 slot release，再执行 slot up"); herr != nil {
+		if herr := e.holdIfUnchanged(ctx, sl.ID, st.ExitIP, watchHoldPrefix+w.Detail+"，已自动断网；确认后请执行 slot release，再执行 slot up"); herr != nil {
 			w.Detail += "；自动断网失败：" + herr.Error()
+			holdFailed = true
 		}
 	}
 
 	prev, had, _ := e.st.Watch(sl.ID)
 	if had && prev.Status == w.Status {
-		w.Since = prev.Since
+		w.Since, w.Rounds, w.Notified = prev.Since, prev.Rounds+1, prev.Notified
 	} else {
-		w.Since = w.At
+		w.Since, w.Rounds = w.At, 1
 		switch w.Status { // 状态变化时才出声
 		case WatchUnreachable:
 			e.logf("槽位 %s：%s", sl.ID, w.Detail)
@@ -122,12 +146,22 @@ func (e *Engine) watchSlot(ctx context.Context, sl model.Slot) (w model.Watch, c
 			}
 		}
 	}
+	// 需要通知的事。出口变更与无法连接的通知送达后才标记，没有送达的下一轮再发；
+	// 恢复的通知只在此前发过“无法连接”时才发。
+	switch {
+	case w.Status == WatchChanged && !w.Notified:
+		ev = &watchEvent{slot: sl.ID, event: model.EventExitChanged, from: st.ExitIP, to: ip, holdFailed: holdFailed}
+	case w.Status == WatchUnreachable && !w.Notified && w.Rounds >= rounds:
+		ev = &watchEvent{slot: sl.ID, event: model.EventUnreachable}
+	case w.Status == WatchOK && had && prev.Status == WatchUnreachable && prev.Notified:
+		ev = &watchEvent{slot: sl.ID, event: model.EventRecovered}
+	}
 	// 每一轮的结果另记一笔历史，界面上画成时间线。
 	e.recordMetric(model.Metric{T: w.At, Kind: model.MetricWatch, Slot: sl.ID, Status: w.Status, ExitIP: w.ExitIP})
 	if err := e.st.SaveWatch(sl.ID, w); err != nil {
-		return w, true, err
+		return w, true, ev, err
 	}
-	return w, true, nil
+	return w, true, ev, nil
 }
 
 // holdIfUnchanged 在取到锁之后再核对一遍：槽位还是刚才检测时的那次接线（期间没有人重新 slot up

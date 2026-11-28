@@ -53,9 +53,11 @@ const (
 // restoreLoop 在网页界面启动后恢复现场（web --restore）。失败的隔一段时间再试，
 // 全部恢复、没有可恢复的槽位或试满次数后结束。restoreWait 之内 ctx 结束则提前返回。
 func (a *app) restoreLoop(ctx context.Context, wait time.Duration) {
+	var failed []string
 	for round := 1; round <= restoreRounds; round++ {
-		failed, err := a.restoreOnce(ctx)
-		if err == nil && failed == 0 {
+		var err error
+		failed, err = a.restoreOnce(ctx)
+		if err == nil && len(failed) == 0 {
 			return
 		}
 		if err != nil {
@@ -68,9 +70,19 @@ func (a *app) restoreLoop(ctx context.Context, wait time.Duration) {
 		}
 	}
 	fmt.Fprintln(a.out, "恢复槽位：仍有槽位未恢复，已停止重试；排查后请执行 cc-cluster up")
+	a.notifyRestoreFailed(ctx, failed)
 }
 
-func (a *app) restoreOnce(ctx context.Context) (failed int, err error) {
+// notifyRestoreFailed 把“仍有槽位未恢复”发到通知渠道：开机自动恢复时没有人在看输出。
+func (a *app) notifyRestoreFailed(ctx context.Context, failed []string) {
+	defer func() { _ = recover() }()
+	if eng, _, err := a.open(ctx, false); err == nil {
+		eng.NotifyRestoreFailed(ctx, failed)
+	}
+}
+
+// restoreOnce 恢复一遍，返回仍未恢复的槽位。
+func (a *app) restoreOnce(ctx context.Context) (failed []string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("内部错误：%v", r)
@@ -80,15 +92,15 @@ func (a *app) restoreOnce(ctx context.Context) (failed int, err error) {
 	defer cancel()
 	eng, _, err := a.open(rctx, true)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	res, err := eng.RestoreSlots(rctx)
 	if err != nil && !errors.Is(err, context.Canceled) {
-		return 0, err
+		return nil, err
 	}
 	for _, r := range res {
 		if r.Err != nil {
-			failed++
+			failed = append(failed, r.Slot)
 		}
 	}
 	return failed, nil

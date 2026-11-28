@@ -297,6 +297,7 @@ func (e *Engine) RefreshDueSubs(ctx context.Context) int {
 		return 0
 	}
 	done := 0
+	var failed []string
 	for _, sub := range subs {
 		if sub.Local() || sub.EveryMin <= 0 || ctx.Err() != nil {
 			continue
@@ -310,8 +311,15 @@ func (e *Engine) RefreshDueSubs(ctx context.Context) int {
 		}
 		if _, err := e.SubRefresh(ctx, sub.ID); err == nil {
 			done++
+		} else if sub.LastError == "" {
+			// 只在由成功转为失败时通知：持续失败的订阅不每次都通知。
+			// 失败已记在订阅上才算数，否则（例如没有取到锁）下一轮还会再来。
+			if now, rerr := e.st.Sub(sub.ID); rerr == nil && now.LastError != "" {
+				failed = append(failed, sub.ID)
+			}
 		}
 	}
+	e.notifySubFailed(ctx, failed)
 	return done
 }
 

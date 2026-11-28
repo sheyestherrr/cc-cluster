@@ -4,6 +4,7 @@
 //
 //	<数据目录>/                       0700
 //	├── cluster.json                  集群设置
+//	├── notify.json                   通知渠道的地址与密钥，含凭据，0600
 //	├── nodes.d/<node-id>.json        节点片段与角色，含凭据，0600
 //	├── subs/<sub-id>.json            订阅地址与拉取到的节点列表，含凭据，0600
 //	├── gateways/<gw-id>/gateway.json 网关期望配置
@@ -109,6 +110,20 @@ func (s *Store) Cluster() (model.Cluster, error) {
 // SaveCluster 写回集群设置。
 func (s *Store) SaveCluster(c model.Cluster) error {
 	return writeJSON(s.path("cluster.json"), c)
+}
+
+// ---- 通知 ----
+
+// Notify 读取通知的设置；没有设置过时返回零值。
+func (s *Store) Notify() (model.Notify, error) {
+	var n model.Notify
+	err := readJSON(s.path("notify.json"), &n)
+	return n, ignoreNotExist(err)
+}
+
+// SaveNotify 写入通知的设置（含各渠道的地址与密钥，0600）。
+func (s *Store) SaveNotify(n model.Notify) error {
+	return writeJSON(s.path("notify.json"), n)
 }
 
 // ---- 节点 ----
