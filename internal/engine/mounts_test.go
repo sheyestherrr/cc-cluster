@@ -169,3 +169,21 @@ func TestAddSlotAndWorkspaceRejectSymlinkedHome(t *testing.T) {
 		t.Fatalf("被拒绝的挂载不应写入槽位: %+v", sl.Mounts)
 	}
 }
+
+// 数据目录迁移后，原有的 worker 仍挂载旧的路径：环境检查靠这个判断。
+func TestHomeMovedFrom(t *testing.T) {
+	binds := []string{"/old/data/slots/a/home:/home/user", "/data/projects/app:/data/projects/app:ro", "/old/data/slots/a/etc/dmi:/sys/class/dmi/id:ro"}
+	if src, moved := homeMovedFrom(binds, "/home/user", "/new/data/slots/a/home"); !moved || src != "/old/data/slots/a/home" {
+		t.Errorf("挂载自别处时应给出原路径: %q %v", src, moved)
+	}
+	if _, moved := homeMovedFrom(binds, "/home/user", "/old/data/slots/a/home/"); moved {
+		t.Error("路径相同（只是写法不同）时不算迁移")
+	}
+	// 没有挂到 HOME 的项（不是本项目创建的容器）：不判断。
+	if _, moved := homeMovedFrom(binds[1:], "/home/user", "/new/data/slots/a/home"); moved {
+		t.Error("找不到 HOME 的挂载时不应判为迁移")
+	}
+	if _, moved := homeMovedFrom(nil, "/home/user", "/new/data/slots/a/home"); moved {
+		t.Error("没有挂载时不应判为迁移")
+	}
+}

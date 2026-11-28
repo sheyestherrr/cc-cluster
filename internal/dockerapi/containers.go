@@ -102,6 +102,10 @@ type Container struct {
 		Hostname string            `json:"Hostname"`
 		Labels   map[string]string `json:"Labels"`
 	} `json:"Config"`
+	HostConfig struct {
+		// Binds 是创建时指定的挂载，写法为 "宿主路径:容器路径[:选项]"。
+		Binds []string `json:"Binds"`
+	} `json:"HostConfig"`
 	NetworkSettings struct {
 		Networks map[string]EndpointSettings `json:"Networks"`
 	} `json:"NetworkSettings"`

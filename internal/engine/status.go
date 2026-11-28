@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -167,6 +168,16 @@ func (e *Engine) Doctor(ctx context.Context) []Check {
 		add("Docker 信息", true, fmt.Sprintf("%s，cgroup v%s，存储驱动 %s，安全选项 %v", info.OperatingSystem, info.CgroupVersion, info.Driver, info.SecurityOptions))
 	}
 
+	// 数据目录迁移或改名后，已有的 worker 仍挂载原来的路径。
+	if stale, from := e.staleWorkers(ctx); len(stale) > 0 {
+		add("数据目录与容器", false, fmt.Sprintf(
+			"槽位 %s 的 worker 挂载的是另一个数据目录（%s）。数据目录已迁移或改名时，对这些槽位执行 slot up <槽位> --recreate 重建 worker；"+
+				"该目录仍在使用时，两个数据目录的容器名前缀相同（%s），需为其中之一使用不同的前缀（导入时用 import --name 指定）",
+			nameList(stale), from, e.cl.Name))
+	} else {
+		add("数据目录与容器", true, "现有的 worker 挂载的均为当前数据目录")
+	}
+
 	gwImage := e.cl.GatewayImage
 	hasGW, err := e.dk.ImageExists(ctx, gwImage)
 	add("网关镜像 "+gwImage, hasGW && err == nil, imageDetail(hasGW, err, imageHint(gwImage)))
@@ -204,6 +215,43 @@ func (e *Engine) Doctor(ctx context.Context) []Check {
 		add("容器内网络能力", true, "veth、策略路由、TUN 设备可用；"+lastLines(res.Stdout, 1))
 	}
 	return out
+}
+
+// staleWorkers 找出 HOME 挂载自别处的 worker：返回这些槽位，以及其中一个实际挂载的数据目录。
+func (e *Engine) staleWorkers(ctx context.Context) (stale []string, from string) {
+	slots, err := e.st.Slots()
+	if err != nil {
+		return nil, ""
+	}
+	for _, sl := range slots {
+		c, ok, err := e.inspect(ctx, e.WorkerContainer(sl.ID))
+		if err != nil || !ok {
+			continue
+		}
+		ident, _, err := e.st.Identity(sl.ID)
+		if err != nil {
+			continue
+		}
+		if src, moved := homeMovedFrom(c.HostConfig.Binds, ident.Home(), e.st.HomeDir(sl.ID)); moved {
+			stale = append(stale, sl.ID)
+			if from == "" {
+				// HOME 在 <数据目录>/slots/<槽位>/home。
+				from = filepath.Dir(filepath.Dir(filepath.Dir(src)))
+			}
+		}
+	}
+	return stale, from
+}
+
+// homeMovedFrom 在容器的挂载中找出挂到 home 的那一项；它的宿主路径不是 want 时返回该路径。
+func homeMovedFrom(binds []string, home, want string) (src string, moved bool) {
+	for _, b := range binds {
+		parts := strings.SplitN(b, ":", 3)
+		if len(parts) >= 2 && parts[1] == home {
+			return parts[0], filepath.Clean(parts[0]) != filepath.Clean(want)
+		}
+	}
+	return "", false
 }
 
 func imageDetail(has bool, err error, hint string) string {
