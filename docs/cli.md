@@ -70,6 +70,8 @@ cc-cluster claude work [目录]      # 同上，并直接启动 Claude Code
 cc-cluster status                  # 网关与各槽位的状态
 cc-cluster slot stop work          # 停止 worker，保留 HOME 与身份
 cc-cluster slot up work            # 再次启动；worker 或网关重启后也需执行，以重新接线
+cc-cluster up                      # 宿主或 Docker 重启后：重新启动此前已就绪的全部槽位
+cc-cluster forward work 3000       # 将本机 127.0.0.1:3000 转发到槽内的 127.0.0.1:3000，按 Ctrl-C 停止；3000:8080 可另选宿主端口
 
 cc-cluster slot hold work --reason "出口异常"     # 立即断网并保持
 cc-cluster slot release work && cc-cluster slot up work
@@ -127,6 +129,7 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
 | `slot add\|list\|note\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|unmount` | 槽位 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
+| `forward <槽位> <端口>[:<宿主端口>]` | 将宿主 `127.0.0.1` 上的端口转发到槽内的 `127.0.0.1` |
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
 | `up` / `service install\|uninstall\|status` | 宿主重启后恢复此前已就绪的槽位 / 开机自动运行（systemd 用户服务） |
 | `render <网关>` | 预览网关的核心配置（默认隐藏凭据） |
@@ -137,6 +140,8 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 `init` 的参数：`--gateway-image`、`--worker-image` 指定两个镜像（发布版默认为与自身版本相同的发布镜像，源码构建的版本默认为本机构建的 `cc-cluster-gateway:dev` 与 `cc-cluster-worker:dev`）；`--name` 为容器名前缀，默认为 `cc-<用户名>`，容器名为 `cc-<用户名>-w-<槽位>`、`cc-<用户名>-gw-<网关>`，同一台机器上的多个用户不会重名；同一用户使用多个数据目录时，请为每个目录指定不同的前缀。
 
 `web`：默认在后台启动网页界面并输出地址，日志写入数据目录的 `web.log`；同一数据目录只运行一个实例，重复执行只输出现有的地址；二进制更新后再次执行，会将运行中的旧版本重启为新版本（沿用原来的端口与选项），以 `--foreground` 运行的除外。`web stop` 停止；`--foreground` 在前台运行（由 systemd 等管理时使用）。`--port` 指定端口（默认 7878；未指定且被占用时自动改用后面的空闲端口，指定后只使用该端口）。访问令牌保存在数据目录的 `web.token` 中，固定不变；需要更换时删除该文件并重启。在终端中用 `enter`、`claude` 或不带参数的 `cc-cluster` 进入槽位时，网页界面未运行则自动启动。
+
+`forward`：worker 没有任何网络入口，槽内启动的开发服务器、需要浏览器回调到 `localhost` 的登录流程，从宿主无法直接访问。`forward <槽位> <端口>` 在宿主的 `127.0.0.1` 上监听同一端口，每个连接经 `docker exec` 接到槽内的 `127.0.0.1:<端口>`，命令结束时转发停止。只监听本机地址，不改变 worker 的网络，槽位的出口不受影响。网页的槽位详情“运维”页签中也可开启，此时转发随网页界面或槽位的停止而结束。槽内的服务须监听 `127.0.0.1` 或 `0.0.0.0`；worker 镜像中需要有 bash（发布的镜像已包含）。
 
 `up`：宿主或 Docker 重启后，重新启动此前已就绪、现未接线的槽位，逐个输出结果。用 `slot stop` 停止的和手动断网的槽位不在其内；配置待应用的槽位仍接着线，不作处理。启动的流程与 `slot up` 相同（探测链路、核对出口），出口不符时不接线。
 

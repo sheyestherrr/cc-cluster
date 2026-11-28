@@ -182,6 +182,10 @@ ip rule add pref 1005 iif cs2 unreachable                       # TUN 不存在�
 
 **宿主 tmux 桥接**按槽位开启：管理器在宿主上为该槽位启动一个专用的 tmux server，将 socket 目录挂载到 worker，槽内的 Claude Code 经 tmux-mcp 操作它。这是一条有意开放的通道——经它执行的命令在宿主上运行，使用宿主用户的权限与宿主网络，不受槽位出口与断网的限制。默认不开放结束 session / window / pane 的工具。
 
+**端口转发**由使用者按需开启：管理器在宿主的 `127.0.0.1` 上监听一个端口，每个连接经一次 `docker exec` 接到 worker 内的 `127.0.0.1`。它不改变 worker 的网络命名空间，不增加出站路径，只提供“宿主进入槽内”这一个方向；转发存在于发起它的进程内（`forward` 命令或网页进程），不写入数据目录。
+
+**宿主重启后的恢复**按应用记录判断：槽位最近一次启动通过了出口复测、之后未被使用者停止（停止时在应用记录中标记）、也未手动断网，而现在未接线，即视为需要恢复。恢复时逐个执行完整的启动流程。网关与 worker 容器仍不设自动重启；开机自动运行由 systemd 用户服务承担，它只运行管理器本身。
+
 ## 代码结构
 
 | 路径 | 内容 |
@@ -195,6 +199,7 @@ ip rule add pref 1005 iif cs2 unreachable                       # TUN 不存在�
 | `internal/dockerapi` | 经 Unix socket 的最小 Docker Engine API 客户端 |
 | `internal/engine` | 编排：应用网关配置、接线、探测、持续检测、流量与连接的采样、tmux 桥接 |
 | `internal/update` | 版本比较、发布列表的读取，二进制的下载、校验与替换；不读写数据目录 |
+| `internal/forward` | 宿主回环端口到槽内回环端口的转发 |
 | `internal/cli`、`internal/web` | 命令行与交互面板、网页服务 |
 | `images/gateway`、`images/worker` | 两个镜像 |
 | `test/e2e` | 端到端测试：两个 internal 网络与模拟节点，不访问外部地址 |
