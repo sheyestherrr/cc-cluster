@@ -79,7 +79,7 @@ cc-cluster init \
 
 </details>
 
-**数据目录**保存槽位的 HOME、身份与节点配置，默认为 `~/.cc-cluster`；可用环境变量 `CC_CLUSTER_DATA` 或参数 `--data-dir` 指定其他目录。
+**数据目录**保存槽位的 HOME、身份与节点配置，默认为 `~/.cc-cluster`；可用环境变量 `CC_CLUSTER_DATA` 或参数 `--data-dir` 指定其他目录。备份或迁移到别的目录、别的机器时，用 `cc-cluster export` 导出为一个文件，再用 `cc-cluster import` 恢复，见[命令行文档](docs/cli.md#备份与迁移)。
 
 **升级**：执行 `cc-cluster update`。它下载新版本并验证校验和，然后只替换 `cc-cluster` 二进制文件：槽位、节点、订阅与设置不变，运行中的容器不受影响，后台运行的网页界面自动重启为新版本。网页侧栏左上角显示当前版本，有新版本时版本号旁出现提示点；点击版本号可查看最新版本与更新说明。`cc-cluster update --check` 仅检查，不安装。各版本的变更见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -179,7 +179,7 @@ $ cc-cluster
 
 | 文档 | 内容 |
 | --- | --- |
-| [命令行](docs/cli.md) | 全部命令：快速开始、订阅、日常使用、直出、备用中转、流量与连接、名称与备注 |
+| [命令行](docs/cli.md) | 全部命令：快速开始、订阅、日常使用、直出、备用中转、流量与连接、备份与迁移、名称与备注 |
 | [宿主 tmux 桥接](docs/tmux-bridge.md) | 使槽内的 Claude Code 可操作宿主上的程序（可选） |
 | [通知](docs/notify.md) | 出口变更、槽位无法连接等情况发生时发送通知：Webhook、Telegram、Bark、ntfy、企业微信、飞书、钉钉（可选） |
 | [架构说明](ARCHITECTURE.md) | 接线、路由、故障时的行为等原理 |
