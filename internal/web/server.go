@@ -143,6 +143,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if !s.opt.NoWatch {
 		go engine.Watch(ctx, s.opt.WatchInterval, open)
 	}
+	// 没有浏览器开着页面时也按时查看新版本，有新版本时发通知。
+	go s.notifyUpdateLoop(ctx)
 	// 也顺带采样各槽位的流量与连接：界面上的实时数和历史趋势都从这里来。
 	sampled := make(chan struct{})
 	if s.opt.NoSample {
@@ -188,6 +190,12 @@ func (s *Server) Handler(port int) http.Handler {
 	api("GET /api/doctor", true, func(c *call) (any, error) { return checks(c.eng.Doctor(c.ctx)), nil })
 	api("GET /api/ops", false, s.ops)
 	api("GET /api/update", false, s.updateInfo)
+	api("GET /api/notify", false, s.notifyList)
+	api("POST /api/notify", false, s.notifyAdd)
+	api("POST /api/notify/{id}", false, s.notifyUpdate)
+	api("DELETE /api/notify/{id}", false, func(c *call) (any, error) { return nil, c.eng.RemoveNotifier(c.id) })
+	api("POST /api/notify/{id}/test", false, func(c *call) (any, error) { return nil, c.eng.TestNotifier(c.ctx, c.id) })
+	api("POST /api/settings/notify-rounds", false, s.notifyRounds)
 	api("POST /api/settings/exit-report", false, func(c *call) (any, error) {
 		var in struct {
 			Auto bool `json:"auto"`

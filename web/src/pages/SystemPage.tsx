@@ -3,6 +3,7 @@
 import { CheckCircle2, Loader2, Pencil, RefreshCw, Stethoscope, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Field, FormGrid, SwitchItem } from "@/components/Form";
+import { NotifyPanel } from "@/components/NotifyPanel";
 import { ErrorBox, Page, PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
@@ -161,6 +162,8 @@ export function SystemPage({ state, loadError, refresh }: Props) {
           )}
         </Card>
       </div>
+
+      <NotifyPanel onChanged={() => void loadOps()} />
 
       <Card className="panel">
         <PanelHead title="操作记录" hint="最近 40 条">

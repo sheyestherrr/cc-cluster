@@ -2,10 +2,14 @@ package web
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/sheyestherrr/cc-cluster/internal/engine"
+	"github.com/sheyestherrr/cc-cluster/internal/model"
+	"github.com/sheyestherrr/cc-cluster/internal/store"
 	"github.com/sheyestherrr/cc-cluster/internal/update"
 )
 
@@ -61,6 +65,99 @@ func (s *Server) updateClient() *update.Client {
 	return update.NewClient(s.opt.Version)
 }
 
+// startUpdateCheck 在该查的时候发起一次检查，返回等它结束用的通道；已有检查在进行时返回那一次的，
+// 不需要查时返回 nil。force 是使用者点了“检查更新”。
+func (s *Server) startUpdateCheck(force bool) <-chan struct{} {
+	u := &s.upd
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.running != nil {
+		return u.running
+	}
+	age := time.Since(u.checked)
+	var due bool
+	switch {
+	case u.checked.IsZero():
+		due = force || !s.opt.NoUpdateCheck
+	case force:
+		due = age >= updateMinGap
+	case s.opt.NoUpdateCheck:
+		due = false
+	case u.err != "":
+		due = age >= updateRetry
+	default:
+		due = age >= updateFresh
+	}
+	if !due {
+		return nil
+	}
+	wait := make(chan struct{})
+	u.running = wait
+	go s.runUpdateCheck(wait)
+	return wait
+}
+
+// updateNotifyEvery 是为通知而查看新版本的间隔；是否真的去查仍按 startUpdateCheck 的规则。
+const updateNotifyEvery = time.Hour
+
+// notifyUpdateLoop 在网页进程运行期间按时查看是否有新版本，有就发通知：
+// 以服务方式常驻时没有浏览器开着页面，不这样做就没有人触发检查。
+func (s *Server) notifyUpdateLoop(ctx context.Context) {
+	if s.opt.NoUpdateCheck || !update.IsRelease(s.opt.Version) {
+		return
+	}
+	wait := 2 * time.Minute
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = updateNotifyEvery
+		func() {
+			defer func() { _ = recover() }()
+			s.notifyUpdateOnce(ctx)
+		}()
+	}
+}
+
+// notifyUpdateOnce 查看一次：有渠道要“有新版本”的通知时才去查，查到新版本就通知（同一个版本只通知一次）。
+func (s *Server) notifyUpdateOnce(ctx context.Context) {
+	st, err := store.Open(s.opt.DataDir)
+	if err != nil {
+		return
+	}
+	eng, err := engine.New(st, nil, io.Discard)
+	if err != nil {
+		return
+	}
+	cfg, err := eng.NotifyConfig()
+	if err != nil {
+		return
+	}
+	wanted := false
+	for _, t := range cfg.Targets {
+		wanted = wanted || t.Wants(model.EventUpdate)
+	}
+	if !wanted {
+		return
+	}
+	if wait := s.startUpdateCheck(false); wait != nil {
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return
+		}
+	}
+	u := &s.upd
+	u.mu.Lock()
+	newer, latest := u.ok && u.res.Newer, u.res.Latest.Version
+	u.mu.Unlock()
+	if newer {
+		_ = eng.NotifyUpdate(ctx, s.opt.Version, latest)
+	}
+}
+
 // runUpdateCheck 查一次并记下结果。它不随发起它的那个请求取消：页面刷新或关掉了，
 // 结果照样记下来给之后的请求用，也不会把“请求被取消”记成检查失败。
 func (s *Server) runUpdateCheck(done chan struct{}) {
@@ -89,31 +186,7 @@ func (s *Server) runUpdateCheck(done chan struct{}) {
 func (s *Server) updateInfo(c *call) (any, error) {
 	force := c.r.URL.Query().Get("refresh") == "1"
 	u := &s.upd
-	u.mu.Lock()
-	wait := u.running
-	if wait == nil {
-		age := time.Since(u.checked)
-		var due bool
-		switch {
-		case u.checked.IsZero():
-			due = force || !s.opt.NoUpdateCheck
-		case force:
-			due = age >= updateMinGap
-		case s.opt.NoUpdateCheck:
-			due = false
-		case u.err != "":
-			due = age >= updateRetry
-		default:
-			due = age >= updateFresh
-		}
-		if due {
-			wait = make(chan struct{})
-			u.running = wait
-			go s.runUpdateCheck(wait)
-		}
-	}
-	u.mu.Unlock()
-	if wait != nil {
+	if wait := s.startUpdateCheck(force); wait != nil {
 		select {
 		case <-wait:
 		case <-c.ctx.Done():

@@ -485,10 +485,54 @@ export const api = {
   slotSet: (slot: string, config: SlotConfig) => post<{ warnings: string[] }>(`slots/${id(slot)}/config`, config),
   slotMountAdd: (slot: string, dir: string) => post(`slots/${id(slot)}/mounts`, { dir }),
   slotMountRemove: (slot: string, target: string) => del(`slots/${id(slot)}/mounts?target=${id(target)}`),
+  notify: () => get<NotifySettings>("notify"),
+  notifyAdd: (n: NotifierInput) => post("notify", n),
+  /** 修改通知渠道；url 与 secret 留空表示保持原值。 */
+  notifyUpdate: (n: NotifierInput) => post(`notify/${id(n.id)}`, n),
+  notifyRemove: (target: string) => del(`notify/${id(target)}`),
+  notifyTest: (target: string) => post(`notify/${id(target)}/test`),
+  setNotifyRounds: (rounds: number) => post("settings/notify-rounds", { rounds }),
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
   slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),
 };
+
+/** 名称与中文说明。 */
+export interface Label {
+  id: string;
+  label: string;
+}
+
+/** 一个通知渠道。地址与密钥保存后不返回：host 是地址中的主机，has_secret 表示保存了密钥。 */
+export interface Notifier {
+  id: string;
+  kind: string;
+  host?: string;
+  chat?: string;
+  has_secret: boolean;
+  /** 要通知的事件；为空表示全部。 */
+  events: string[];
+  with_ip: boolean;
+}
+
+export interface NotifySettings {
+  targets: Notifier[];
+  /** 槽位连续几轮检测无法连接后通知。 */
+  rounds: number;
+  kinds: Label[];
+  events: Label[];
+}
+
+/** 新增或修改通知渠道时提交的内容；修改时 url 与 secret 留空表示保持原值。 */
+export interface NotifierInput {
+  id: string;
+  kind: string;
+  url: string;
+  secret: string;
+  chat: string;
+  events: string[];
+  with_ip: boolean;
+}
 
 /** 槽位里可以修改的配置；memory 的写法与新建时相同，空串表示不限。 */
 export interface SlotConfig {

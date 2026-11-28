@@ -27,13 +27,29 @@ const names: Record<string, string> = {
   "sub.rm": "删除订阅",
   "tmux.start": "启动宿主 tmux",
   "tmux.kill": "关闭宿主 tmux",
+  "slot.set": "修改槽位配置",
+  "notify.add": "添加通知渠道",
+  "notify.set": "修改通知渠道",
+  "notify.rm": "删除通知渠道",
+  "notify.rounds": "设置通知的轮数",
+  "notify.test": "发送测试通知",
+  "notify.send": "发送通知",
   "cluster.exit-report": "设置出口评估",
   "cluster.images": "更换镜像",
   watch: "持续检测",
 };
 
 const kinds: Record<string, string> = { slot: "槽位", gateway: "网关", node: "节点", sub: "订阅" };
-const details: Record<string, string> = { landing: "落地", transit: "中转" };
+const details: Record<string, string> = {
+  landing: "落地",
+  transit: "中转",
+  webhook: "通用 Webhook",
+  telegram: "Telegram",
+  bark: "Bark",
+  wecom: "企业微信群机器人",
+  feishu: "飞书自定义机器人",
+  dingtalk: "钉钉自定义机器人",
+};
 
 export function opName(op: string): string {
   if (names[op]) return names[op];
