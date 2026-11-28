@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -68,6 +69,66 @@ func TestForwardRelaysBothDirections(t *testing.T) {
 	}
 }
 
+// stuckRemote 代替容器内的一端：不读取发来的内容；release 关闭后给出应答并结束。
+type stuckRemote struct {
+	writing, release, closed chan struct{}
+	writeOnce, closeOnce     sync.Once
+	replied                  bool
+}
+
+func (r *stuckRemote) Read(p []byte) (int, error) {
+	select {
+	case <-r.release:
+	case <-r.closed:
+		return 0, io.ErrClosedPipe
+	}
+	if r.replied {
+		return 0, io.EOF
+	}
+	r.replied = true
+	return copy(p, "reply"), nil
+}
+
+func (r *stuckRemote) Write([]byte) (int, error) {
+	r.writeOnce.Do(func() { close(r.writing) })
+	<-r.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (r *stuckRemote) Close() error {
+	r.closeOnce.Do(func() { close(r.closed) })
+	return nil
+}
+
+// 容器内的一端结束时，宿主一方发来的内容还没有读完：连接不应被重置，已传回的应答应完整。
+func TestForwardEndsCleanlyWithUnreadClientData(t *testing.T) {
+	remote := &stuckRemote{writing: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+	f, err := Start(context.Background(), 0, func(context.Context) (io.ReadWriteCloser, error) { return remote, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", f.HostPort()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	// 第一段被读走后卡在向容器内写入上；第二段留在连接的接收缓冲区里，没有人读。
+	fmt.Fprint(c, "first")
+	select {
+	case <-remote.writing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("第一段没有被转交")
+	}
+	fmt.Fprint(c, "second")
+	time.Sleep(50 * time.Millisecond)
+	close(remote.release)
+	if b, err := io.ReadAll(c); err != nil || string(b) != "reply" {
+		t.Fatalf("应答应完整传回，连接应正常结束: %q %v", b, err)
+	}
+}
+
 func TestForwardClosesClientWhenDialFails(t *testing.T) {
 	f, err := Start(context.Background(), 0, func(context.Context) (io.ReadWriteCloser, error) {
 		return nil, errors.New("容器未运行")
@@ -82,6 +143,8 @@ func TestForwardClosesClientWhenDialFails(t *testing.T) {
 	}
 	defer c.Close()
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	// 对方已经发出请求（浏览器即如此）：连接应正常结束，而不是被重置。
+	fmt.Fprint(c, "GET / HTTP/1.1\r\n\r\n")
 	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("连不上容器内的端口时应直接关闭连接: %v", err)
 	}

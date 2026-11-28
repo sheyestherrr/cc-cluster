@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // script 在容器内把标准输入输出接到本机的一个 TCP 端口。用 bash 自带的 /dev/tcp，不要求镜像里有 nc 或 socat。
@@ -164,16 +165,15 @@ func (f *Forward) serve(ctx context.Context, c net.Conn) {
 	defer c.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// ctx 结束时打断阻塞着的读写。
+	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	remote, err := f.dial(ctx)
 	if err != nil {
+		linger(c)
 		return
 	}
 	defer remote.Close()
-	go func() { // ctx 结束时打断两边阻塞着的读写
-		<-ctx.Done()
-		_ = c.Close()
-		_ = remote.Close()
-	}()
+	defer context.AfterFunc(ctx, func() { _ = remote.Close() })()
 	up, down := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(up)
@@ -190,11 +190,29 @@ func (f *Forward) serve(ctx context.Context, c net.Conn) {
 	// 容器内的一端结束就整体结束；只是宿主一方发完时，等应答传完。
 	select {
 	case <-down:
-		return
 	case <-up:
+		select {
+		case <-down:
+		case <-ctx.Done():
+			return
+		}
 	}
-	select {
-	case <-down:
-	case <-ctx.Done():
+	// 容器内的一端已经结束：停止转交（仍在写入的一方随之返回），再结束宿主一方的连接。
+	_ = remote.Close()
+	linger(c)
+}
+
+// lingerWait 是容器内的一端结束后，等待宿主一方关闭连接的最长时间。
+const lingerWait = 2 * time.Second
+
+// linger 结束一条宿主连接：先只关闭发送方向，读完对方已发出和仍在发送的内容，
+// 对方关闭或超过 lingerWait 后返回，由调用方关闭连接。
+// 连接上还有未读的内容时直接关闭，内核会以 RST 代替正常的结束，对方可能读不到已经传回的应答。
+func linger(c net.Conn) {
+	cw, ok := c.(interface{ CloseWrite() error })
+	if !ok || cw.CloseWrite() != nil {
+		return
 	}
+	_ = c.SetReadDeadline(time.Now().Add(lingerWait))
+	_, _ = io.Copy(io.Discard, c)
 }
