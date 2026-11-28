@@ -23,10 +23,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
+	"github.com/sheyestherrr/cc-cluster/internal/forward"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 	"github.com/sheyestherrr/cc-cluster/internal/update"
@@ -79,6 +81,9 @@ type Server struct {
 	traffic *engine.Traffic
 	// upd 是版本检查在内存里的结果。
 	upd updater
+	// fwd 是进行中的端口转发；ctx 是服务运行期间有效的 context，转发随它结束。
+	fwd forwards
+	ctx atomic.Pointer[context.Context]
 }
 
 // New 创建网页服务。没有给访问令牌时生成一个。
@@ -91,6 +96,7 @@ func New(opt Options) (*Server, error) {
 		}
 	}
 	s := &Server{opt: opt, token: token, assets: opt.Assets, traffic: engine.NewTraffic()}
+	s.fwd.all = map[forwardKey]*forward.Forward{}
 	if s.assets == nil {
 		sub, err := fs.Sub(distFS, "dist")
 		if err != nil {
@@ -119,6 +125,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	if !ok || !addr.IP.IsLoopback() {
 		return errors.New("网页界面仅可监听本机回环地址")
 	}
+	s.ctx.Store(&ctx)
+	defer s.fwd.stopAll()
 	srv := &http.Server{Handler: s.Handler(addr.Port), ReadHeaderTimeout: 10 * time.Second}
 	open := func(ctx context.Context) (*engine.Engine, error) {
 		st, err := store.Open(s.opt.DataDir)
@@ -271,7 +279,13 @@ func (s *Server) Handler(port int) http.Handler {
 
 	api("POST /api/slots", false, s.slotAdd)
 	api("POST /api/slots/{id}/up", true, s.slotUp)
-	api("POST /api/slots/{id}/stop", true, func(c *call) (any, error) { return nil, c.eng.SlotStop(c.ctx, c.id) })
+	api("POST /api/slots/{id}/stop", true, func(c *call) (any, error) {
+		err := c.eng.SlotStop(c.ctx, c.id)
+		if err == nil {
+			s.fwd.stop(c.id, 0)
+		}
+		return nil, err
+	})
 	api("POST /api/slots/{id}/hold", true, func(c *call) (any, error) {
 		var in struct {
 			Reason string `json:"reason"`
@@ -283,8 +297,17 @@ func (s *Server) Handler(port int) http.Handler {
 	})
 	api("POST /api/slots/{id}/release", false, func(c *call) (any, error) { return nil, c.eng.SlotRelease(c.id) })
 	api("DELETE /api/slots/{id}", true, func(c *call) (any, error) {
-		return nil, c.eng.SlotRemove(c.ctx, c.id, c.r.URL.Query().Get("purge") == "1")
+		err := c.eng.SlotRemove(c.ctx, c.id, c.r.URL.Query().Get("purge") == "1")
+		if err == nil {
+			s.fwd.stop(c.id, 0)
+		}
+		return nil, err
 	})
+
+	// 端口转发：宿主 127.0.0.1 上的端口接到槽内的 127.0.0.1，存在于本进程内。
+	api("GET /api/slots/{id}/forwards", false, s.forwardList)
+	api("POST /api/slots/{id}/forwards", true, s.forwardAdd)
+	api("DELETE /api/slots/{id}/forwards/{port}", false, s.forwardRemove)
 
 	// 流量与连接：实时的数来自这个进程里的采样循环，历史来自数据目录。
 	api("GET /api/traffic", false, func(c *call) (any, error) { return s.traffic.Snapshot(), nil })

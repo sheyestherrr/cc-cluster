@@ -10,6 +10,7 @@ import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
+import { SlotForwards } from "@/components/SlotForwards";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
 import { SlotTraffic } from "@/components/SlotTraffic";
 import { Button } from "@/components/ui/button";
@@ -544,6 +545,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
 
         {tab === "ops" && (
           <div className="platform-detail-tabpanel platform-ops-tabpanel">
+            <SlotForwards s={s} />
             <div className="platform-drawer-section-head">
               <h4>运维操作</h4>
               <p>以下操作立即对该槽位生效，请谨慎执行。</p>

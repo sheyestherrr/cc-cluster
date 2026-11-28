@@ -481,4 +481,14 @@ export const api = {
   slotHold: (slot: string, reason: string) => post(`slots/${id(slot)}/hold`, { reason }),
   slotRelease: (slot: string) => post(`slots/${id(slot)}/release`),
   removeSlot: (slot: string, purge: boolean) => del(`slots/${id(slot)}${purge ? "?purge=1" : ""}`),
+  slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
+  slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
+  slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),
 };
+
+/** 一条端口转发：宿主 127.0.0.1 上的 host_port 接到槽内 127.0.0.1 的 port。 */
+export interface Forward {
+  port: number;
+  host_port: number;
+  conns: number;
+}
