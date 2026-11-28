@@ -342,9 +342,14 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 			if err != nil {
 				return m, res, fmt.Errorf("写入 %s: %w", rel, err)
 			}
-			n, err := io.Copy(f, tr)
+			src := &source{r: tr}
+			n, err := io.Copy(f, src)
 			if cerr := f.Close(); err == nil {
 				err = cerr
+			}
+			// 读不下去是导出文件的问题，写不进去是本机的问题：分开说明。
+			if src.err != nil {
+				return m, res, fmt.Errorf("导出文件已损坏：%w", src.err)
 			}
 			if err != nil {
 				return m, res, fmt.Errorf("写入 %s: %w", rel, err)
@@ -375,6 +380,20 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 		_ = os.Chtimes(dirs[i].path, dirs[i].time, dirs[i].time)
 	}
 	return m, res, nil
+}
+
+// source 记下从导出文件读取时的错误，用来与写入目标时的错误区分。
+type source struct {
+	r   io.Reader
+	err error
+}
+
+func (s *source) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.err = err
+	}
+	return n, err
 }
 
 // RemoveTree 删除导入的目录。其中可能有只读的目录，先改成可写再删。

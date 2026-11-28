@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -261,28 +262,64 @@ func TestImportRejectsUnsafeArchives(t *testing.T) {
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("不应写到目标目录之外: %v", entries)
 	}
-	// 截断的文件、校验和不符的文件：报告已损坏，不留下目录。HOME 中有只读的目录，同样要删干净。
+	// 校验和不符的文件：报告已损坏，不留下目录。HOME 中有只读的目录，同样要删干净。
 	full := export(t, sample(t), true)
 	flipped := bytes.Clone(full)
 	flipped[len(flipped)-8] ^= 0xff // gzip 流末尾的 CRC-32
-	for what, data := range map[string][]byte{"截断": full[:len(full)/2], "校验和不符": flipped} {
+	dst := filepath.Join(t.TempDir(), "restored")
+	if _, _, err := Import(bytes.NewReader(flipped), dst, nil); err == nil || !strings.Contains(err.Error(), "损坏") {
+		t.Errorf("校验和不符的导出文件应报告已损坏: %v", err)
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		t.Error("校验和不符：失败后不应留下目录")
+	}
+	// 截断的文件：不论断在说明、文件头、文件内容还是末尾的校验和，都要报告，且不留下目录。
+	// 压缩后的字节随 Go 的版本不同，所以各个位置都试，不依赖某一个位置落在哪一部分。
+	for cut := 1; cut < len(full); cut += 5 {
 		dst := filepath.Join(t.TempDir(), "restored")
-		_, _, err := Import(bytes.NewReader(data), dst, nil)
-		if err == nil || !strings.Contains(err.Error(), "损坏") {
-			t.Errorf("%s的导出文件应报告已损坏: %v", what, err)
+		_, _, err := Import(bytes.NewReader(full[:cut]), dst, nil)
+		if err == nil || !(errors.Is(err, ErrNotExport) || strings.Contains(err.Error(), "损坏")) {
+			t.Fatalf("截断在第 %d 字节（共 %d）的导出文件应报告已损坏: %v", cut, len(full), err)
 		}
 		if _, err := os.Lstat(dst); err == nil {
-			t.Errorf("%s：失败后不应留下目录", what)
+			t.Fatalf("截断在第 %d 字节：失败后不应留下目录", cut)
 		}
 	}
 	// 流之后多出的内容不影响导入。
 	padded := append(bytes.Clone(full), "trailing"...)
-	dst := filepath.Join(t.TempDir(), "restored")
+	dst = filepath.Join(t.TempDir(), "restored")
 	if _, _, err := Import(bytes.NewReader(padded), dst, nil); err != nil {
 		t.Errorf("导出文件之后多出的内容应被忽略: %v", err)
 	}
 	if err := RemoveTree(dst); err != nil {
 		t.Error(err)
+	}
+}
+
+// noise 生成一段压缩不了的内容。
+func noise(n int) []byte {
+	out := make([]byte, 0, n+sha256.Size)
+	sum := sha256.Sum256([]byte("cc-cluster"))
+	for len(out) < n {
+		out = append(out, sum[:]...)
+		sum = sha256.Sum256(sum[:])
+	}
+	return out[:n]
+}
+
+// 断在一个文件的内容中间：原因是导出文件不完整，不应报告为写入失败。
+func TestImportReportsTruncationInsideFile(t *testing.T) {
+	src := sample(t)
+	// 这个文件压缩后仍占导出文件的绝大部分，中点一定落在它的内容里。
+	write(t, src, "slots/a/home/blob", string(noise(64<<10)), 0o600)
+	full := export(t, src, true)
+	dst := filepath.Join(t.TempDir(), "restored")
+	_, _, err := Import(bytes.NewReader(full[:len(full)/2]), dst, nil)
+	if err == nil || !strings.Contains(err.Error(), "损坏") || strings.Contains(err.Error(), "写入") {
+		t.Errorf("断在文件内容中间时应报告导出文件已损坏: %v", err)
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		t.Error("失败后不应留下目录")
 	}
 }
 
