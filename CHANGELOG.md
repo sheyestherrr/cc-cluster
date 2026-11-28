@@ -4,6 +4,34 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.6
+
+宿主重启后的恢复、端口转发、修改已有槽位、通知，以及备份与迁移。
+
+- **宿主重启后恢复槽位**：`cc-cluster up` 重新启动此前已就绪、现未接线的槽位，网页的“槽位”页在这种情况下显示“恢复接线”。手动停止（包括升级前停止的）与手动断网的槽位不在其内。
+- **开机自动运行**：`cc-cluster service install` 安装一个 systemd 用户服务（不需要 root），开机后运行网页界面并恢复槽位；`service uninstall` 移除，`service status` 查看。仅支持使用 systemd 的 Linux。
+- **端口转发**：`cc-cluster forward <槽位> <端口>`，或在槽位详情的“运维”页签开启，将本机 `127.0.0.1` 上的端口转发到槽内，用于在浏览器中访问槽内的开发服务器或完成回调到 `localhost` 的登录。仅监听本机地址，槽位的出口不受影响。
+- **修改已有的槽位**：`cc-cluster slot set <槽位>` 修改落地、网关、镜像、资源上限与时区，`slot mount` / `slot unmount` 增删挂载的目录；网页的入口在槽位详情的“环境与挂载”页签。HOME、身份与名称不变。更换落地或网关时槽位立即撤线，重新启动并通过出口核对后恢复。
+- **通知**：出口变更并已自动断网、连续多轮无法连接、恢复连接、宿主重启后槽位未能恢复、订阅自动刷新失败、有新版本时，向指定的渠道发送通知。支持通用 Webhook、Telegram、Bark、ntfy，以及企业微信、飞书、钉钉的群机器人；在网页的“系统”页或用 `cc-cluster notify` 配置。通知由本机直接发出，不经过槽位的出口；内容默认不含出口 IP。见 `docs/notify.md`。
+- **备份与迁移**：`cc-cluster export [--with-home] <文件>` 将设置、节点、订阅、网关、通知渠道、槽位与身份导出为一个文件，`cc-cluster import <文件>` 恢复到新的数据目录。导出文件未加密，包含凭据，权限为 0600。
+- `doctor` 新增“数据目录与容器”一项：数据目录迁移或改名后，指出仍挂载着原路径、需要重建 worker 的槽位。
+
+升级：执行 `cc-cluster update`。镜像的内容与 v0.0.5 相同，无需更新镜像。
+
+---
+
+Recovery after a host reboot, port forwarding, editing existing slots, notifications, and backup and migration.
+
+- **Restore slots after a host reboot**: `cc-cluster up` restarts the slots that were ready before and are no longer wired; the 槽位 (slots) page shows a 恢复接线 (restore) button in that situation. Slots you stopped yourself (including those stopped before upgrading) or put on hold are left alone.
+- **Start at boot**: `cc-cluster service install` installs a systemd user service (no root needed) that runs the web UI and restores the slots after boot; `service uninstall` removes it and `service status` shows it. Linux with systemd only.
+- **Port forwarding**: `cc-cluster forward <slot> <port>`, or the 运维 (operations) tab of a slot, forwards a port on the host's `127.0.0.1` into the slot, so you can open a dev server running in the slot or finish a login that calls back to `localhost`. It listens on the loopback address only and does not affect the slot's egress.
+- **Edit an existing slot**: `cc-cluster slot set <slot>` changes the landing node, gateway, image, resource limits and time zone, and `slot mount` / `slot unmount` add or remove mounted directories; in the web UI this is on the 环境与挂载 (environment and mounts) tab. HOME, identity and name stay the same. Changing the landing node or gateway disconnects the slot at once; it comes back after you start it again and the exit is verified.
+- **Notifications**: get a message when an exit changes and the slot is cut off, a slot stays unreachable for several rounds, it recovers, slots fail to come back after a reboot, a subscription refresh fails, or a new version is out. Supported channels: generic webhook, Telegram, Bark, ntfy, and the group bots of WeCom, Feishu and DingTalk; configure them on the 系统 (system) page or with `cc-cluster notify`. Notifications are sent directly from the host, never through a slot's egress, and leave out the exit IP unless you opt in. See `docs/notify.md`.
+- **Backup and migration**: `cc-cluster export [--with-home] <file>` writes the settings, nodes, subscriptions, gateways, notification channels, slots and identities to one file, and `cc-cluster import <file>` restores it into a new data directory. The file is not encrypted, contains credentials, and is created with mode 0600.
+- `doctor` has a new check, 数据目录与容器 (data directory and containers): after the data directory is moved or renamed, it lists the slots whose workers still mount the old path and need to be recreated.
+
+To upgrade: run `cc-cluster update`. The images are identical to v0.0.5, so there is no need to update them.
+
 ## v0.0.5
 
 安全加固与缺陷修复。
