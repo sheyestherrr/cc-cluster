@@ -79,7 +79,7 @@ cc-cluster init \
 
 </details>
 
-**Data directory.** Slot HOMEs, identities and node configuration live in `~/.cc-cluster` by default. To put it elsewhere, set `CC_CLUSTER_DATA=/some/dir` or pass `--data-dir` each time.
+**Data directory.** Slot HOMEs, identities and node configuration live in `~/.cc-cluster` by default. To put it elsewhere, set `CC_CLUSTER_DATA=/some/dir` or pass `--data-dir` each time. To back it up or move it to another directory or machine, export it to a single file with `cc-cluster export` and restore it with `cc-cluster import`; see the [CLI documentation](docs/cli.md#备份与迁移) (Chinese).
 
 **Upgrading.** Run `cc-cluster update`. It downloads the new release, verifies its checksum and replaces only the `cc-cluster` binary: slots, nodes, subscriptions and settings are unchanged, running containers are not affected, and a web UI running in the background is restarted on the new version. The web UI shows the current version at the top of the sidebar, with an indicator dot when a newer version is available; click it to see the latest version and the release notes. `cc-cluster update --check` only checks for updates. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
@@ -101,7 +101,7 @@ This starts the web UI in the background and prints a local address carrying an 
 - **The token is fixed.** After opening the tokenised address once, the same browser can use `http://127.0.0.1:7878` directly.
 - **It listens on `127.0.0.1` only.** From another machine, forward the port first: `ssh -L 7878:127.0.0.1:7878 <host>`.
 - **The port** defaults to 7878. If it is taken (for example by another user on the same machine) the next free port is used, so go by the printed address.
-- The background process also runs the continuous exit checks, records traffic and refreshes subscriptions, so leave it running. After a reboot, run the command again (entering a slot also starts it).
+- The background process also runs the continuous exit checks, records traffic and refreshes subscriptions, so leave it running. After a reboot, run the command again (entering a slot also starts it); to have it start at boot, run `cc-cluster service install`.
 
 Four steps in the UI get you a working slot:
 
@@ -143,7 +143,7 @@ Every step above has a command as well (for example `cc-cluster claude work` ent
 
 ![Slots](docs/images/slots.png)
 
-**Slot detail**: traffic over time, current connections and destinations. This is connection-level data (host, port, bytes), not the contents of HTTPS traffic.
+**Slot detail**: traffic over time, current connections and destinations. This is connection-level data (host, port, bytes), not the contents of HTTPS traffic. On the "环境与挂载" (Environment and mounts) tab you can change an existing slot's configuration (landing node, gateway, resource limits, time zone) and add or remove mounted directories; the changes apply once the slot is wired again. Changing the landing node or gateway disconnects the slot at once; it comes back after you start it again and the exit is verified.
 
 ![Slot traffic and connections](docs/images/slot-traffic.png)
 
@@ -181,14 +181,17 @@ These documents are in Chinese.
 
 | Document | Contents |
 | --- | --- |
-| [CLI](docs/cli.md) | All commands: from scratch, subscriptions, daily use, direct exit, backup transits, traffic and connections, names and notes |
+| [CLI](docs/cli.md) | All commands: from scratch, subscriptions, daily use, direct exit, backup transits, traffic and connections, backup and migration, names and notes |
 | [Host tmux bridge](docs/tmux-bridge.md) | Let Claude Code inside a slot drive programs on the host (optional) |
+| [Notifications](docs/notify.md) | Send a notification when an exit changes, a slot becomes unreachable and so on: webhook, Telegram, Bark, ntfy, WeCom, Feishu, DingTalk (optional) |
 | [Architecture](ARCHITECTURE.md) | Wiring, routing and failure behaviour |
 | [Building and development](docs/development.md) | Build, test, layout and branch conventions |
 
 ## Things to know
 
-- **Re-wire after a restart.** When a worker or gateway container restarts, its link is not restored automatically. Click "启动" (Start) in the UI or run `slot up`; until then the slot has no network.
+- **Re-wire after a restart.** When a worker or gateway container restarts, its link is not restored automatically; until then the slot has no network. After the host or Docker restarts, run `cc-cluster up` (or click "恢复接线" (Restore) on the 槽位 (Slots) page) to restart the slots that were ready before; slots you stopped or put on hold yourself are left alone. After `cc-cluster service install`, the web UI starts at boot and restores the slots; see the [CLI documentation](docs/cli.md).
+- **Ports inside a slot cannot be reached from the host directly.** To open a dev server running in a slot in your browser, or to finish a login that calls back to `localhost`, turn on port forwarding on the "运维" (Operations) tab of the slot, or run `cc-cluster forward <slot> <port>`.
+- **Notifications are available for problems.** By default problems are only shown in the web UI. Once you add a notification channel on the 系统 (System) page, a notification is sent when an exit changes, a slot becomes unreachable, a subscription refresh fails and so on; see [Notifications](docs/notify.md).
 - **TCP and DNS only.** UDP and ping do not work.
 - **Time zone.** If the landing node has no time zone set, the first start sets it from the detected exit location and it is not changed afterwards. If that cannot be determined, `America/Los_Angeles` is used with a warning. You can also set it on the landing node or the slot.
 - **DNS is resolved on the landing side.** Inside a slot, names resolve to mapped addresses in `100.64.0.0/10`; the real resolution is done by the landing node, so the resolver seen from outside is where the landing node is.
