@@ -98,7 +98,7 @@ export function SlotEditDialog({ slot, state, onClose, onSaved }: { slot: Slot |
                   {state.gateways.map((g) =><option key={g.id} value={g.id}>{g.id}（{g.transit ? `中转 ${g.transit}` : "不经中转"}）</option>)}
                 </Select>
               </Field>
-              <Field label="落地" warn={sharing > 0 ? `该落地已绑定 ${sharing} 个槽位，它们的出口地址相同。` : undefined}>
+              <Field label="落地" warn={sharing > 0 ? `该落地已绑定 ${sharing} 个槽位，这些槽位的出口地址相同。` : undefined}>
                 <Select aria-label="落地" value={form.landing} onChange={(e) => setForm({ ...form, landing: e.target.value })}>
                   {landings.map((n) => <option key={n.id} value={n.id}>{n.id}（{n.type}，{n.server}:{n.port}）</option>)}
                 </Select>

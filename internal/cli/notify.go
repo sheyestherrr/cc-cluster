@@ -51,8 +51,8 @@ func notifyEventList() string {
 func (a *app) notifyAdd(ctx context.Context, args []string) error {
 	fs := a.newFlags("notify add", "notify add <名称> --kind 类型 [--url-file 文件] [--secret-file 文件] [--chat ID] [--events 事件,…] [--with-ip]")
 	kind := fs.String("kind", "", "渠道的类型："+notifyKindList())
-	urlFile := fs.String("url-file", "", "保存推送地址的文件（地址通常包含密钥，不通过命令行参数传递）；Telegram 可不指定，使用官方接口")
-	secretFile := fs.String("secret-file", "", "保存密钥的文件：Telegram 的 bot token（必填）；通用 Webhook 与 ntfy 的访问令牌、飞书与钉钉的签名密钥（选填）")
+	urlFile := fs.String("url-file", "", "保存推送地址的文件（地址通常包含密钥，不通过命令行参数传递）；Telegram 选填，默认使用官方接口")
+	secretFile := fs.String("secret-file", "", "保存密钥的文件：Telegram 的 bot token（必填）；通用 Webhook 与 ntfy 的访问令牌、飞书的签名密钥、钉钉的加签密钥（选填）")
 	chat := fs.String("chat", "", "Telegram 的 chat ID")
 	events := fs.String("events", "", "只通知列出的事件，以逗号分隔；不指定时通知全部。可用的事件："+notifyEventList())
 	withIP := fs.Bool("with-ip", false, "通知内容包含出口 IP")
@@ -92,10 +92,10 @@ func (a *app) notifyAdd(ctx context.Context, args []string) error {
 	}
 	secretUse := map[string]string{
 		model.NotifyTelegram: "bot token",
-		model.NotifyWebhook:  "访问令牌（没有则直接回车）",
-		model.NotifyNtfy:     "访问令牌（没有则直接回车）",
-		model.NotifyFeishu:   "签名密钥（未开启签名校验则直接回车）",
-		model.NotifyDingTalk: "加签密钥（未开启加签则直接回车）",
+		model.NotifyWebhook:  "访问令牌（选填，直接回车跳过）",
+		model.NotifyNtfy:     "访问令牌（选填，直接回车跳过）",
+		model.NotifyFeishu:   "签名密钥（选填，未开启签名校验时直接回车跳过）",
+		model.NotifyDingTalk: "加签密钥（选填，未开启加签时直接回车跳过）",
 	}
 	if *secretFile != "" {
 		if n.Secret, err = read(*secretFile); err != nil {
@@ -162,7 +162,7 @@ func (a *app) notifyList(ctx context.Context, args []string) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "槽位连续 %d 轮检测无法连接后通知（notify rounds <轮数> 修改）。\n", cfg.Rounds())
+	fmt.Fprintf(a.out, "槽位连续 %d 轮检测无法连接后发送通知；可用 notify rounds <轮数> 修改\n", cfg.Rounds())
 	return nil
 }
 
@@ -220,6 +220,6 @@ func (a *app) notifyRounds(ctx context.Context, args []string) error {
 	if err := eng.SetNotifyRounds(rounds); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.out, "槽位连续 %d 轮检测无法连接后通知\n", rounds)
+	fmt.Fprintf(a.out, "已设置：槽位连续 %d 轮检测无法连接后发送通知\n", rounds)
 	return nil
 }

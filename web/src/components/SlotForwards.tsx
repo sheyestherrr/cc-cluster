@@ -40,7 +40,7 @@ export function SlotForwards({ s }: { s: Slot }) {
     <>
       <div className="platform-drawer-section-head">
         <h4>端口转发</h4>
-        <p>在浏览器中访问槽内的开发服务器或登录回调：将本机 127.0.0.1 上的端口转发到槽内的同一地址。只监听本机，槽位的出口不受影响；网页界面或槽位停止后转发随之结束。</p>
+        <p>在浏览器中访问槽内的开发服务器或登录回调：将本机 127.0.0.1 上的端口转发到槽内的同一地址。仅监听本机地址，槽位的出口不受影响；网页界面或槽位停止后转发随之结束。</p>
       </div>
       {error && <ErrorBox text={error} />}
       <div className="platform-ops-list">
@@ -52,7 +52,7 @@ export function SlotForwards({ s }: { s: Slot }) {
                 <h5>
                   槽内端口 {f.port} → <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
                 </h5>
-                <p className="platform-op-hint">已接受 {f.conns} 个连接。从其他机器访问时先建立端口转发：ssh -L {f.host_port}:127.0.0.1:{f.host_port} &lt;本机地址&gt;</p>
+                <p className="platform-op-hint">已接受 {f.conns} 个连接。从其他机器访问时请先建立 SSH 端口转发：ssh -L {f.host_port}:127.0.0.1:{f.host_port} &lt;本机地址&gt;</p>
               </div>
               <CopyButton text={url} label="复制地址" />
               <Button variant="outline" onClick={() => remove(f.port)} disabled={!!busy[key]}><X />停止</Button>

@@ -109,7 +109,7 @@ func listenWeb(port int, fixed bool) (net.Listener, error) {
 func (a *app) printWebAddr(port int, token string) {
 	// 令牌放在 # 之后：浏览器不会把它发给服务器，也不会出现在访问记录里。
 	fmt.Fprintf(a.out, "  http://127.0.0.1:%d/#token=%s\n\n", port, token)
-	fmt.Fprintf(a.out, "仅监听本机地址。从其他机器访问时请先建立端口转发：ssh -L %d:127.0.0.1:%d <本机地址>\n", port, port)
+	fmt.Fprintf(a.out, "仅监听本机地址。从其他机器访问时请先建立 SSH 端口转发：ssh -L %d:127.0.0.1:%d <本机地址>\n", port, port)
 	fmt.Fprintln(a.out, "使用该链接打开一次后，同一浏览器可直接访问，无需再带令牌。")
 }
 

@@ -192,7 +192,7 @@ func (e *exporter) file(rel string, tolerant bool) error {
 	n, err := io.CopyN(e.tw, f, fi.Size())
 	if err != nil && !errors.Is(err, io.EOF) {
 		if !tolerant {
-			return fmt.Errorf("读取 %s: %w", rel, err)
+			return fmt.Errorf("读取 %s：%w", rel, err)
 		}
 	}
 	if n < fi.Size() {
@@ -282,7 +282,7 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 		return m, res, ErrNotExport
 	}
 	if m.Format < 1 || m.Format > Format {
-		return m, res, fmt.Errorf("导出文件的格式版本为 %d，当前的 cc-cluster 只支持到 %d，请先更新 cc-cluster", m.Format, Format)
+		return m, res, fmt.Errorf("导出文件的格式版本为 %d，当前的 cc-cluster 最高支持 %d；请先执行 cc-cluster update", m.Format, Format)
 	}
 	if check != nil {
 		if err := check(m); err != nil {
@@ -310,7 +310,7 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 			break
 		}
 		if err != nil {
-			return m, res, fmt.Errorf("导出文件已损坏：%w", err)
+			return m, res, damaged(err)
 		}
 		rel, inHome, err := entryPath(hdr.Name)
 		if err != nil {
@@ -340,7 +340,7 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 			// O_EXCL：不覆盖已有的文件，也不跟随末尾的符号链接。
 			f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
 			if err != nil {
-				return m, res, fmt.Errorf("写入 %s: %w", rel, err)
+				return m, res, fmt.Errorf("写入 %s：%w", rel, err)
 			}
 			src := &source{r: tr}
 			n, err := io.Copy(f, src)
@@ -349,10 +349,10 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 			}
 			// 读不下去是导出文件的问题，写不进去是本机的问题：分开说明。
 			if src.err != nil {
-				return m, res, fmt.Errorf("导出文件已损坏：%w", src.err)
+				return m, res, damaged(src.err)
 			}
 			if err != nil {
-				return m, res, fmt.Errorf("写入 %s: %w", rel, err)
+				return m, res, fmt.Errorf("写入 %s：%w", rel, err)
 			}
 			_ = os.Chtimes(dest, hdr.ModTime, hdr.ModTime)
 			res.Files++
@@ -362,7 +362,7 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 				return m, res, fmt.Errorf("导出文件的内容无效：%s 是符号链接", rel)
 			}
 			if err := os.Symlink(hdr.Linkname, dest); err != nil {
-				return m, res, fmt.Errorf("写入 %s: %w", rel, err)
+				return m, res, fmt.Errorf("写入 %s：%w", rel, err)
 			}
 		default:
 			return m, res, fmt.Errorf("导出文件的内容无效：%s 的类型不受支持", rel)
@@ -370,7 +370,7 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 	}
 	// tar 读到结束标记即停，而 gzip 的校验和在流的末尾：读完才知道内容是否完整。
 	if _, err := io.Copy(io.Discard, zr); err != nil {
-		return m, res, fmt.Errorf("导出文件已损坏：%w", err)
+		return m, res, damaged(err)
 	}
 	if fi, err := os.Lstat(filepath.Join(dir, "cluster.json")); err != nil || !fi.Mode().IsRegular() {
 		return m, res, fmt.Errorf("导出文件的内容无效：缺少集群设置")
@@ -380,6 +380,11 @@ func Import(in io.Reader, dir string, check func(Manifest) error) (m Manifest, r
 		_ = os.Chtimes(dirs[i].path, dirs[i].time, dirs[i].time)
 	}
 	return m, res, nil
+}
+
+// damaged 说明导出文件读不下去：被截断，或内容与校验和不符。
+func damaged(err error) error {
+	return fmt.Errorf("导出文件已损坏（%w）；请重新传输或重新导出", err)
 }
 
 // source 记下从导出文件读取时的错误，用来与写入目标时的错误区分。

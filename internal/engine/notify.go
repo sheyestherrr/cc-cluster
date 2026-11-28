@@ -324,7 +324,7 @@ func (e *Engine) notifySubFailed(ctx context.Context, subs []string) {
 // NotifyUpdate 通知有新版本；同一个版本只通知一次，没有送达时下次检查后再发。
 func (e *Engine) NotifyUpdate(ctx context.Context, current, latest string) error {
 	if latest == "" {
-		return errors.New("未给出版本号")
+		return errors.New("未指定版本号")
 	}
 	cfg, err := e.st.Notify()
 	if err != nil || len(cfg.Targets) == 0 || cfg.NotifiedVersion == latest {

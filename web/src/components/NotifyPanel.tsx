@@ -73,7 +73,7 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
       const body = { ...form, id: form.id.trim(), url: form.url.trim(), secret: form.secret.trim(), chat: fields.chat ? form.chat.trim() : "", events: all ? [] : form.events };
       if (editing) await api.notifyUpdate(body);
       else await api.notifyAdd(body);
-      onSaved(editing ? `通知渠道 ${body.id} 已修改` : `已添加通知渠道 ${body.id}`);
+      onSaved(editing ? `已修改通知渠道 ${body.id}` : `已添加通知渠道 ${body.id}`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -121,7 +121,7 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
               <Input aria-label="Chat ID" required pattern="-?[0-9]{1,20}|@[A-Za-z0-9_]{1,64}" title="数字 ID，或以 @ 开头的频道名" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="例如 123456789" value={form.chat} onChange={(e) => setForm({ ...form, chat: e.target.value })} />
             </Field>
           )}
-          <SwitchItem wide label="通知全部事件" hint={all ? "包括以后新增的事件" : "仅通知下面选中的事件"} checked={all} onChange={setAll} />
+          <SwitchItem wide label="通知全部事件" hint={all ? "包括以后新增的事件" : "仅通知下方选中的事件"} checked={all} onChange={setAll} />
           {!all && (
             <fieldset className="field-span-2 m-0 min-w-0 border-0 p-0" aria-labelledby={eventsLegend}>
               <legend id={eventsLegend} className="field-label p-0">要通知的事件</legend>
@@ -135,7 +135,7 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
               </div>
             </fieldset>
           )}
-          <SwitchItem wide label="通知内容包含出口 IP" hint={form.with_ip ? "出口变更的通知中给出变更前后的地址" : "通知中只给出槽位名称"} checked={form.with_ip} onChange={(with_ip) => setForm({ ...form, with_ip })} />
+          <SwitchItem wide label="通知内容包含出口 IP" hint={form.with_ip ? "出口变更的通知中给出变更前后的地址" : "通知中不包含出口 IP"} checked={form.with_ip} onChange={(with_ip) => setForm({ ...form, with_ip })} />
         </FormGrid>
         {error && <ErrorBox text={error} />}
       </div>
@@ -228,7 +228,7 @@ export function NotifyPanel({ onChanged }: { onChanged: () => void }) {
           className="flex flex-wrap items-center gap-2 text-[13px] text-fg-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void act("rounds", () => api.setNotifyRounds(Number(rounds)), `槽位连续 ${rounds} 轮检测无法连接后通知`);
+            void act("rounds", () => api.setNotifyRounds(Number(rounds)), `已设置：槽位连续 ${rounds} 轮检测无法连接后发送通知`);
           }}
         >
           <label className="flex flex-wrap items-center gap-2">

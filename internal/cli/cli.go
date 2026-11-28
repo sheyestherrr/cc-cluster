@@ -73,7 +73,7 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
   images                    查看或更换网关镜像与默认的 worker 镜像
   update                    更新 cc-cluster 至最新版本（--check 仅检查；--images 同时更新镜像设置）
   export [--with-home] <文件>
-                            将设置、节点、订阅、网关、槽位与身份导出为一个文件，用于备份或迁移
+                            将设置、节点、订阅、网关、通知渠道、槽位与身份导出为一个文件，用于备份或迁移
   import <文件>             将导出文件恢复到新的数据目录（用 --data-dir 指定）
   version                   显示版本
 

@@ -568,7 +568,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
 
             <div className="platform-drawer-section-head mt-2">
               <h4>挂载的目录</h4>
-              <p>槽内路径与宿主相同，~ 下有同名的快捷方式。增删后需重建 worker 才生效。</p>
+              <p>槽内路径与宿主相同，~ 下有同名的快捷方式。挂载的增删在重建 worker 后生效。</p>
             </div>
             {s.mounts.length === 0 ? (
               <div className="empty-box plain"><p>未挂载项目目录。在项目目录中执行进入命令时，会询问是否挂载。</p></div>

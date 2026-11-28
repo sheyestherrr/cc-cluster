@@ -47,6 +47,12 @@ func TestServiceInstallAndUninstall(t *testing.T) {
 		if fail != "" && args[0] == fail {
 			return "Failed to connect to bus", errors.New("exit status 1")
 		}
+		switch args[0] {
+		case "is-enabled":
+			return "enabled", nil
+		case "is-active":
+			return "active", nil
+		}
 		return "", nil
 	}
 	lingerEnabled = func(context.Context, string) (bool, bool) { return false, true }
@@ -102,6 +108,10 @@ func TestServiceInstallAndUninstall(t *testing.T) {
 	// 重复安装：覆盖自己生成的文件。
 	if out, code := run("service", "install"); code != 0 {
 		t.Fatalf("重复安装应成功: %s", out)
+	}
+	// 已安装：状态以说明文字显示，不直接输出 systemctl 的原文。
+	if out, code := run("service", "status"); code != 0 || !strings.Contains(out, "开机自动运行：已启用") || !strings.Contains(out, "当前状态：运行中") {
+		t.Fatalf("状态的显示不对: %d %s", code, out)
 	}
 
 	calls = nil

@@ -32,7 +32,7 @@ const names: Record<string, string> = {
   "notify.set": "修改通知渠道",
   "notify.rm": "删除通知渠道",
   "notify.rounds": "设置通知的轮数",
-  "notify.test": "发送测试通知",
+  "notify.test": "发送测试消息",
   "notify.send": "发送通知",
   "cluster.exit-report": "设置出口评估",
   "cluster.images": "更换镜像",

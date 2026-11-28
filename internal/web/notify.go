@@ -85,7 +85,7 @@ func (s *Server) notifyRounds(c *call) (any, error) {
 		return nil, err
 	}
 	if in.Rounds == 0 {
-		return nil, errors.New("未给出轮数")
+		return nil, errors.New("未指定轮数")
 	}
 	return nil, c.eng.SetNotifyRounds(in.Rounds)
 }

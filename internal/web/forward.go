@@ -140,7 +140,7 @@ func (s *Server) forwardAdd(c *call) (any, error) {
 		return nil, fmt.Errorf("槽位 %s 的端口 %d 已在转发", c.id, in.Port)
 	}
 	if len(s.fwd.all) >= maxForwards {
-		return nil, fmt.Errorf("同时进行的端口转发不能超过 %d 个，请先停止不用的", maxForwards)
+		return nil, fmt.Errorf("同时进行的端口转发不能超过 %d 个，请先停止不再使用的转发", maxForwards)
 	}
 	// 转发不随这次请求结束：用服务自己的 context。
 	fw, err := forward.Start(s.runCtx(), in.HostPort, dial)

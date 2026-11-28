@@ -43,7 +43,7 @@ func someOf(items []string) string {
 
 // cmdExport 把数据目录导出为一个文件，用于备份或迁移到别的目录、别的机器。
 func (a *app) cmdExport(ctx context.Context, args []string) error {
-	flags := a.newFlags("export", "export [--with-home] <文件>    将设置、节点、订阅、网关、槽位与身份导出为一个文件")
+	flags := a.newFlags("export", "export [--with-home] <文件>    将设置、节点、订阅、网关、通知渠道、槽位与身份导出为一个文件")
 	withHome := flags.Bool("with-home", false, "同时导出各槽位的 HOME（含登录状态，文件可能很大）")
 	if err := parse(flags, args); err != nil {
 		return err
@@ -125,7 +125,7 @@ func (a *app) cmdExport(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	what := "设置、节点、订阅、网关、槽位与身份"
+	what := "设置、节点、订阅、网关、通知渠道、槽位与身份"
 	holds := "节点与订阅的凭据、通知渠道的地址"
 	if *withHome {
 		what += "，以及各槽位的 HOME"
@@ -247,7 +247,7 @@ func (a *app) cmdImport(ctx context.Context, args []string) error {
 		fmt.Fprintln(a.out, "导出文件不含 HOME：各槽位的 HOME 为空，启动后需重新安装并登录 Claude Code")
 	}
 	fmt.Fprintln(a.out, "下一步：执行 cc-cluster doctor 检查运行环境（两个镜像需已拉取到本机），再执行 cc-cluster slot up <槽位> 启动槽位")
-	fmt.Fprintln(a.out, "同一个槽位不要在两台机器上同时使用：它们的身份与出口相同")
+	fmt.Fprintln(a.out, "请勿在两台机器上同时使用同一个槽位：两处的身份与出口相同")
 	return nil
 }
 

@@ -1027,7 +1027,7 @@ func (s *Server) slotSet(c *call) (any, error) {
 		ed.MemoryBytes = &n
 	}
 	if ed.Empty() {
-		return nil, errors.New("未给出要修改的配置")
+		return nil, errors.New("未指定要修改的项")
 	}
 	_, warnings, err := c.eng.SetSlot(c.ctx, c.id, ed)
 	if err != nil {

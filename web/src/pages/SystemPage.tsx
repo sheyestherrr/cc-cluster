@@ -106,7 +106,7 @@ export function SystemPage({ state, loadError, refresh }: Props) {
 
   return (
     <Page>
-      <PageHeader title="系统" subtitle="集群信息、环境检查与操作记录。" />
+      <PageHeader title="系统" subtitle="集群信息、环境检查、通知与操作记录。" />
       {loadError && <ErrorBox text={loadError} />}
       {error && <ErrorBox text={error} onClose={() => setError("")} />}
 

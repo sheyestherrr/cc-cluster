@@ -80,7 +80,7 @@ func (a *app) cmdForward(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.out, "已将 127.0.0.1:%d 转发到槽位 %s 内的 127.0.0.1:%d。按 Ctrl-C 停止。\n", f.HostPort(), id, inside)
-	fmt.Fprintf(a.out, "仅监听本机地址；槽位的出口不受影响。从其他机器访问时请先建立端口转发：ssh -L %d:127.0.0.1:%d <本机地址>\n", f.HostPort(), f.HostPort())
+	fmt.Fprintf(a.out, "仅监听本机地址；槽位的出口不受影响。从其他机器访问时请先建立 SSH 端口转发：ssh -L %d:127.0.0.1:%d <本机地址>\n", f.HostPort(), f.HostPort())
 	<-ctx.Done()
 	f.Close()
 	fmt.Fprintf(a.out, "已停止转发（共 %d 个连接）。\n", f.Conns())

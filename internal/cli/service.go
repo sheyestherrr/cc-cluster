@@ -182,7 +182,7 @@ func (a *app) serviceInstall(ctx context.Context, name string, port int, _ *flag
 	}
 	fmt.Fprintf(a.out, "服务 %s 已安装并启动：开机后自动运行网页界面与持续检测，并重新启动此前已就绪的槽位。\n", name)
 	fmt.Fprintf(a.out, "单元文件：%s\n", path)
-	fmt.Fprintf(a.out, "访问地址：cc-cluster web；日志：journalctl --user -u %s；卸载：cc-cluster service uninstall\n", name)
+	fmt.Fprintf(a.out, "查看访问地址：cc-cluster web；查看日志：journalctl --user -u %s；卸载：cc-cluster service uninstall\n", name)
 	a.lingerHint(ctx)
 	return nil
 }
@@ -238,10 +238,23 @@ func (a *app) serviceStatus(ctx context.Context, name string) error {
 	}
 	enabled, _ := systemctl(ctx, "is-enabled", name+".service")
 	active, _ := systemctl(ctx, "is-active", name+".service")
-	fmt.Fprintf(a.out, "服务 %s：开机启动 %s，当前 %s\n", name, orDash(firstLine(enabled, nil)), orDash(firstLine(active, nil)))
+	fmt.Fprintf(a.out, "服务 %s\n开机自动运行：%s\n当前状态：%s\n", name, unitState(firstLine(enabled, nil)), unitState(firstLine(active, nil)))
 	fmt.Fprintf(a.out, "单元文件：%s\n", path)
 	a.lingerHint(ctx)
 	return nil
+}
+
+// unitStates 是 systemctl is-enabled 与 is-active 常见输出的说明；其余的输出原样显示。
+var unitStates = map[string]string{
+	"enabled": "已启用", "disabled": "未启用",
+	"active": "运行中", "inactive": "未运行", "activating": "启动中", "failed": "运行失败",
+}
+
+func unitState(s string) string {
+	if t, ok := unitStates[s]; ok {
+		return t
+	}
+	return orDash(s)
 }
 
 // restartService 在网页界面由本程序安装的服务运行时重启该服务，返回是否已重启。
