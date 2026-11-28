@@ -482,6 +482,7 @@ type slotView struct {
 	Landing    string        `json:"landing"`
 	State      string        `json:"state"`
 	HoldReason string        `json:"hold_reason,omitempty"`
+	Restorable bool          `json:"restorable,omitempty"`
 	ExitIP     string        `json:"exit_ip,omitempty"`
 	ExitWhere  string        `json:"exit_where,omitempty"`
 	AppliedAt  *time.Time    `json:"applied_at,omitempty"`
@@ -595,6 +596,7 @@ func (s *Server) state(c *call) (any, error) {
 			Mounts: sl.Mounts, Memory: sl.MemoryBytes, CPUs: sl.CPUs, FakeDMI: sl.FakeDMI, FakeProc: sl.FakeProc,
 			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch,
 			EnterCommand: enterCommand(dataDir, sl.ID),
+			Restorable:   st.Restorable(),
 		}
 		if v.Mounts == nil {
 			v.Mounts = []model.Mount{}

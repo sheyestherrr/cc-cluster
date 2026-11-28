@@ -125,6 +125,15 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const canAdd = !!state && ((state.gateways.length > 0 && state.nodes.some((n) => n.role === "landing")) || state.subs.length > 0);
   const current = open ? slots?.find((s) => s.id === open) : undefined;
 
+  // 宿主或 Docker 重启后：此前已就绪的槽位都未接线，可一次全部启动。逐个进行，遇到失败即停，原因留在页面上。
+  const restorable = slots?.filter((s) => s.restorable) ?? [];
+  const restoring = restorable.some((s) => busy(s.id));
+  const restore = async () => {
+    for (const s of restorable) {
+      if (!(await run(s, "启动中…", () => api.slotUp(s.id, false), (r) => `${s.id} 已接线，出口 ${r.data.exit}`))) break;
+    }
+  };
+
   const alerts = (
     <>
       {loadError && <ErrorBox text={loadError} />}
@@ -227,12 +236,23 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
         title="槽位"
         subtitle="管理槽位，查看状态与出口。"
         actions={
-          <Button onClick={() => setAdding(true)} disabled={!canAdd}>
-            <Plus />
-            新建槽位
-          </Button>
+          <>
+            {restorable.length > 0 && (
+              <Button variant="outline" onClick={restore} disabled={restoring}>
+                {restoring ? <Loader2 className="animate-spin" /> : <RotateCw />}
+                恢复接线（{restorable.length}）
+              </Button>
+            )}
+            <Button onClick={() => setAdding(true)} disabled={!canAdd}>
+              <Plus />
+              新建槽位
+            </Button>
+          </>
         }
       />
+      {restorable.length > 0 && !restoring && (
+        <ErrorBox tone="warning" text={`${restorable.length} 个槽位此前已就绪，现未接线（宿主或 Docker 可能重启过）：${restorable.map((s) => s.id).join("、")}。点击“恢复接线”逐个启动。`} />
+      )}
       {alerts}
       {/* 已有槽位但落地、网关、订阅都已删除时，“新建槽位”不可用：原因写在页面上，不只放在按钮的悬停提示里。 */}
       {!canAdd && !!slots?.length && <ErrorBox tone="warning" text={`无法新建槽位：${NEED_EXIT}。`} />}

@@ -91,6 +91,8 @@ export interface Slot {
   landing: string;
   state: SlotState;
   hold_reason?: string;
+  /** 此前已就绪、不是手动停止的，而现在未接线（宿主或 Docker 重启过）。 */
+  restorable?: boolean;
   /** 持续检测最近一次的结果。 */
   watch?: { at: string; since: string; status: "ok" | "unreachable" | "changed"; expect?: string; exit_ip?: string; detail?: string };
   exit_ip?: string;
