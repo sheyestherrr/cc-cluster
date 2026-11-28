@@ -1,6 +1,6 @@
 // 槽位详情“运维”页签里的端口转发：把宿主 127.0.0.1 上的端口接到槽内的 127.0.0.1。
 import { Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useActions } from "@/components/Actions";
 import { CopyButton } from "@/components/CopyButton";
 import { ErrorBox } from "@/components/PageHeader";
@@ -13,6 +13,7 @@ const PORT = "[1-9][0-9]{0,4}";
 
 export function SlotForwards({ s }: { s: Slot }) {
   const { busy, run } = useActions();
+  const id = useId();
   const key = `forward:${s.id}`;
   const [port, setPort] = useState("");
   const [hostPort, setHostPort] = useState("");
@@ -54,15 +55,23 @@ export function SlotForwards({ s }: { s: Slot }) {
                 </h5>
                 <p className="platform-op-hint">已接受 {f.conns} 个连接。从其他机器访问时请先建立 SSH 端口转发：ssh -L {f.host_port}:127.0.0.1:{f.host_port} &lt;本机地址&gt;</p>
               </div>
-              <CopyButton text={url} label="复制地址" />
-              <Button variant="outline" onClick={() => remove(f.port)} disabled={!!busy[key]}><X />停止</Button>
+              <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                <CopyButton text={url} label="复制地址" variant="outline" />
+                <Button variant="outline" onClick={() => remove(f.port)} disabled={!!busy[key]}><X />停止</Button>
+              </div>
             </div>
           );
         })}
         <form className="platform-op-item" onSubmit={add}>
-          <div className="platform-op-copy flex flex-wrap items-center gap-2">
-            <Input aria-label="槽内端口" className="!w-[130px]" inputMode="numeric" pattern={PORT} required placeholder="槽内端口" value={port} onChange={(e) => setPort(e.target.value)} />
-            <Input aria-label="宿主端口" className="!w-[170px]" inputMode="numeric" pattern={PORT} placeholder="宿主端口（默认相同）" value={hostPort} onChange={(e) => setHostPort(e.target.value)} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-fg-2">
+            <label className="flex items-center gap-2" htmlFor={`${id}-port`}>
+              槽内端口
+              <Input id={`${id}-port`} className="!w-[110px]" inputMode="numeric" pattern={PORT} title="1 至 65535 的端口号" required placeholder="例如 3000" value={port} onChange={(e) => setPort(e.target.value)} />
+            </label>
+            <label className="flex items-center gap-2" htmlFor={`${id}-host`}>
+              宿主端口
+              <Input id={`${id}-host`} className="!w-[110px]" inputMode="numeric" pattern={PORT} title="1 至 65535 的端口号" placeholder="默认相同" value={hostPort} onChange={(e) => setHostPort(e.target.value)} />
+            </label>
             {!running && <span className="platform-op-hint">槽位未运行，启动后可开启转发。</span>}
           </div>
           <Button type="submit" variant="outline" disabled={!running || !!busy[key]}><Plus />{busy[key] ?? "开启转发"}</Button>
