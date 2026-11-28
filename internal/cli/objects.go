@@ -456,7 +456,7 @@ func (a *app) printGateways(ctx context.Context, eng *engine.Engine) error {
 // ---- slot ----
 
 func (a *app) cmdSlot(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("slot", "add|list|note|up|stop|hold|release|rm|exec|enter", args)
+	sub, rest, err := a.subcommand("slot", "add|list|note|set|up|stop|hold|release|rm|exec|enter|mounts|mount|unmount", args)
 	if err != nil {
 		return err
 	}
@@ -551,9 +551,112 @@ func (a *app) cmdSlot(ctx context.Context, args []string) error {
 		return a.slotMounts(rest)
 	case "unmount":
 		return a.slotUnmount(rest)
+	case "mount":
+		return a.slotMount(rest)
+	case "set":
+		return a.slotSet(ctx, rest)
 	}
 	fmt.Fprintf(a.errw, "未知的 slot 子命令 %q\n", sub)
 	return errUsage
+}
+
+// slotSet 修改已有槽位的配置。
+func (a *app) slotSet(ctx context.Context, args []string) error {
+	fs := a.newFlags("slot set", "slot set <槽位> [--landing 节点] [--gateway 网关] [--image 镜像] [--memory 大小] [--cpus 核数] [参数]")
+	landing := fs.String("landing", "", "更换绑定的落地节点；槽位随即撤线，重新启动后出口 IP 改变")
+	gateway := fs.String("gateway", "", "更换所属网关；槽位随即撤线")
+	image := fs.String("image", "", "worker 镜像；空字符串表示使用集群的镜像设置")
+	tz := fs.String("tz", "", "时区，例如 Asia/Shanghai；空字符串表示沿用落地的设置")
+	lang := fs.String("lang", "", "LANG；空字符串表示沿用落地的设置")
+	memory := fs.String("memory", "", "内存上限，例如 8g；0 表示不限")
+	cpus := fs.Float64("cpus", 0, "CPU 上限（核数）；0 表示不限")
+	pids := fs.Int64("pids", model.DefaultPidsLimit, "进程数上限")
+	fakeDMI := fs.Bool("fake-dmi", false, "以该槽位身份中的机型信息覆盖 DMI；--fake-dmi=false 关闭")
+	fakeProc := fs.Bool("fake-proc", false, "使 /proc/cpuinfo 与 /proc/meminfo 按限额显示；--fake-proc=false 关闭")
+	id, err := parseWithID(fs, args)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return errUsage
+	}
+	var ed engine.SlotEdit
+	var perr error
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "landing":
+			ed.Landing = landing
+		case "gateway":
+			ed.Gateway = gateway
+		case "image":
+			ed.Image = image
+		case "tz":
+			ed.TZ = tz
+		case "lang":
+			ed.Lang = lang
+		case "memory":
+			n, err := model.ParseBytes(*memory)
+			if err != nil {
+				perr = err
+			}
+			ed.MemoryBytes = &n
+		case "cpus":
+			ed.CPUs = cpus
+		case "pids":
+			ed.PidsLimit = pids
+		case "fake-dmi":
+			ed.FakeDMI = fakeDMI
+		case "fake-proc":
+			ed.FakeProc = fakeProc
+		}
+	})
+	if perr != nil {
+		return perr
+	}
+	if ed.Empty() {
+		fs.Usage()
+		return errUsage
+	}
+	eng, _, err := a.open(ctx, true)
+	if err != nil {
+		return err
+	}
+	_, warnings, err := eng.SetSlot(ctx, id, ed)
+	if err != nil {
+		return err
+	}
+	for _, w := range warnings {
+		fmt.Fprintln(a.errw, "提醒："+w)
+	}
+	fmt.Fprintf(a.out, "已保存槽位 %s 的配置；执行 slot up %s 后生效，提示 worker 与当前配置不一致时加 --recreate\n", id, id)
+	return nil
+}
+
+// slotMount 把一个宿主目录以相同的路径加进槽位的挂载。
+func (a *app) slotMount(args []string) error {
+	fs := a.newFlags("slot mount", "slot mount <槽位> <宿主目录>")
+	id, err := parseWithID(fs, args)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return errUsage
+	}
+	dir, err := filepath.Abs(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	eng, _, err := a.open(context.Background(), false)
+	if err != nil {
+		return err
+	}
+	if err := eng.SlotAddWorkspace(id, dir); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "已将 %s 添加到槽位 %s 的挂载（槽内路径相同）；运行中的 worker 需执行 slot up %s --recreate 后生效\n", dir, id, id)
+	return nil
 }
 
 // slotMounts 列出槽位的挂载。

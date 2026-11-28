@@ -870,6 +870,55 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("修改已有槽位", func(t *testing.T) {
+		e.t = t
+		set := func(ed engine.SlotEdit) []string {
+			t.Helper()
+			_, warnings, err := e.eng.SetSlot(e.ctx, "b", ed)
+			must(t, err)
+			return warnings
+		}
+		recreate := func(wantExit string) {
+			t.Helper()
+			res, err := e.eng.SlotUp(e.ctx, "b", engine.UpOptions{Recreate: true})
+			must(t, err)
+			if res.ExitIP != wantExit {
+				t.Fatalf("B 的出口是 %s，期望 %s", res.ExitIP, wantExit)
+			}
+		}
+		// 只改限额：线不动，出口不变，槽位变为“配置待应用”。
+		cpus := 1.5
+		if w := set(engine.SlotEdit{CPUs: &cpus}); len(w) != 0 {
+			t.Errorf("只改限额不应有提醒: %v", w)
+		}
+		e.expect("改限额后 B 仍在线", seenB, e.w("b", "get", ipTarget, "80"))
+		if got := e.state("b"); got != engine.StatePending {
+			t.Errorf("改了配置后状态应为 pending，得到 %s", got)
+		}
+		// 更换落地：立即撤线，不会未经出口核对就从新的落地出站；别的槽位不受影响。
+		la, lb := "la", "lb"
+		if w := strings.Join(set(engine.SlotEdit{Landing: &la}), "\n"); !strings.Contains(w, "出口 IP") || !strings.Contains(w, "已撤线") {
+			t.Errorf("更换落地应提醒出口改变与已撤线: %s", w)
+		}
+		e.expect("更换落地后 B 只剩 lo", `^lo$`, e.wsh("b", "ls /sys/class/net | tr '\\n' ' ' | sed 's/ $//'"))
+		e.expect("更换落地后 B 无网", `^ERR ENETUNREACH$`, e.w("b", "get", ipTarget, "80"))
+		e.expect("A 不受影响", seenA, e.w("a", "get", ipTarget, "80"))
+		if list, _ := e.eng.Restorable(e.ctx); len(list) != 0 {
+			t.Errorf("更换出口后的槽位不应被自动恢复: %v", list)
+		}
+		recreate(ipLandA)
+		e.expect("B 改由新的落地出站", seenA, e.w("b", "get", ipTarget, "80"))
+		e.expect("B 的 CPU 限额已生效", `^150000 100000$`, e.wsh("b", "cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo \"$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us) $(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us)\""))
+		// 改回原样，后面的检查按原来的出口进行。
+		zero := 0.0
+		set(engine.SlotEdit{Landing: &lb, CPUs: &zero})
+		recreate(ipLandB)
+		e.expect("B 回到原来的出口", seenB, e.w("b", "get", ipTarget, "80"))
+		if got := e.state("b"); got != engine.StateReady {
+			t.Errorf("改回并重建后应为 ready，得到 %s", got)
+		}
+	})
+
 	t.Run("在项目目录里进入槽位", func(t *testing.T) {
 		e.t = t
 		// 项目放在单独的 work 目录下：数据目录的上级不允许挂进槽位。

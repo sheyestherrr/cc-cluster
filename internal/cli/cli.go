@@ -64,7 +64,7 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
                             代理节点（中转 / 落地），可取自订阅
   gateway add|list|note|set-transit|up|down|rm
                             网关容器
-  slot add|list|note|up|stop|hold|release|rm|exec|enter|mounts|unmount
+  slot add|list|note|set|up|stop|hold|release|rm|exec|enter|mounts|mount|unmount
                             工作槽位
   render <网关>             预览网关的核心配置（默认隐藏凭据）
   exit-report [on|off]      启动槽位时是否查询第三方对出口 IP 的评估
