@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"time"
 )
 
 // 恢复现场：宿主或 Docker 重启之后，网关与 worker 都不会自己运行（没接线的 worker 不该先跑起来），
@@ -9,6 +10,18 @@ import (
 //
 // “重启前已就绪”按应用记录判断：有记录（最近一次启动通过了出口复测）、之后没有被使用者停止、
 // 也没有手动断网。启动走完整的流程（探测链路、核对出口），不因为是恢复而放宽。
+
+// stoppedSince 报告操作记录中 since 之后是否有槽位 id 被成功停止的记录。
+//
+// v0.0.5 及更早的版本停止槽位时不在应用记录上留标记，只有操作记录里的这一条。升级之后据此认出它们，
+// 不把使用者停掉的槽位当作需要恢复的。
+//
+// 操作记录只读取一次。此后的停止都会在应用记录上留标记，此后的启动会把应用时间推到已读到的停止时间之后，
+// 所以读到的内容不会过时。
+func (e *Engine) stoppedSince(id string, since time.Time) bool {
+	e.stopsOnce.Do(func() { e.stops, _ = e.st.LastOK("slot.stop") })
+	return e.stops[id].After(since)
+}
 
 // RestoreResult 是恢复一个槽位的结果。
 type RestoreResult struct {

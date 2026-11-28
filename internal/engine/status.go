@@ -68,6 +68,15 @@ func (e *Engine) SlotStatus(ctx context.Context, id string) (SlotStatus, error) 
 }
 
 func (e *Engine) slotStatus(ctx context.Context, sl model.Slot) (SlotStatus, error) {
+	s, err := e.readSlotStatus(ctx, sl)
+	// 应用记录上没有“已停止”的标记，不一定就不是使用者停的（见 stoppedSince）；只在要据此恢复时才查。
+	if err == nil && s.Restorable() && e.stoppedSince(sl.ID, s.AppliedAt) {
+		s.wasReady = false
+	}
+	return s, err
+}
+
+func (e *Engine) readSlotStatus(ctx context.Context, sl model.Slot) (SlotStatus, error) {
 	s := SlotStatus{Slot: sl}
 	s.Identity, _, _ = e.st.Identity(sl.ID)
 	applied, hasApplied, err := e.st.Applied(sl.ID)

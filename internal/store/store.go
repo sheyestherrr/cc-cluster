@@ -21,14 +21,18 @@
 package store
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 )
@@ -514,6 +518,40 @@ func (s *Store) AppendOp(op model.Op) error {
 	defer f.Close()
 	_, err = f.Write(append(b, '\n'))
 	return err
+}
+
+// LastOK 返回操作记录中各个对象最近一次成功执行 op 的时间；没有记录时为空。
+// 记录只追加、不轮换，文件可能很大：先按字节筛出含有该操作名的行，再解析。
+func (s *Store) LastOK(op string) (map[string]time.Time, error) {
+	f, err := os.Open(s.path("ops.jsonl"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	needle, err := json.Marshal(op)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]time.Time{}
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadBytes('\n')
+		if bytes.Contains(line, needle) {
+			var o model.Op
+			if json.Unmarshal(line, &o) == nil && o.Op == op && o.OK && o.Time.After(out[o.Target]) {
+				out[o.Target] = o.Time
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+	}
 }
 
 // ---- 文件读写 ----

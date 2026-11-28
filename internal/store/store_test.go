@@ -179,6 +179,44 @@ func TestWriteSlotFileAndOps(t *testing.T) {
 	}
 }
 
+func TestLastOK(t *testing.T) {
+	s := newStore(t)
+	if got, err := s.LastOK("slot.stop"); err != nil || len(got) != 0 {
+		t.Fatalf("没有操作记录时应为空: %v %v", got, err)
+	}
+	at := func(min int) time.Time { return time.Date(2026, 1, 1, 0, min, 0, 0, time.UTC) }
+	for _, o := range []model.Op{
+		{Time: at(1), Op: "slot.stop", Target: "a", OK: true},
+		{Time: at(3), Op: "slot.stop", Target: "a", OK: true},
+		{Time: at(2), Op: "slot.stop", Target: "a", OK: true},
+		{Time: at(9), Op: "slot.stop", Target: "a", Error: "容器不存在"},
+		{Time: at(9), Op: "slot.up", Target: "a", OK: true},
+		// 说明里出现操作名的其他记录不算。
+		{Time: at(9), Op: "slot.note", Target: "a", OK: true, Detail: `"slot.stop"`},
+		{Time: at(5), Op: "slot.stop", Target: "b", OK: true},
+	} {
+		if err := s.AppendOp(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 写到一半的行不妨碍读取其余的记录。
+	f, err := os.OpenFile(filepath.Join(s.Dir(), "ops.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"time":"2026-01-01T00:30:00Z","op":"slot.stop","target":"a","ok":tr`); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	got, err := s.LastOK("slot.stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got["a"].Equal(at(3)) || !got["b"].Equal(at(5)) {
+		t.Fatalf("应取各对象最近一次成功的时间: %v", got)
+	}
+}
+
 func TestSlotFilesRejectInvalidID(t *testing.T) {
 	s := newStore(t)
 	// 数据目录之外放一个文件：ID 里带路径分隔符时不应读到、改到或删到它。

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
@@ -44,6 +45,10 @@ type Engine struct {
 	// NoExitReport 关掉启动槽位时对出口 IP 评估的查询（它会访问外部接口），不论集群设置如何；测试用。
 	// 给使用者的开关是集群设置里的 no_exit_report，见 SetExitReportAuto。
 	NoExitReport bool
+
+	// stops 是操作记录中各槽位最近一次成功停止的时间，用到时读取一次；见 stoppedSince。
+	stopsOnce sync.Once
+	stops     map[string]time.Time
 }
 
 func (e *Engine) landingLimit() int {

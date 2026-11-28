@@ -940,6 +940,19 @@ func TestEndToEnd(t *testing.T) {
 		if !has(list, "a") || has(list, "b") {
 			t.Fatalf("应只恢复重启前已就绪、且不是使用者停止的槽位: %v", list)
 		}
+		// v0.0.5 及更早的版本停止槽位时不在应用记录上留标记，只有操作记录：
+		// 升级之后（新的进程）仍应认出 B 是使用者停止的。
+		ap, _, err := e.st.Applied("b")
+		must(t, err)
+		ap.Stopped = false
+		must(t, e.st.SaveApplied("b", ap))
+		upgraded, err := engine.New(e.st, e.dk, nil)
+		must(t, err)
+		if list, err := upgraded.Restorable(e.ctx); err != nil || !has(list, "a") || has(list, "b") {
+			t.Fatalf("升级前由使用者停止的槽位不应计入需要恢复的: %v %v", list, err)
+		}
+		ap.Stopped = true
+		must(t, e.st.SaveApplied("b", ap))
 		res, err := e.eng.RestoreSlots(e.ctx)
 		must(t, err)
 		for _, r := range res {
