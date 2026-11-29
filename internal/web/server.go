@@ -249,6 +249,7 @@ func (s *Server) Handler(port int) http.Handler {
 		return nil, c.eng.SubSetEvery(c.id, time.Duration(in.Minutes)*time.Minute)
 	})
 	api("POST /api/subs/{id}/test", true, s.subTest)
+	api("POST /api/subs/{id}/speed", true, s.subSpeed)
 	api("DELETE /api/subs/{id}", false, func(c *call) (any, error) { return nil, c.eng.SubRemove(c.id) })
 
 	api("POST /api/nodes", false, s.nodeAdd)
@@ -498,7 +499,9 @@ type subView struct {
 	Count     int        `json:"count"`
 	FetchedAt time.Time  `json:"fetched_at"`
 	TestedAt  *time.Time `json:"tested_at,omitempty"`
-	Usable    int        `json:"usable"`
+	// ViaTestedAt 是经各落地测试全部节点延迟的时间，按落地节点 ID；落地的配置变更后不再列出。
+	ViaTestedAt map[string]time.Time `json:"via_tested_at,omitempty"`
+	Usable      int                  `json:"usable"`
 	// Local 表示内容是贴进来的（没有地址可拉取）；地址和内容本身不随现状返回。
 	Local bool `json:"local,omitempty"`
 	// Format 是 clash 或 links；Skipped 是分享链接里没能解析的行数。
@@ -699,6 +702,17 @@ func (s *Server) state(c *call) (any, error) {
 			at := sub.TestedAt
 			v.TestedAt = &at
 		}
+		for _, n := range nodes {
+			if n.Role != model.RoleLanding {
+				continue
+			}
+			if at := engine.ViaTestedAt(sub, n); !at.IsZero() {
+				if v.ViaTestedAt == nil {
+					v.ViaTestedAt = map[string]time.Time{}
+				}
+				v.ViaTestedAt[n.ID] = at
+			}
+		}
 		for _, p := range sub.Proxies {
 			if p.DelayMS > 0 {
 				v.Usable++
@@ -814,7 +828,11 @@ type delayView struct {
 	Type    string `json:"type"`
 	Server  string `json:"server"`
 	DelayMS int    `json:"delay_ms"`
-	Info    bool   `json:"info,omitempty"`
+	// Speed 是最近一次测得的下载速度；EstimateMS 与 Recommended 是综合推荐的估计耗时与第一名。
+	Speed       *model.LineSpeed `json:"speed,omitempty"`
+	EstimateMS  int              `json:"estimate_ms,omitempty"`
+	Recommended bool             `json:"recommended,omitempty"`
+	Info        bool             `json:"info,omitempty"`
 	// Region 是从名称里认出的国家或地区代码；Nodes 是配置与它相同的已登记节点。
 	Region string   `json:"region,omitempty"`
 	Nodes  []string `json:"nodes,omitempty"`
@@ -833,7 +851,10 @@ func (c *call) delays(in []engine.NodeDelay) ([]delayView, error) {
 	}
 	out := make([]delayView, len(in))
 	for i, d := range in {
-		out[i] = delayView{Name: d.Name, Type: d.Type, Server: d.Server, DelayMS: d.DelayMS, Info: d.Info, Region: d.Region, Nodes: registered[d.Hash]}
+		out[i] = delayView{
+			Name: d.Name, Type: d.Type, Server: d.Server, DelayMS: d.DelayMS, Speed: d.Speed, EstimateMS: d.EstimateMS, Recommended: d.Recommended,
+			Info: d.Info, Region: d.Region, Nodes: registered[d.Hash],
+		}
 	}
 	return out, nil
 }
@@ -868,10 +889,19 @@ func (s *Server) subSet(c *call) (any, error) {
 	return c.eng.SubSet(c.ctx, c.id, engine.SubInput{URL: in.URL, Content: in.Content, Append: in.Append})
 }
 
+// subNodes 返回订阅中各节点最近一次的结果，按综合推荐排序；查询参数 landing 指定落地时，
+// 返回经该落地测得的整条链路的结果。
 func (s *Server) subNodes(c *call) (any, error) {
 	sub, err := c.st.Sub(c.id)
 	if err != nil {
 		return nil, err
+	}
+	if id := c.r.URL.Query().Get("landing"); id != "" {
+		landing, err := c.st.Node(id)
+		if err != nil {
+			return nil, err
+		}
+		return c.delays(engine.ViaDelays(sub, landing))
 	}
 	return c.delays(engine.SubDelays(sub))
 }
@@ -884,6 +914,23 @@ func (s *Server) subTest(c *call) (any, error) {
 		return nil, err
 	}
 	res, err := c.eng.SubTest(c.ctx, c.id, engine.DelayOptions{Landing: in.Landing})
+	if err != nil {
+		return nil, err
+	}
+	return c.delays(res)
+}
+
+// subSpeed 测试速度：names 不为空时只测这些节点，否则测试全部节点的延迟后测延迟最低的前 top 个。
+func (s *Server) subSpeed(c *call) (any, error) {
+	var in struct {
+		Landing string   `json:"landing"`
+		Names   []string `json:"names"`
+		Top     int      `json:"top"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	res, err := c.eng.SubSpeedTest(c.ctx, c.id, engine.SpeedOptions{DelayOptions: engine.DelayOptions{Landing: in.Landing}, Names: in.Names, Top: in.Top})
 	if err != nil {
 		return nil, err
 	}

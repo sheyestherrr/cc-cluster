@@ -1,8 +1,8 @@
 // 订阅：一格一张卡片，点开是这个订阅的详情页——状态，和它的节点表（筛选、测延迟、登记为节点）。
 // 版面与样式取自 Resin（MIT）webui 的订阅页与节点池页（卡片、筛选栏、数据表），内容是本项目的。
-import { FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
+import { Download, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
 import type React from "react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ActionNotice, useActions, type Notice } from "@/components/Actions";
 import { Flag, RegionIcon, regionName } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, NameInput } from "@/components/Form";
@@ -16,7 +16,7 @@ import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
 import { routeHash } from "@/lib/route";
-import { plainName, relativeTime } from "@/lib/utils";
+import { clockTime, plainName, rateText, relativeTime } from "@/lib/utils";
 
 interface Props {
   state: State | null;
@@ -225,7 +225,13 @@ function SubTile({ s, busy, a, onOpen }: { s: Sub; busy?: string; a: SubActions;
   );
 }
 
-type Sort = "delay" | "name";
+type Sort = "recommend" | "delay" | "name";
+
+/** 测试速度的个数（未指定节点时：延迟最低的前几个）与每个节点的下载上限，与后端一致。 */
+const SPEED_TOP = 5;
+const SPEED_LIMIT = "每个节点最多下载 50 MB、最长 10 秒";
+/** 超过这个时间的速度结果标为“结果较旧”。 */
+const STALE_MS = 24 * 3600_000;
 
 /** 详情页：一个订阅的状态，和它的节点表。 */
 function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; state: State; busy?: string; a: SubActions; alerts: React.ReactNode; refresh: () => Promise<void>; onBack: () => void }) {
@@ -233,64 +239,57 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   const used = state.nodes.filter((n) => n.source?.sub === s.id);
   const [nodes, setNodes] = useState<Delay[] | null>(null);
   const [error, setError] = useState("");
+  // 测试方式：空为节点自身，否则是落地的 ID；表格显示该方式下保存的结果。
   const [via, setVia] = useState("");
-  const [testedVia, setTestedVia] = useState<string | null>(null);
-  const shownVia = useRef(testedVia);
-  shownVia.current = testedVia;
-  const [testing, setTesting] = useState(false);
+  // 进行中的测试：delay（全部节点的延迟）、top（前几个的速度），或单个节点的名称。
+  const [testing, setTesting] = useState<{ kind: "delay" | "top" } | { kind: "node"; name: string } | null>(null);
   const [picked, setPicked] = useState<Delay | null>(null);
 
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("");
   const [type, setType] = useState("");
-  const [sort, setSort] = useState<Sort>("delay");
+  const [sort, setSort] = useState<Sort>("recommend");
   const [hideDead, setHideDead] = useState(true);
   const [hideInfo, setHideInfo] = useState(true);
   const [showAll, setShowAll] = useState(false);
 
-  const load = useCallback(async (keep: boolean) => {
-    try {
-      const fresh = await api.subNodes(s.id);
-      if (keep && shownVia.current) {
-        // 正在显示经落地测试的结果（未保存）：只同步“已添加为”一列，延迟保持不变。
-        const added = new Map(fresh.map((d) => [`${d.name}\n${d.server}`, d.nodes]));
-        setNodes((cur) => cur?.map((d) => ({ ...d, nodes: added.get(`${d.name}\n${d.server}`) })) ?? fresh);
-      } else {
-        setNodes(fresh);
-        if (!keep) setTestedVia(null);
-      }
-      setError("");
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }, [s.id]);
-
-  // 订阅刷新过（节点表变了）时整表重读；只是测过延迟或添加的节点有变化时，保留正在显示的测试结果。
+  // 订阅刷新、测试或添加的节点有变化时重读；测试方式改变时读取该方式下保存的结果。
+  // 换得快时，较早发出的请求后到，其结果丢弃。
   const registered = state.nodes.length;
-  const seen = useRef("");
+  const viaTested = via ? s.via_tested_at?.[via] : s.tested_at;
   useEffect(() => {
-    const version = `${s.id}\n${s.fetched_at}`;
-    const keep = seen.current === version;
-    seen.current = version;
-    void load(keep);
-  }, [load, s.id, s.fetched_at, s.tested_at, registered]);
+    let stale = false;
+    api.subNodes(s.id, via).then(
+      (fresh) => {
+        if (stale) return;
+        setNodes(fresh);
+        setError("");
+      },
+      (e) => !stale && setError(errorText(e)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [s.id, s.fetched_at, viaTested, registered, via]);
 
-  const test = async () => {
-    setTesting(true);
+  const run = async (kind: NonNullable<typeof testing>, call: () => Promise<{ data: Delay[] }>) => {
+    setTesting(kind);
     setError("");
     try {
-      const r = await api.testSub(s.id, via);
+      const r = await call();
       setNodes(r.data);
-      setTestedVia(via);
-      if (!via) void refresh();
+      void refresh();
     } catch (e) {
       setError(errorText(e));
     } finally {
-      setTesting(false);
+      setTesting(null);
     }
   };
+  const testDelay = () => run({ kind: "delay" }, () => api.testSub(s.id, via));
+  const testTop = () => run({ kind: "top" }, () => api.speedSub(s.id, via, { top: SPEED_TOP }));
+  const testOne = (name: string) => run({ kind: "node", name }, () => api.speedSub(s.id, via, { names: [name] }));
 
-  // 接口给的顺序是：测通的按延迟从低到高，然后是没测的、不通的；“按延迟”就是这个顺序。
+  // 接口给的顺序是综合推荐：测得速度的按估计耗时，其后按延迟，然后是未测试的、不可用的。
   const regions = useMemo(() => tally((nodes ?? []).filter((d) => !d.info).map((d) => d.region ?? "")), [nodes]);
   const types = useMemo(() => tally((nodes ?? []).map((d) => d.type)), [nodes]);
   const shown = useMemo(() => {
@@ -304,10 +303,13 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
         (!q || d.name.toLowerCase().includes(q) || d.server.toLowerCase().includes(q) || (d.nodes ?? []).some((n) => n.includes(q))),
     );
     if (sort === "name") list.sort((x, y) => x.name.localeCompare(y.name, "zh-CN"));
+    if (sort === "delay") list.sort((x, y) => delayKey(x) - delayKey(y));
     return list;
   }, [nodes, query, region, type, sort, hideDead, hideInfo]);
 
-  const fastest = nodes?.find((d) => d.delay_ms > 0 && !d.info);
+  const lowest = useMemo(() => (nodes ?? []).reduce<Delay | undefined>((best, d) => (d.delay_ms > 0 && !d.info && (!best || d.delay_ms < best.delay_ms) ? d : best), undefined), [nodes]);
+  const recommended = nodes?.find((d) => d.recommended);
+  const suggested = recommended ?? lowest;
   const dead = nodes?.filter((d) => d.delay_ms < 0).length ?? 0;
   const infos = nodes?.filter((d) => d.info).length ?? 0;
   const LIMIT = 150;
@@ -321,7 +323,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
         back={{ label: "全部订阅", onClick: onBack }}
         title={s.id}
         note={s.note}
-        subtitle="筛选节点、测试延迟，并将选中的添加为节点。"
+        subtitle="筛选节点、测试延迟与速度，并将选中的添加为节点。"
         actions={
           <>
             {busy ? (
@@ -379,21 +381,24 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
           <div className="platform-drawer-section-head min-w-[260px] flex-1">
             <h4>节点</h4>
             <p>
-              {testedVia === null
-                ? "节点自身可用，不代表能转发到落地。选择中转时，请先指定落地再测试，以验证“节点 → 落地”的整条链路。"
-                : testedVia
-                  ? `以下为经节点到落地 ${testedVia} 的延迟，仅在此处显示，不保存。`
-                  : "以下为节点自身的延迟，已随订阅保存。"}
+              {via
+                ? `以下为经节点到落地 ${via} 的整条链路的结果${viaTested ? `，全部节点的延迟于${relativeTime(viaTested)}测试` : "，尚未测试全部节点的延迟"}。`
+                : "以下为节点自身的结果。节点自身可用，不代表能转发到落地；选择中转时，请先指定落地再测试，以验证“节点 → 落地”的整条链路。"}
             </p>
+            <p>按综合推荐排序：估计耗时 = 4 × 延迟 + 1 MB ÷ 速度，未测试速度的节点按延迟排在其后。测试速度时{SPEED_LIMIT}。</p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Select aria-label="测试方式" className="!w-auto" value={via} disabled={testing} onChange={(e) => setVia(e.target.value)}>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Select aria-label="测试方式" className="!w-auto" value={via} disabled={!!testing} onChange={(e) => setVia(e.target.value)}>
               <option value="">仅测试节点自身</option>
               {landings.map((n) => <option key={n.id} value={n.id}>经落地 {n.id} 测试整条链路</option>)}
             </Select>
-            <Button onClick={test} disabled={testing || !nodes}>
-              {testing ? <Loader2 className="spin" /> : <Gauge />}
-              {testing ? "测试中…" : "测试全部节点"}
+            <Button variant="outline" onClick={testDelay} disabled={!!testing || !nodes} title="测试全部节点的延迟">
+              {testing?.kind === "delay" ? <Loader2 className="spin" /> : <Gauge />}
+              {testing?.kind === "delay" ? "测试中…" : "测试延迟"}
+            </Button>
+            <Button onClick={testTop} disabled={!!testing || !nodes} title={`测试全部节点的延迟后，测试延迟最低的 ${SPEED_TOP} 个节点的速度；${SPEED_LIMIT}`}>
+              {testing?.kind === "top" ? <Loader2 className="spin" /> : <Download />}
+              {testing?.kind === "top" ? "测试中…" : `测试前 ${SPEED_TOP} 个的速度`}
             </Button>
           </div>
         </div>
@@ -412,6 +417,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
             </Select>
           )}
           <Select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="!w-auto">
+            <option value="recommend">综合推荐</option>
             <option value="delay">按延迟</option>
             <option value="name">按名称</option>
           </Select>
@@ -432,7 +438,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
         {nodes && !shown.length && <div className="empty-box plain"><p>无符合条件的节点</p></div>}
         {!!visible.length && (
           <div className="data-table-wrap !mt-0 !max-h-none">
-            <table className="data-table compact !min-w-[760px]">
+            <table className="data-table compact !min-w-[860px]">
               <thead>
                 <tr>
                   <th>节点</th>
@@ -441,6 +447,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                   <th>服务器</th>
                   <th>已添加为</th>
                   <th className="right">延迟</th>
+                  <th className="right">速度</th>
                   <th className="right">操作</th>
                 </tr>
               </thead>
@@ -450,7 +457,8 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                     <td>
                       <span className="flex items-center gap-1.5">
                         <span className="cell-main" title={d.name}>{d.region ? plainName(d.name) : d.name}</span>
-                        {d === fastest && <Tag tone="ok">最快</Tag>}
+                        {d.recommended && <Tag tone="ok" title={`综合推荐：估计耗时 ${((d.estimate_ms ?? 0) / 1000).toFixed(1)} 秒（4 × 延迟 + 1 MB ÷ 速度）`}>推荐</Tag>}
+                        {d === lowest && <Tag>延迟最低</Tag>}
                         {d.info && <Tag title="订阅中的提示信息，不是可用的线路">提示项</Tag>}
                       </span>
                     </td>
@@ -470,8 +478,14 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                         : <span className="text-faint">—</span>}
                     </td>
                     <td className="right mono whitespace-nowrap">{delayLabel(d)}</td>
+                    <td className="right whitespace-nowrap">{speedLabel(d)}</td>
                     <td className="right">
-                      <Button variant={d === fastest && !d.nodes?.length ? "default" : "outline"} size="sm" disabled={d.info} onClick={() => setPicked(d)}>添加</Button>
+                      <span className="inline-flex gap-1.5">
+                        <Button variant="ghost" size="sm" disabled={d.info || !!testing} title={`测试该节点的延迟与速度；${SPEED_LIMIT}`} onClick={() => testOne(d.name)}>
+                          {testing?.kind === "node" && testing.name === d.name ? <><Loader2 className="spin" />测试中…</> : "测试速度"}
+                        </Button>
+                        <Button variant={d === suggested && !d.nodes?.length ? "default" : "outline"} size="sm" disabled={d.info} onClick={() => setPicked(d)}>添加</Button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -498,10 +512,28 @@ function tally(values: string[]): [string, number][] {
   return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
+/** “按延迟”的排序键：可用的按延迟，其后是未测试的、不可用的。 */
+function delayKey(d: Delay) {
+  return d.delay_ms > 0 ? d.delay_ms : d.delay_ms === 0 ? 1e9 : 2e9;
+}
+
 function delayLabel(d: Delay) {
   if (d.delay_ms > 0) return <span className="font-semibold text-ok">{d.delay_ms} ms</span>;
   if (d.delay_ms < 0) return <span className="text-danger">不可用</span>;
   return <span className="text-muted">未测试</span>;
+}
+
+function speedLabel(d: Delay) {
+  const sp = d.speed;
+  if (!sp) return <span className="text-muted">未测试</span>;
+  const title = `${clockTime(sp.at)} 测试 · ${sp.url}${sp.error ? `\n${sp.error}` : ""}`;
+  const old = Date.now() - Date.parse(sp.at) > STALE_MS;
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5" title={title}>
+      {sp.bps ? <span className="mono font-semibold">{rateText(sp.bps)}</span> : <span className="text-warn">测速地址无法访问</span>}
+      {old && <Tag tone="warn">结果较旧</Tag>}
+    </span>
+  );
 }
 
 /** 把订阅里的一个节点登记为中转或落地。 */

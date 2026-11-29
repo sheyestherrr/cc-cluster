@@ -1,9 +1,10 @@
-// 从订阅中选一个节点：先选订阅，再从可用的节点中选（接口已按最近一次测试的延迟排序）。
+// 从订阅中选一个节点：先选订阅，再从可用的节点中选（接口已按综合推荐排序，默认选第一个）。
 // 新建槽位（直出）与添加节点共用。本项目自己写的。
 import { useEffect, useRef, useState } from "react";
 import { Field } from "@/components/Form";
 import { Select } from "@/components/ui/input";
 import { api, errorText, type Delay, type Sub } from "@/lib/api";
+import { rateText } from "@/lib/utils";
 
 export interface SubPick {
   sub: string;
@@ -47,7 +48,7 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
           {subs.map((s) => <option key={s.id} value={s.id}>{s.id}（{s.count} 个节点）</option>)}
         </Select>
       </Field>
-      <Field label="节点" warn={warn} hint={warn ? undefined : "按最近一次测试的延迟排序，不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟。"}>
+      <Field label="节点" warn={warn} hint={warn ? undefined : "按综合推荐排序（延迟与速度），不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟与速度。"}>
         <Select aria-label={nodeLabel} value={value.name} disabled={!nodes?.length} onChange={(e) => onChange({ ...value, name: e.target.value })}>
           {!nodes && <option value="">{failed ? "读取失败" : value.sub ? "加载中…" : "请先选择订阅"}</option>}
           {nodes?.length === 0 && <option value="">无可用节点</option>}
@@ -60,6 +61,8 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
 
 function optionText(d: Delay): string {
   const delay = d.delay_ms > 0 ? `${d.delay_ms} ms` : "未测试";
+  const speed = d.speed?.bps ? ` · ${rateText(d.speed.bps)}` : "";
+  const mark = d.recommended ? "（推荐）" : "";
   const added = d.nodes?.length ? `（已添加为 ${d.nodes.join("、")}）` : "";
-  return `${delay} · ${d.name}${added}`;
+  return `${delay}${speed} · ${d.name}${mark}${added}`;
 }

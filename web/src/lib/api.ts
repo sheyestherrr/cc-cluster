@@ -196,6 +196,8 @@ export interface Sub {
   count: number;
   fetched_at: string;
   tested_at?: string;
+  /** 经各落地测试全部节点延迟的时间，按落地节点 ID。 */
+  via_tested_at?: Record<string, string>;
   usable: number;
   /** 本地订阅：内容是贴进来的，没有地址可拉取。 */
   local?: boolean;
@@ -264,17 +266,32 @@ export interface UpdateInfo {
   images_command?: string;
 }
 
-/** delay_ms：大于 0 是毫秒，0 是没测过，-1 是不通。 */
+/** delay_ms：大于 0 是毫秒，0 是没测过，-1 是不通。接口按综合推荐排序。 */
 export interface Delay {
   name: string;
   type: string;
   server: string;
   delay_ms: number;
+  /** 最近一次测得的下载速度；bps 为 0（缺省）时 error 是测速地址无法访问的原因。 */
+  speed?: LineSpeed;
+  /** 综合推荐的估计耗时（毫秒）：4 × 延迟 + 1 MiB ÷ 速度。 */
+  estimate_ms?: number;
+  /** 综合推荐的第一名。 */
+  recommended?: boolean;
   info?: boolean;
   /** 从名称里认出的国家或地区代码。 */
   region?: string;
   /** 配置与它相同的已登记节点。 */
   nodes?: string[];
+}
+
+export interface LineSpeed {
+  /** 字节/秒。 */
+  bps?: number;
+  /** 所用的测速地址。 */
+  url: string;
+  error?: string;
+  at: string;
 }
 
 export interface Check {
@@ -459,9 +476,11 @@ export const api = {
   setSubSource: (sub: string, source: SubSource & { append?: boolean }) => post<RefreshResult>(`subs/${id(sub)}/source`, source),
   /** 设置远程订阅自动刷新的间隔（分钟）；0 表示不自动刷新。 */
   setSubEvery: (sub: string, minutes: number) => post(`subs/${id(sub)}/every`, { minutes }),
-  subNodes: (sub: string) => get<Delay[]>(`subs/${id(sub)}/nodes`),
+  subNodes: (sub: string, landing = "") => get<Delay[]>(`subs/${id(sub)}/nodes${landing ? `?landing=${encodeURIComponent(landing)}` : ""}`),
   refreshSub: (sub: string) => post<RefreshResult>(`subs/${id(sub)}/refresh`),
   testSub: (sub: string, landing: string) => post<Delay[]>(`subs/${id(sub)}/test`, { landing }),
+  /** 测试速度：给出 names 时只测这些节点，否则测试全部节点的延迟后测延迟最低的前 top 个。 */
+  speedSub: (sub: string, landing: string, pick: { names: string[] } | { top: number }) => post<Delay[]>(`subs/${id(sub)}/speed`, { landing, ...pick }),
   removeSub: (sub: string) => del(`subs/${id(sub)}`),
 
   addNode: (node: NodeInput) => post("nodes", node),
