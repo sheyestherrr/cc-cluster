@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
@@ -128,7 +129,7 @@ func (a *app) nodeAdd(args []string) error {
 	fs.StringVar(&n.TZ, "tz", "", "落地所在地区的时区，例如 Asia/Tokyo；绑定该落地的槽位默认沿用")
 	fs.StringVar(&n.Lang, "lang", "", "落地所在地区的语言，例如 en_US.UTF-8；绑定该落地的槽位默认沿用")
 	sub := fs.String("sub", "", "从该订阅中选取节点（须先用 sub add 添加订阅）")
-	subName := fs.String("name", "", "与 --sub 配合：订阅中的节点名称；未指定时先测试延迟，中转默认选用延迟最低的节点，落地则列出节点供选择")
+	subName := fs.String("name", "", "与 --sub 配合：订阅中的节点名称；未指定时先测试延迟，中转默认选用综合推荐的节点（无速度结果时为延迟最低的节点），落地则列出节点供选择")
 	forLanding := fs.String("landing", "", "与 --sub 配合选择中转：经该落地测试整条链路，仅从可连通该落地的节点中选择")
 	fs.StringVar(&n.Note, "note", "", noteHelp)
 	id, err := parseWithID(fs, args)
@@ -222,7 +223,7 @@ func (a *app) reportNode(st *store.Store, id string) error {
 }
 
 // pickSubNode 从订阅里定下一个节点，返回它的名称。先测一遍延迟：
-// 中转默认用延迟最低的那个（终端里可以改选，非交互时直接采用）；落地决定出口，必须由人来选。
+// 中转默认用综合推荐的那个（终端里可以改选，非交互时直接采用）；落地决定出口，必须由人来选。
 // landing 不为空时按"经节点再到这个落地"的整条链路测。
 func (a *app) pickSubNode(ctx context.Context, subID, role, landing string) (string, error) {
 	_, st, err := a.open(ctx, false)
@@ -244,29 +245,43 @@ func (a *app) pickSubNode(ctx context.Context, subID, role, landing string) (str
 		}
 		fmt.Fprintf(a.errw, "延迟测试失败（%v），按已有记录列出\n", terr)
 		delays = engine.SubDelays(sub)
+		if landing != "" {
+			if l, err := st.Node(landing); err == nil {
+				delays = engine.ViaDelays(sub, l)
+			}
+		}
 	}
 	what := "延迟"
 	if landing != "" {
 		what = "经落地 " + landing + " 的链路延迟"
 	}
-	best, hasBest := engine.Fastest(delays)
+	// 测试只更新延迟；已保存的速度参与综合推荐。没有速度结果时推荐的就是延迟最低的。
+	best, hasBest, rec := engine.Best(delays)
 	if !a.interactive {
 		if !hasBest {
 			return "", fmt.Errorf("订阅 %s 中没有可用的节点（按%s测试）；请用 sub refresh %s 刷新后重试，或用 --name 直接指定", subID, what, subID)
 		}
-		fmt.Fprintf(a.out, "按%s选用订阅 %s 的节点 %s（%s）\n", what, subID, best.Name, best.DelayText())
+		if rec {
+			fmt.Fprintf(a.out, "按综合推荐选用订阅 %s 的节点 %s（%s，%s）\n", subID, best.Name, best.DelayText(), best.SpeedText())
+		} else {
+			fmt.Fprintf(a.out, "按%s选用订阅 %s 的节点 %s（%s）\n", what, subID, best.Name, best.DelayText())
+		}
 		return best.Name, nil
 	}
 	items, def := make([]string, len(delays)), -1
+	now := time.Now()
 	for i, d := range delays {
-		items[i] = fmt.Sprintf("%-8s %s  (%s, %s)", d.DelayText(), d.Name, d.Type, d.Server)
+		items[i] = fmt.Sprintf("%-8s %-10s %s  (%s, %s)", d.DelayText(), speedText(d, now), nameText(d), d.Type, d.Server)
 		if auto && hasBest && def < 0 && d.Name == best.Name {
 			def = i
 		}
 	}
-	title := fmt.Sprintf("订阅 %s 的节点（按%s排序）：", subID, what)
-	if def >= 0 {
-		title = fmt.Sprintf("订阅 %s 的节点（按%s排序，直接回车选用延迟最低的节点）：", subID, what)
+	title := fmt.Sprintf("订阅 %s 的节点（按综合推荐排序，延迟为%s）：", subID, what)
+	switch {
+	case def >= 0 && rec:
+		title = fmt.Sprintf("订阅 %s 的节点（按综合推荐排序，延迟为%s；直接回车选用推荐的节点）：", subID, what)
+	case def >= 0:
+		title = fmt.Sprintf("订阅 %s 的节点（按综合推荐排序，延迟为%s；直接回车选用延迟最低的节点）：", subID, what)
 	}
 	i, err := a.choose(title, items, def)
 	if err != nil {
@@ -781,7 +796,7 @@ func (a *app) slotAdd(args []string) error {
 	if *direct != "" {
 		subID, name, ok := strings.Cut(*direct, ":")
 		if !ok || subID == "" || name == "" {
-			return errors.New("--direct 的格式应为 订阅:节点名；节点名可用 sub test <订阅> 查看（按延迟排序）")
+			return errors.New("--direct 的格式应为 订阅:节点名；节点名可用 sub nodes <订阅> 查看（按综合推荐排序）")
 		}
 		if s.Gateway, s.Landing, err = eng.PrepareDirect(ctx, s.ID, subID, name); err != nil {
 			return err

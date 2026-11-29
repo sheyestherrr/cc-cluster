@@ -50,7 +50,9 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 		}
 		return w.Flush()
 	case "nodes":
-		id, err := parseWithID(a.newFlags("sub nodes", "sub nodes <订阅>"), rest)
+		fs := a.newFlags("sub nodes", "sub nodes <订阅> [--landing 落地]")
+		landingID := fs.String("landing", "", "显示经该落地测得的整条链路的结果（默认显示节点自身的结果）")
+		id, err := parseWithID(fs, rest)
 		if err != nil {
 			return err
 		}
@@ -62,52 +64,111 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		lines, testedAt := engine.SubDelays(s), s.TestedAt
+		test := "sub test " + id
+		if *landingID != "" {
+			landing, err := st.Node(*landingID)
+			if err != nil {
+				return err
+			}
+			lines, testedAt = engine.ViaDelays(s, landing), engine.ViaTestedAt(s, landing)
+			test += " --landing " + landing.ID
+		}
 		w := a.table()
-		fmt.Fprintln(w, "序号\t名称\t类型\t服务器\t延迟")
-		for i, d := range engine.SubDelays(s) {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", i+1, d.Name, d.Type, d.Server, d.DelayText())
+		fmt.Fprintln(w, "序号\t名称\t类型\t服务器\t延迟\t速度")
+		now := time.Now()
+		for i, d := range lines {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", i+1, nameText(d), d.Type, d.Server, d.DelayText(), speedText(d, now))
 		}
 		if err := w.Flush(); err != nil {
 			return err
 		}
-		if s.TestedAt.IsZero() {
-			fmt.Fprintf(a.out, "尚未测试延迟；可执行 sub test %s 测试\n", id)
+		if testedAt.IsZero() {
+			fmt.Fprintf(a.out, "尚未测试全部节点的延迟；可执行 %s 测试\n", test)
 		} else {
-			fmt.Fprintf(a.out, "延迟测试时间：%s；可执行 sub test %s 重新测试\n", s.TestedAt.Local().Format("2006-01-02 15:04:05"), id)
+			fmt.Fprintf(a.out, "延迟测试时间：%s；可执行 %s 重新测试\n", testedAt.Local().Format("2006-01-02 15:04:05"), test)
 		}
+		fmt.Fprintf(a.out, "按综合推荐排序；可执行 %s --speed %d 测试延迟最低的 %d 个节点的速度，每个节点最多下载 50 MB\n", test, engine.DefaultSpeedTop, engine.DefaultSpeedTop)
 		return nil
 	case "test":
 		fs := a.newFlags("sub test", "sub test <订阅> [参数]")
-		var opt engine.DelayOptions
+		var opt engine.SpeedOptions
+		var names multi
 		fs.StringVar(&opt.URL, "url", "", "延迟测试访问的地址（默认 "+engine.DefaultDelayURL+"）")
 		fs.DurationVar(&opt.Timeout, "timeout", 0, "单个节点的超时时间，超时视为不可用（默认 5s，指定 --landing 时为 8s）")
 		fs.StringVar(&opt.Network, "egress-network", "", "发起测试的 Docker 网络，应与网关的出口网络相同（默认 <容器名前缀>-egress）")
 		fs.StringVar(&opt.Landing, "landing", "", "经该落地测试整条链路，用于选择中转：节点自身可用不代表能转发到落地")
+		fs.IntVar(&opt.Top, "speed", 0, fmt.Sprintf("测试全部节点的延迟后，再测试延迟最低的 N 个节点的速度（最多 %d 个）；每个节点最多下载 50 MB、最长 10 秒", engine.MaxSpeedNodes))
+		fs.Var(&names, "name", "只测试该节点的延迟与速度，可重复指定；不能与 --speed 同时使用")
+		fs.StringVar(&opt.SpeedURL, "speed-url", "", "测速地址（默认 "+engine.DefaultSpeedURL+"，无法访问时改用 "+engine.FallbackSpeedURL+" 重测一次；指定后不再改用其他地址）")
 		id, err := parseWithID(fs, rest)
 		if err != nil {
 			return err
 		}
-		delays, err := a.testSub(ctx, id, opt)
+		opt.Names = names
+		speed := opt.Top > 0 || len(names) > 0
+		switch {
+		case opt.Top < 0:
+			return errors.New("--speed 须为正整数")
+		case opt.Top > 0 && len(names) > 0:
+			return errors.New("--speed 与 --name 不能同时使用")
+		case opt.SpeedURL != "" && !speed:
+			return errors.New("--speed-url 须与 --speed 或 --name 同时使用")
+		}
+		eng, _, err := a.open(ctx, true)
 		if err != nil {
 			return err
 		}
+		var delays []engine.NodeDelay
+		start := time.Now()
+		if speed {
+			delays, err = eng.SubSpeedTest(ctx, id, opt)
+		} else {
+			delays, err = eng.SubTest(ctx, id, opt.DelayOptions)
+		}
+		if err != nil {
+			return err
+		}
+		if len(names) > 0 {
+			// 只测了指定的节点：只列出这些。
+			want := map[string]bool{}
+			for _, n := range names {
+				want[n] = true
+			}
+			kept := delays[:0:0]
+			for _, d := range delays {
+				if want[d.Name] {
+					kept = append(kept, d)
+				}
+			}
+			delays = kept
+		}
 		w := a.table()
-		fmt.Fprintln(w, "延迟\t名称\t类型\t服务器")
-		ok := 0
+		fmt.Fprintln(w, "延迟\t速度\t名称\t类型\t服务器")
+		ok, now := 0, time.Now()
+		var failed []engine.NodeDelay
 		for _, d := range delays {
 			if d.Usable() {
 				ok++
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.DelayText(), d.Name, d.Type, d.Server)
+			if d.Speed != nil && d.Speed.BPS == 0 && d.Speed.At.After(start) {
+				failed = append(failed, d)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.DelayText(), speedText(d, now), nameText(d), d.Type, d.Server)
 		}
 		if err := w.Flush(); err != nil {
 			return err
+		}
+		for _, d := range failed {
+			fmt.Fprintf(a.out, "节点 %s 的测速地址无法访问：%s\n", d.Name, d.Speed.Error)
 		}
 		fmt.Fprintf(a.out, "%d 个节点中 %d 个可用", len(delays), ok)
 		if opt.Landing != "" {
 			fmt.Fprintf(a.out, "（经节点到落地 %s 的整条链路）", opt.Landing)
 		}
-		if best, has := engine.Fastest(delays); has {
+		if best, has, rec := engine.Best(delays); rec {
+			fmt.Fprintf(a.out, "；推荐：%s（延迟 %s，速度 %s）", best.Name, best.DelayText(), best.SpeedText())
+		} else if has {
 			fmt.Fprintf(a.out, "；延迟最低：%s（%s）", best.Name, best.DelayText())
 		}
 		fmt.Fprintln(a.out)
@@ -261,6 +322,22 @@ func (a *app) addSub(ctx context.Context, id, note string, in engine.SubInput) e
 	}
 	fmt.Fprintf(a.out, "已添加订阅 %s：%d 个节点%s。可用 sub nodes %s 查看节点，用 node add <节点> --role transit --sub %s 添加为节点\n", id, len(s.Proxies), skippedText(s.Skipped), id, id)
 	return nil
+}
+
+// nameText 是节点名称；综合推荐的第一个注明“推荐”。
+func nameText(d engine.NodeDelay) string {
+	if d.Recommended {
+		return d.Name + "（推荐）"
+	}
+	return d.Name
+}
+
+// speedText 是速度；超过 24 小时的注明“结果较旧”。
+func speedText(d engine.NodeDelay, now time.Time) string {
+	if d.Speed != nil && engine.Stale(d.Speed.At, now) {
+		return d.SpeedText() + "（结果较旧）"
+	}
+	return d.SpeedText()
 }
 
 func skippedText(n int) string {
