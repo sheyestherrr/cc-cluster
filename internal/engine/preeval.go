@@ -139,11 +139,6 @@ func (e *Engine) EvaluateSubExit(ctx context.Context, subID, name string, opt Ex
 	if err := e.st.SaveSub(cur, false); err != nil {
 		return ev, err
 	}
-	if ev.Report != nil {
-		e.logf("出口 %s（%s）：%s", ev.Probe.IP, strings.Join(ev.Report.Sources, "、"), ExitReportSummary(*ev.Report))
-	} else {
-		e.logf("出口 %s；未获取到第三方评估：%s", ev.Probe.IP, ev.ReportError)
-	}
 	return ev, nil
 }
 
