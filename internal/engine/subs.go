@@ -394,13 +394,17 @@ func (e *Engine) SubSet(ctx context.Context, id string, in SubInput) (res Refres
 // reload 按 sub 上的来源取一次节点、保存，并更新取自它的已登记节点。
 //
 // 节点先按名称对上订阅里的条目；名称不在了，但有一项的配置与它完全相同，就认为只是改了名。
-// 配置没变的条目保留上一次的测速结果。
+// 配置没变的条目保留上一次的延迟与速度，经落地的结果同样按配置保留。
 func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res RefreshResult, err error) {
 	id := sub.ID
-	delays := map[string]int{}
+	type result struct {
+		delay int
+		speed *model.LineSpeed
+	}
+	prev := map[string]result{}
 	for _, p := range sub.Proxies {
-		if p.DelayMS != 0 {
-			delays[model.ProxyHash(p.Proxy)] = p.DelayMS
+		if p.DelayMS != 0 || p.Speed != nil {
+			prev[model.ProxyHash(p.Proxy)] = result{p.DelayMS, p.Speed}
 		}
 	}
 	if err := e.pull(ctx, sub); err != nil {
@@ -409,20 +413,22 @@ func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res Refre
 	byHash := map[string]string{}
 	for i, p := range sub.Proxies {
 		h := model.ProxyHash(p.Proxy)
-		sub.Proxies[i].DelayMS = delays[h]
+		r := prev[h]
+		sub.Proxies[i].DelayMS, sub.Proxies[i].Speed = r.delay, r.speed
 		if _, dup := byHash[h]; !dup {
 			byHash[h] = p.Name
 		}
 	}
+	nodes, err := e.st.Nodes()
+	if err != nil {
+		return res, err
+	}
+	pruneVia(sub, nodes)
 	if err := e.st.SaveSub(*sub, false); err != nil {
 		return res, err
 	}
 	res.Total, res.Skipped = len(sub.Proxies), sub.Skipped
 
-	nodes, err := e.st.Nodes()
-	if err != nil {
-		return res, err
-	}
 	for _, n := range nodes {
 		if n.Source == nil || n.Source.Sub != id {
 			continue

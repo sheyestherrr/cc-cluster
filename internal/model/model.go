@@ -174,9 +174,11 @@ type Subscription struct {
 	// Format 是最近一次解析认出的格式（clash 或 links）；Skipped 是分享链接里没能解析的行数。
 	Format  string `json:"format,omitempty"`
 	Skipped int    `json:"skipped,omitempty"`
-	// TestedAt 是最近一次测延迟的时间；没测过时为零值。
+	// TestedAt 是最近一次测试全部节点延迟的时间；没测过时为零值。
 	TestedAt time.Time  `json:"tested_at"`
 	Proxies  []SubProxy `json:"proxies"`
+	// Via 是各节点经落地测得的整条链路的结果，按落地节点的 ID 保存。
+	Via map[string]ViaResult `json:"via,omitempty"`
 }
 
 // Local 报告这是不是本地订阅（内容是贴进来的，没有地址可拉取）。
@@ -191,6 +193,34 @@ type SubProxy struct {
 	Proxy map[string]any `json:"proxy"`
 	// DelayMS 是最近一次测得的延迟（毫秒）；0 表示没测过，DelayFailed 表示不通。
 	DelayMS int `json:"delay_ms,omitempty"`
+	// Speed 是最近一次测得的下载速度；没测过时为空。
+	Speed *LineSpeed `json:"speed,omitempty"`
+}
+
+// LineSpeed 是经一条线路下载测速文件测得的速度。
+type LineSpeed struct {
+	// BPS 是下载速度（字节/秒），按首字节之后的时间计算，不含握手；测速地址无法访问时为 0，原因见 Error。
+	BPS int64 `json:"bps,omitempty"`
+	// URL 是所用的测速地址。
+	URL   string    `json:"url"`
+	Error string    `json:"error,omitempty"`
+	At    time.Time `json:"at"`
+}
+
+// ViaResult 是订阅中的节点经同一个落地测得的整条链路的结果。
+type ViaResult struct {
+	// LandingHash 是测试时落地配置的指纹（ProxyHash）；落地的配置变更后，这些结果不再使用。
+	LandingHash string `json:"landing_hash"`
+	// TestedAt 是最近一次测试全部节点延迟的时间；只测过个别节点时为零值。
+	TestedAt time.Time `json:"tested_at"`
+	// Lines 按节点配置的指纹记录结果，订阅刷新后配置未变的节点保留结果。
+	Lines map[string]ViaLine `json:"lines"`
+}
+
+// ViaLine 是一个节点经落地的结果，含义同 SubProxy 的 DelayMS 与 Speed。
+type ViaLine struct {
+	DelayMS int        `json:"delay_ms,omitempty"`
+	Speed   *LineSpeed `json:"speed,omitempty"`
 }
 
 // Find 按名称查找订阅里的节点。

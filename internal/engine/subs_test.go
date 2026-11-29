@@ -185,8 +185,16 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	}
 
 	// 订阅里只是改了名：节点跟着改来源名称，片段不动；配置没变的条目保留测速结果。
+	// 经落地的结果：只保留订阅里仍有的节点；落地已删除或配置已变的整组删除。
 	sub, _ = st.Sub("main")
 	sub.Proxies[0].DelayMS = 88
+	sub.Proxies[0].Speed = &model.LineSpeed{BPS: 4096, URL: "https://speed.example/x"}
+	jp, _ := st.Node("jp")
+	kept := model.ProxyHash(sub.Proxies[0].Proxy)
+	sub.Via = map[string]model.ViaResult{
+		"jp":    {LandingHash: model.ProxyHash(jp.Proxy), Lines: map[string]model.ViaLine{kept: {DelayMS: 120}, "gone": {DelayMS: 50}}},
+		"stale": {LandingHash: "old", Lines: map[string]model.ViaLine{kept: {DelayMS: 130}}},
+	}
 	if err := st.SaveSub(sub, false); err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +208,18 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	if hk, _ = st.Node("hk"); hk.Source.Name != "🇭🇰 香港 01" || hk.Proxy["password"] != "new" {
 		t.Fatalf("节点应跟着订阅改名: %+v", hk)
 	}
-	if sub, _ = st.Sub("main"); sub.Proxies[0].DelayMS != 88 {
+	if sub, _ = st.Sub("main"); sub.Proxies[0].DelayMS != 88 || sub.Proxies[0].Speed == nil || sub.Proxies[0].Speed.BPS != 4096 {
 		t.Fatalf("配置没变的条目应保留测速结果: %+v", sub.Proxies[0])
+	}
+	if v, ok := sub.Via["jp"]; !ok || len(sub.Via) != 1 || len(v.Lines) != 1 || v.Lines[kept].DelayMS != 120 {
+		t.Fatalf("经落地的结果应只保留仍在订阅里的节点与仍然有效的落地: %+v", sub.Via)
+	}
+	if d := ViaDelays(sub, jp); len(d) != 1 || d[0].DelayMS != 120 {
+		t.Fatalf("按落地读取的结果: %+v", d)
+	}
+	jp.Proxy = map[string]any{"type": "socks5", "server": "203.0.113.10", "port": 1080}
+	if d := ViaDelays(sub, jp); d[0].DelayMS != 0 || !ViaTestedAt(sub, jp).IsZero() {
+		t.Fatalf("落地的配置变更后，以前的结果应视为未测试: %+v", d)
 	}
 
 	// 订阅地址带令牌：只出现在订阅文件里（0600），不进操作记录。

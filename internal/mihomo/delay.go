@@ -27,6 +27,16 @@ func RenderDelayProbe(proxies []map[string]any, via map[string]any) (config []by
 // RenderDelayProbeHosts 同 RenderDelayProbe，另外把 hosts 里的域名固定到给出的地址：
 // 已登记的节点记有首跳地址，测的时候应当与网关连的是同一个地址。
 func RenderDelayProbeHosts(proxies []map[string]any, via map[string]any, hosts map[string]string) (config []byte, names []string, err error) {
+	return RenderLineProbe(proxies, via, hosts, false)
+}
+
+// SpeedPortBase 是测速入口的起始端口：第 i 条线路的入口在 127.0.0.1 的 SpeedPortBase+i 上。
+const SpeedPortBase = 20000
+
+// RenderLineProbe 同 RenderDelayProbeHosts；listen 为 true 时，每条待测线路另有一个只监听回环地址的
+// mixed 入口（端口见 SpeedPortBase），入口的流量直接交给这条线路，用于下载测速文件。
+// 规则仍然全部拒绝：不经入口的流量不会发出。
+func RenderLineProbe(proxies []map[string]any, via map[string]any, hosts map[string]string, listen bool) (config []byte, names []string, err error) {
 	names = make([]string, len(proxies))
 	list := make([]map[string]any, 0, 2*len(proxies))
 	entry := func(src map[string]any, name, dialer string) map[string]any {
@@ -65,6 +75,19 @@ func RenderDelayProbeHosts(proxies []map[string]any, via map[string]any, hosts m
 	}
 	if len(hosts) > 0 {
 		cfg["hosts"] = hosts
+	}
+	if listen {
+		listeners := make([]map[string]any, len(names))
+		for i, name := range names {
+			listeners[i] = map[string]any{
+				"name":   fmt.Sprintf("speed-%d", i),
+				"type":   "mixed",
+				"listen": "127.0.0.1",
+				"port":   SpeedPortBase + i,
+				"proxy":  name,
+			}
+		}
+		cfg["listeners"] = listeners
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

@@ -196,10 +196,33 @@ func target(answerIP string) {
 		_ = c.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
 		buf := make([]byte, 4096)
 		n, _ := c.Read(buf)
+		req := string(buf[:n])
 		// /json 模仿带时区的出口探测服务（ipinfo.io 的应答形状）。
-		if strings.HasPrefix(string(buf[:n]), "GET /json") {
+		if strings.HasPrefix(req, "GET /json") {
 			fmt.Fprintf(c, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n"+
 				"{\"ip\": \"%s\", \"country\": \"DE\", \"org\": \"AS64500 Fake Net\", \"timezone\": \"Europe/Berlin\"}\n", peerIP(c))
+			return
+		}
+		// /__down?bytes=N 模仿测速文件（Cloudflare 的接口形状），/forbidden 模仿拒绝访问的测速地址。
+		if strings.HasPrefix(req, "GET /__down") {
+			size := 1 << 20
+			if i := strings.Index(req, "bytes="); i >= 0 {
+				fmt.Sscanf(req[i+len("bytes="):], "%d", &size)
+			}
+			_ = c.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			fmt.Fprintf(c, "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n\r\n", size)
+			chunk := make([]byte, 64<<10)
+			for size > 0 {
+				k := min(size, len(chunk))
+				if _, err := c.Write(chunk[:k]); err != nil {
+					return
+				}
+				size -= k
+			}
+			return
+		}
+		if strings.HasPrefix(req, "GET /forbidden") {
+			fmt.Fprint(c, "HTTP/1.0 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nforbidden\n")
 			return
 		}
 		fmt.Fprintf(c, "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nSEEN %s\n", peerIP(c))

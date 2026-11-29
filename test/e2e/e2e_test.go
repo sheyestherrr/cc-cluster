@@ -1169,6 +1169,45 @@ func TestEndToEnd(t *testing.T) {
 		if s, err := e.st.Sub("s"); err != nil || s.Proxies[2].DelayMS <= 0 {
 			t.Errorf("链路测速的结果不应覆盖节点自身的延迟记录: %+v %v", s.Proxies, err)
 		}
+
+		// 测速度：同一个容器里先测延迟，只对可用的、不是提示项的测；结果随订阅保存。
+		base := engine.DelayOptions{URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress}
+		speedURL := "http://" + ipTarget + "/__down?bytes=4000000"
+		got, err := e.eng.SubSpeedTest(e.ctx, "s", engine.SpeedOptions{DelayOptions: base, SpeedURL: speedURL})
+		must(t, err)
+		byName = map[string]engine.NodeDelay{}
+		for _, d := range got {
+			byName[d.Name] = d
+		}
+		if d := byName["能用的节点"]; d.Speed == nil || d.Speed.BPS <= 0 || d.Speed.URL != speedURL || !d.Recommended || got[0].Name != "能用的节点" {
+			t.Errorf("可用的节点应测得速度、标为推荐并排在最前: %+v", got)
+		}
+		if byName["剩余流量：1 GB"].Speed != nil || byName["不通的节点"].Speed != nil {
+			t.Errorf("提示项与不可用的节点不应测速度: %+v", got)
+		}
+		s, err := e.st.Sub("s")
+		must(t, err)
+		if p := s.Proxies[2]; p.Speed == nil || p.Speed.BPS <= 0 || p.Speed.At.IsZero() {
+			t.Errorf("速度应随订阅保存: %+v", p)
+		}
+		self := s.Proxies[2].Speed.BPS
+
+		// 经落地、只测指定的节点；测速地址拒绝访问时记下原因，线路仍算可用。结果按落地保存，不覆盖节点自身的结果。
+		base.Landing = "la"
+		got, err = e.eng.SubSpeedTest(e.ctx, "s", engine.SpeedOptions{DelayOptions: base, Names: []string{"能用的节点"}, SpeedURL: "http://" + ipTarget + "/forbidden"})
+		must(t, err)
+		for _, d := range got {
+			if d.Name == "能用的节点" && (d.DelayMS <= 0 || d.Speed == nil || d.Speed.BPS != 0 || !strings.Contains(d.Speed.Error, "HTTP 403")) {
+				t.Errorf("测速地址返回 403 时应记为测速地址无法访问: %+v", d)
+			}
+		}
+		s, err = e.st.Sub("s")
+		must(t, err)
+		la, err := e.st.Node("la")
+		must(t, err)
+		if engine.ViaTestedAt(s, la).IsZero() || s.Proxies[2].Speed == nil || s.Proxies[2].Speed.BPS != self {
+			t.Errorf("经落地的结果应另行保存，不覆盖节点自身的速度: %+v %+v", s.Via, s.Proxies[2])
+		}
 		// 测速用的一次性容器不能留下：里面有节点凭据。
 		left, err := e.dk.ContainerList(e.ctx, map[string]string{"cc-cluster.cluster": cluster, "cc-cluster.role": "helper"})
 		must(t, err)
