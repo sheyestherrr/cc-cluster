@@ -31,6 +31,7 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/forward"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
+	"github.com/sheyestherrr/cc-cluster/internal/subscription"
 	"github.com/sheyestherrr/cc-cluster/internal/update"
 )
 
@@ -901,6 +902,10 @@ func (s *Server) nodeAdd(c *call) (any, error) {
 		// 取自订阅
 		Sub  string `json:"sub"`
 		Name string `json:"name"`
+		// 一条分享链接
+		Link string `json:"link"`
+		// Mihomo 代理片段（JSON 或 YAML）
+		Fragment string `json:"fragment"`
 		// 手工填写
 		Type     string `json:"type"`
 		Server   string `json:"server"`
@@ -912,18 +917,42 @@ func (s *Server) nodeAdd(c *call) (any, error) {
 		return nil, err
 	}
 	n := model.Node{ID: in.ID, Note: strings.TrimSpace(in.Note), Role: in.Role, TZ: in.TZ, ExpectExitIP: in.ExpectExitIP}
-	if in.Sub != "" {
+	manual := in.Type != "" || strings.TrimSpace(in.Server) != "" || in.Port != 0
+	sources := 0
+	for _, given := range []bool{in.Sub != "", strings.TrimSpace(in.Link) != "", strings.TrimSpace(in.Fragment) != "", manual} {
+		if given {
+			sources++
+		}
+	}
+	if sources > 1 {
+		return nil, errors.New("节点的来源只能选择一种：订阅、分享链接、Mihomo 片段或手动填写")
+	}
+	switch {
+	case in.Sub != "":
 		if in.Name == "" {
 			return nil, errors.New("请选择订阅中的一个节点")
 		}
 		return nil, c.eng.NodeFromSub(c.ctx, n, in.Sub, in.Name)
-	}
-	n.Proxy = map[string]any{"type": in.Type, "server": strings.TrimSpace(in.Server), "port": in.Port}
-	if in.Username != "" {
-		n.Proxy["username"] = in.Username
-	}
-	if in.Password != "" {
-		n.Proxy["password"] = in.Password
+	case strings.TrimSpace(in.Link) != "":
+		p, err := subscription.ParseLink(in.Link)
+		if err != nil {
+			return nil, err
+		}
+		n.Proxy = p.Proxy
+	case strings.TrimSpace(in.Fragment) != "":
+		p, err := subscription.ParseFragment(in.Fragment)
+		if err != nil {
+			return nil, err
+		}
+		n.Proxy = p
+	default:
+		n.Proxy = map[string]any{"type": in.Type, "server": strings.TrimSpace(in.Server), "port": in.Port}
+		if in.Username != "" {
+			n.Proxy["username"] = in.Username
+		}
+		if in.Password != "" {
+			n.Proxy["password"] = in.Password
+		}
 	}
 	return nil, c.eng.AddNode(c.ctx, n)
 }

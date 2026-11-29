@@ -247,6 +247,34 @@ func TestLocalSubscriptionAPI(t *testing.T) {
 	}
 }
 
+func TestAddNodeFromLinkAndFragment(t *testing.T) {
+	srv, h := newTestServer(t)
+	call := func(body string) (int, string) {
+		code, _, raw := do(t, h, "POST", "/api/nodes", "127.0.0.1:7878", srv.Token(), body)
+		return code, raw
+	}
+	if code, raw := call(`{"id":"jp","role":"landing","link":"trojan://s3cret-pass@203.0.113.2:443#JP"}`); code != http.StatusOK {
+		t.Fatalf("由分享链接添加节点失败: %d %s", code, raw)
+	}
+	if code, raw := call(`{"id":"us","role":"landing","fragment":"name: x\ntype: vless\nserver: 203.0.113.5\nport: 443\nuuid: u-u-i-d\n"}`); code != http.StatusOK {
+		t.Fatalf("由片段添加节点失败: %d %s", code, raw)
+	}
+	// 片段里不允许的字段由节点的校验拒绝。
+	if code, raw := call(`{"id":"bad","role":"landing","fragment":"{\"type\":\"ss\",\"server\":\"203.0.113.6\",\"port\":8388,\"dialer-proxy\":\"x\"}"}`); code != http.StatusBadRequest || !strings.Contains(raw, "dialer-proxy") {
+		t.Errorf("片段带 dialer-proxy 应被拒绝: %d %s", code, raw)
+	}
+	if code, raw := call(`{"id":"two","role":"landing","link":"trojan://s3cret-pass@203.0.113.2:443","type":"socks5","server":"203.0.113.9","port":1080}`); code != http.StatusBadRequest || !strings.Contains(raw, "只能选择一种") {
+		t.Errorf("同时给出两种来源应被拒绝: %d %s", code, raw)
+	}
+	if code, raw := call(`{"id":"wg","role":"landing","link":"wireguard://s3cret-pass@203.0.113.2:51820"}`); code != http.StatusBadRequest || strings.Contains(raw, "s3cret-pass") {
+		t.Errorf("不支持的协议应被拒绝，且报错不带链接: %d %s", code, raw)
+	}
+	_, _, raw := do(t, h, "GET", "/api/state", "127.0.0.1:7878", srv.Token(), "")
+	if !strings.Contains(raw, `"id":"jp"`) || !strings.Contains(raw, `"type":"trojan"`) || !strings.Contains(raw, `"type":"vless"`) || strings.Contains(raw, "s3cret-pass") {
+		t.Errorf("现状里的节点不对或带了凭据: %s", raw)
+	}
+}
+
 func TestTrafficAndHistoryAPI(t *testing.T) {
 	srv, h := newTestServer(t)
 	call := func(method, path, body string) (int, string) {

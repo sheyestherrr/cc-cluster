@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
+	"github.com/sheyestherrr/cc-cluster/internal/subscription"
 )
 
 func (a *app) subcommand(group, list string, args []string) (string, []string, error) {
@@ -117,7 +117,7 @@ func (a *app) nodeAdd(args []string) error {
 	fs := a.newFlags("node add", "node add <节点> --role transit|landing (--sub 订阅 [--name 名称] | --file 片段.json | --type … --server … --port …)")
 	n := model.Node{}
 	fs.StringVar(&n.Role, "role", "", "角色：transit（中转）或 landing（落地）")
-	file := fs.String("file", "", "Mihomo 原生 proxy 片段（JSON 对象）；- 表示从标准输入读取")
+	file := fs.String("file", "", "Mihomo 代理片段（JSON 或 YAML）；- 表示从标准输入读取")
 	typ := fs.String("type", "", "未使用 --file 时：代理类型，例如 socks5、http")
 	server := fs.String("server", "", "未使用 --file 时：服务器地址")
 	port := fs.Int("port", 0, "未使用 --file 时：端口")
@@ -174,8 +174,12 @@ func (a *app) nodeAdd(args []string) error {
 			defer f.Close()
 			r = f
 		}
-		if err := json.NewDecoder(r).Decode(&n.Proxy); err != nil {
-			return fmt.Errorf("片段不是有效的 JSON 对象：%w", err)
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		if n.Proxy, err = subscription.ParseFragment(string(b)); err != nil {
+			return err
 		}
 	default:
 		n.Proxy = map[string]any{"type": *typ, "server": *server, "port": *port}

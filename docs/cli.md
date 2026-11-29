@@ -42,7 +42,7 @@ cc-cluster claude work         # 首次使用时询问是否在槽内安装 Clau
 
 **不使用中转**：`cc-cluster gateway add direct-gw`（不带 `--transit`），槽位直连各自的落地。
 
-**其他协议的节点**：`node add … --file 片段.json`，内容为 Mihomo 原生的 proxy 片段（JSON 对象）。
+**其他协议的节点**：`node add … --file 片段.yaml`，内容为一个代理的 Mihomo 片段（JSON 或 YAML），可从 Mihomo 配置的 `proxies` 列表中复制一项；`name` 与 `udp` 由管理器设置。网页的“添加节点”另可直接粘贴一条分享链接。
 
 ## 订阅
 
