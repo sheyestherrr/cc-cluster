@@ -95,7 +95,7 @@ func (a *app) cmdNode(args []string) error {
 		fmt.Fprintf(a.out, "节点 %s 的首跳地址：%s；使用该节点的网关将在下次 gateway up 或 slot up 时应用\n", id, ip)
 		return nil
 	case "report":
-		id, err := parseWithID(a.newFlags("node report", "node report <落地>    重新查询出口 IP 的评估（经链路查询，使用该落地的网关须在运行）"), rest)
+		id, err := parseWithID(a.newFlags("node report", "node report <落地>    重新查询出口 IP 的评估：使用该落地的网关在运行时经其链路查询，否则由本机经一次性容器查询"), rest)
 		if err != nil {
 			return err
 		}

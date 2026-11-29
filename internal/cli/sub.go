@@ -14,7 +14,7 @@ import (
 
 // cmdSub 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
 func (a *app) cmdSub(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|set|test|refresh|rm", args)
+	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|set|test|report|refresh|rm", args)
 	if err != nil {
 		return err
 	}
@@ -172,6 +172,45 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			fmt.Fprintf(a.out, "；延迟最低：%s（%s）", best.Name, best.DelayText())
 		}
 		fmt.Fprintln(a.out)
+		return nil
+	case "report":
+		fs := a.newFlags("sub report", "sub report <订阅> --name 名称    出口预评估：经该节点探测出口 IP 与时区，并查询第三方评估")
+		name := fs.String("name", "", "订阅中的节点名称")
+		var opt engine.ExitOptions
+		fs.StringVar(&opt.Network, "egress-network", "", "发起评估的 Docker 网络，应与网关的出口网络相同（默认 <容器名前缀>-egress）")
+		id, err := parseWithID(fs, rest)
+		if err != nil {
+			return err
+		}
+		if *name == "" {
+			return fmt.Errorf("请用 --name 指定订阅中的节点名称；可用 sub nodes %s 查看", id)
+		}
+		eng, _, err := a.open(ctx, true)
+		if err != nil {
+			return err
+		}
+		ev, err := eng.EvaluateSubExit(ctx, id, *name, opt)
+		if err != nil {
+			return err
+		}
+		pr := ev.Probe
+		facts := []string{}
+		for _, s := range []string{pr.Country, pr.TZ, pr.Org} {
+			if s != "" {
+				facts = append(facts, s)
+			}
+		}
+		fmt.Fprintf(a.out, "节点 %s 的出口：%s", *name, pr.IP)
+		if len(facts) > 0 {
+			fmt.Fprintf(a.out, "（%s）", strings.Join(facts, "，"))
+		}
+		fmt.Fprintln(a.out)
+		if ev.Report != nil {
+			fmt.Fprintf(a.out, "出口评估（%s，%s 检测）：%s\n", strings.Join(ev.Report.Sources, "、"), ev.Report.CheckedAt.Local().Format("01-02 15:04"), engine.ExitReportSummary(*ev.Report))
+		} else {
+			fmt.Fprintf(a.out, "未获取到第三方评估：%s\n", ev.ReportError)
+		}
+		fmt.Fprintln(a.out, "24 小时内将该节点添加为落地时沿用以上结果；未指定 --tz 时采用以上时区")
 		return nil
 	case "refresh":
 		id, err := parseWithID(a.newFlags("sub refresh", "sub refresh <订阅>"), rest)

@@ -411,7 +411,7 @@ func (a *app) cmdExitReport(ctx context.Context, args []string) error {
 	if eng.ExitReportAuto() {
 		fmt.Fprintln(a.out, "出口评估：已开启。启动槽位时经该槽位的链路查询一次，仅用于展示，查询失败不影响使用")
 	} else {
-		fmt.Fprintln(a.out, "出口评估：已关闭。启动槽位时不查询；仍可通过 node report <落地> 或网页界面的“重新查询”手动查询")
+		fmt.Fprintln(a.out, "出口评估：已关闭。启动槽位时不查询；仍可通过 node report <落地> 或网页界面的“重新检测”手动查询")
 	}
 	return nil
 }
