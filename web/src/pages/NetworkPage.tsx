@@ -312,11 +312,7 @@ interface DetailCommon {
 function NodeDetail({ n, state, busy, a, alerts, back }: DetailCommon & { n: NodeInfo; a: NodeActions }) {
   const landing = n.role === "landing";
   const slots = state.slots.filter((s) => s.landing === n.id);
-  // 出口评估要经链路查询：得有一个用着这个落地的槽位，它的网关在运行。
-  const reachable = slots.some((s) => {
-    const g = state.gateways.find((x) => x.id === s.gateway);
-    return g?.container === "running" && g.core_ready;
-  });
+  // 出口评估：有使用该落地的槽位在运行时经其链路查询，否则由本机经一次性容器查询，不要求先启动槽位。
   const wired = slots.find((s) => isWired(s) && s.exit_ip);
   return (
     <Page className="platform-page platform-detail-page">
@@ -360,7 +356,6 @@ function NodeDetail({ n, state, busy, a, alerts, back }: DetailCommon & { n: Nod
             currentIP={wired?.exit_ip}
             busy={busy === "检测中…"}
             onRefresh={a.report}
-            disabledWhy={reachable ? undefined : `无法重新检测：查询经该落地的链路发出，当前没有使用它的槽位在运行。请先${slots.length ? "" : "创建并"}启动使用该落地的槽位。`}
           />
         )}
 

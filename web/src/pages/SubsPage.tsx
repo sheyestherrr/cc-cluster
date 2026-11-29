@@ -1,9 +1,10 @@
 // 订阅：一格一张卡片，点开是这个订阅的详情页——状态，和它的节点表（筛选、测延迟、登记为节点）。
 // 版面与样式取自 Resin（MIT）webui 的订阅页与节点池页（卡片、筛选栏、数据表），内容是本项目的。
-import { Download, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, Trash2 } from "lucide-react";
+import { Download, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ActionNotice, useActions, type Notice } from "@/components/Actions";
+import { ExitCard } from "@/components/ExitCard";
 import { Flag, RegionIcon, regionName } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, NameInput } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
@@ -14,7 +15,7 @@ import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type ExitEvaluation, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
 import { routeHash } from "@/lib/route";
 import { clockTime, plainName, rateText, relativeTime } from "@/lib/utils";
 
@@ -241,9 +242,11 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   const [error, setError] = useState("");
   // 测试方式：空为节点自身，否则是落地的 ID；表格显示该方式下保存的结果。
   const [via, setVia] = useState("");
-  // 进行中的测试：delay（全部节点的延迟）、top（前几个的速度），或单个节点的名称。
-  const [testing, setTesting] = useState<{ kind: "delay" | "top" } | { kind: "node"; name: string } | null>(null);
+  // 进行中的测试：delay（全部节点的延迟）、top（前几个的速度）、node（单个节点的速度）或 exit（单个节点的出口预评估）。
+  const [testing, setTesting] = useState<{ kind: "delay" | "top" } | { kind: "node" | "exit"; name: string } | null>(null);
   const [picked, setPicked] = useState<Delay | null>(null);
+  // 打开着的出口评估对话框：ev 为 undefined 时正在读取或评估。
+  const [exitOf, setExitOf] = useState<{ name: string; ev?: ExitEvaluation | null; error?: string } | null>(null);
 
   const [query, setQuery] = useState("");
   const [region, setRegion] = useState("");
@@ -289,8 +292,32 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   const testTop = () => run({ kind: "top" }, () => api.speedSub(s.id, via, { top: SPEED_TOP }));
   const testOne = (name: string) => run({ kind: "node", name }, () => api.speedSub(s.id, via, { names: [name] }));
 
+  // 出口预评估：对话框先打开（显示进度），结果回来后显示在其中；表格中该节点的“地区”改按出口显示。
+  const evaluate = async (name: string) => {
+    setTesting({ kind: "exit", name });
+    setExitOf((cur) => ({ name, ev: cur?.name === name ? cur.ev : undefined }));
+    try {
+      const r = await api.evaluateSubExit(s.id, name);
+      setExitOf((cur) => (cur?.name === name ? { name, ev: r.data } : cur));
+      setNodes((cur) => cur?.map((d) => (d.name === name ? { ...d, exit: r.data.probe } : d)) ?? cur);
+    } catch (e) {
+      setExitOf((cur) => (cur?.name === name ? { ...cur, ev: cur.ev ?? null, error: errorText(e) } : cur));
+    } finally {
+      setTesting(null);
+    }
+  };
+  const showExit = async (name: string) => {
+    setExitOf({ name });
+    try {
+      const ev = await api.subExit(s.id, name);
+      setExitOf((cur) => (cur?.name === name ? { name, ev } : cur));
+    } catch (e) {
+      setExitOf((cur) => (cur?.name === name ? { name, ev: null, error: errorText(e) } : cur));
+    }
+  };
+
   // 接口给的顺序是综合推荐：测得速度的按估计耗时，其后按延迟，然后是未测试的、不可用的。
-  const regions = useMemo(() => tally((nodes ?? []).filter((d) => !d.info).map((d) => d.region ?? "")), [nodes]);
+  const regions = useMemo(() => tally((nodes ?? []).filter((d) => !d.info).map((d) => regionOf(d))), [nodes]);
   const types = useMemo(() => tally((nodes ?? []).map((d) => d.type)), [nodes]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -298,7 +325,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
       (d) =>
         (!hideDead || d.delay_ms >= 0) &&
         (!hideInfo || !d.info) &&
-        (!region || (region === "?" ? !d.region : d.region === region)) &&
+        (!region || (region === "?" ? !regionOf(d) : regionOf(d) === region)) &&
         (!type || d.type === type) &&
         (!q || d.name.toLowerCase().includes(q) || d.server.toLowerCase().includes(q) || (d.nodes ?? []).some((n) => n.includes(q))),
     );
@@ -463,7 +490,13 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                       </span>
                     </td>
                     <td>
-                      {d.region ? (
+                      {d.exit?.country ? (
+                        <span className="flex items-center gap-1.5 whitespace-nowrap" title={`出口预评估：${d.exit.ip}${d.exit.tz ? ` · ${d.exit.tz}` : ""} · ${relativeTime(d.exit.at)}评估`}>
+                          <Flag code={d.exit.country} />
+                          {regionName(d.exit.country)}
+                          <span className="text-[11px] text-muted">出口</span>
+                        </span>
+                      ) : d.region ? (
                         <span className="flex items-center gap-1.5 whitespace-nowrap" title="根据名称识别，不代表实际出口">
                           <Flag code={d.region} />
                           {regionName(d.region)}
@@ -480,10 +513,17 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                     <td className="right mono whitespace-nowrap">{delayLabel(d)}</td>
                     <td className="right whitespace-nowrap">{speedLabel(d)}</td>
                     <td className="right">
-                      <span className="inline-flex gap-1.5">
-                        <Button variant="ghost" size="sm" disabled={d.info || !!testing} title={`测试该节点的延迟与速度；${SPEED_LIMIT}`} onClick={() => testOne(d.name)}>
-                          {testing?.kind === "node" && testing.name === d.name ? <><Loader2 className="spin" />测试中…</> : "测试速度"}
-                        </Button>
+                      <span className="inline-flex items-center gap-1.5">
+                        {testing && "name" in testing && testing.name === d.name && <Loader2 className="spin size-4 text-muted" aria-label={testing.kind === "exit" ? "评估中…" : "测试中…"} />}
+                        <Menu
+                          disabled={d.info || !!testing}
+                          items={[
+                            { label: "测试速度", icon: Download, onSelect: () => testOne(d.name) },
+                            d.exit
+                              ? { label: "查看出口评估…", icon: ShieldCheck, onSelect: () => void showExit(d.name) }
+                              : { label: "评估出口…", icon: ShieldCheck, onSelect: () => void evaluate(d.name) },
+                          ]}
+                        />
                         <Button variant={d === suggested && !d.nodes?.length ? "default" : "outline"} size="sm" disabled={d.info} onClick={() => setPicked(d)}>添加</Button>
                       </span>
                     </td>
@@ -501,8 +541,46 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
       </Card>
 
       <RegisterDialog sub={s.id} node={picked} onClose={() => setPicked(null)} onDone={refresh} />
+      <ExitDialog open={exitOf} busy={testing?.kind === "exit" && testing.name === exitOf?.name} onEvaluate={(name) => void evaluate(name)} onClose={() => setExitOf(null)} />
     </Page>
   );
+}
+
+/** 订阅中一个节点的出口预评估：探测到的出口，与第三方评估（复用出口评估卡片）。 */
+function ExitDialog({ open, busy, onEvaluate, onClose }: { open: { name: string; ev?: ExitEvaluation | null; error?: string } | null; busy: boolean; onEvaluate: (name: string) => void; onClose: () => void }) {
+  const ev = open?.ev;
+  const p = ev?.probe;
+  const empty = busy ? "评估中…" : ev === undefined ? "加载中…" : ev?.report_error ? `未获取到第三方评估：${ev.report_error}` : "尚未评估该节点的出口。";
+  return (
+    <Dialog
+      open={!!open}
+      onClose={onClose}
+      title={`出口评估：${open?.name ?? ""}`}
+      description="本机经一次性容器直连该节点，探测出口 IP 与时区，并查询第三方评估。24 小时内将该节点添加为落地时沿用这些结果；未指定时区时采用探测到的时区。"
+      busy={busy}
+      footer={<Button variant="outline" onClick={onClose} disabled={busy}>关闭</Button>}
+    >
+      {open?.error && <ErrorBox text={open.error} />}
+      {p && (
+        <div className="kv-grid">
+          <div className="kv"><span>出口 IP</span><strong className="mono">{p.ip}</strong></div>
+          <div className="kv">
+            <span>所在地</span>
+            <strong className="flex items-center gap-1.5">{p.country ? <><Flag code={p.country} />{regionName(p.country)}</> : "未知"}</strong>
+          </div>
+          <div className="kv"><span>时区</span><strong className="mono">{p.tz || "未探测到"}</strong></div>
+          {p.org && <div className="kv"><span>网络</span><strong>{p.org}</strong></div>}
+          <div className="kv"><span>评估时间</span><strong>{clockTime(p.at)}</strong></div>
+        </div>
+      )}
+      <ExitCard report={ev?.report} busy={busy} onRefresh={() => open && onEvaluate(open.name)} emptyText={empty} />
+    </Dialog>
+  );
+}
+
+/** 节点所在的国家或地区：做过出口预评估的按出口，否则按名称识别。 */
+function regionOf(d: Delay): string {
+  return d.exit?.country || d.region || "";
 }
 
 /** 统计各个取值出现的次数，按次数从多到少排。 */

@@ -250,6 +250,8 @@ func (s *Server) Handler(port int) http.Handler {
 	})
 	api("POST /api/subs/{id}/test", true, s.subTest)
 	api("POST /api/subs/{id}/speed", true, s.subSpeed)
+	api("GET /api/subs/{id}/exit", false, s.subExit)
+	api("POST /api/subs/{id}/exit", true, s.subEvaluateExit)
 	api("DELETE /api/subs/{id}", false, func(c *call) (any, error) { return nil, c.eng.SubRemove(c.id) })
 
 	api("POST /api/nodes", false, s.nodeAdd)
@@ -832,7 +834,9 @@ type delayView struct {
 	Speed       *model.LineSpeed `json:"speed,omitempty"`
 	EstimateMS  int              `json:"estimate_ms,omitempty"`
 	Recommended bool             `json:"recommended,omitempty"`
-	Info        bool             `json:"info,omitempty"`
+	// Exit 是节点自身最近一次出口预评估探测到的出口。
+	Exit *model.ExitProbe `json:"exit,omitempty"`
+	Info bool             `json:"info,omitempty"`
 	// Region 是从名称里认出的国家或地区代码；Nodes 是配置与它相同的已登记节点。
 	Region string   `json:"region,omitempty"`
 	Nodes  []string `json:"nodes,omitempty"`
@@ -853,7 +857,7 @@ func (c *call) delays(in []engine.NodeDelay) ([]delayView, error) {
 	for i, d := range in {
 		out[i] = delayView{
 			Name: d.Name, Type: d.Type, Server: d.Server, DelayMS: d.DelayMS, Speed: d.Speed, EstimateMS: d.EstimateMS, Recommended: d.Recommended,
-			Info: d.Info, Region: d.Region, Nodes: registered[d.Hash],
+			Exit: d.Exit, Info: d.Info, Region: d.Region, Nodes: registered[d.Hash],
 		}
 	}
 	return out, nil
@@ -935,6 +939,41 @@ func (s *Server) subSpeed(c *call) (any, error) {
 		return nil, err
 	}
 	return c.delays(res)
+}
+
+// exitView 是一次出口预评估：探测到的出口，与第三方评估（未取到时为空，原因见 report_error）。
+type exitView struct {
+	Probe       model.ExitProbe   `json:"probe"`
+	Report      *model.ExitReport `json:"report,omitempty"`
+	ReportError string            `json:"report_error,omitempty"`
+}
+
+func newExitView(ev engine.ExitEvaluation) exitView {
+	return exitView{Probe: ev.Probe, Report: ev.Report, ReportError: ev.ReportError}
+}
+
+// subExit 返回订阅中一个节点已保存的出口预评估；没有评估过时为 null。
+func (s *Server) subExit(c *call) (any, error) {
+	ev, ok, err := c.eng.SubExit(c.id, c.r.URL.Query().Get("name"))
+	if err != nil || !ok {
+		return nil, err
+	}
+	return newExitView(ev), nil
+}
+
+// subEvaluateExit 对订阅中的一个节点做出口预评估。
+func (s *Server) subEvaluateExit(c *call) (any, error) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	ev, err := c.eng.EvaluateSubExit(c.ctx, c.id, in.Name, engine.ExitOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return newExitView(ev), nil
 }
 
 // ---- 节点、网关、槽位 ----

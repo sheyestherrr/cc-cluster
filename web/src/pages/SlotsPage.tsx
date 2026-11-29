@@ -495,7 +495,6 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               currentIP={wired ? s.exit_ip : undefined}
               busy={busy === "检测中…"}
               onRefresh={() => a.report(s)}
-              disabledWhy={gatewayUp ? undefined : "无法重新检测：查询经该槽位的链路发出，网关未运行。请先启动该槽位。"}
             />
 
             <Card className="panel">

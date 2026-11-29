@@ -1,6 +1,7 @@
 // 落地出口 IP 的评估卡片。
 // 数据是第三方接口对这个 IP 的看法，各家经常不一致，所以标记写成“命中的家数 / 给出判断的家数”。
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import type React from "react";
 import { Flag } from "@/components/Flag";
 import { Tag } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -62,10 +63,12 @@ interface Props {
   onRefresh?: () => void;
   /** 不能重新检测时的原因，显示在按钮的提示里。 */
   disabledWhy?: string;
+  /** 没有评估时的说明。 */
+  emptyText?: React.ReactNode;
   className?: string;
 }
 
-export function ExitCard({ report: r, currentIP, busy, onRefresh, disabledWhy, className }: Props) {
+export function ExitCard({ report: r, currentIP, busy, onRefresh, disabledWhy, emptyText, className }: Props) {
   const head = (
     <>
     <div className="panel-head">
@@ -74,9 +77,9 @@ export function ExitCard({ report: r, currentIP, busy, onRefresh, disabledWhy, c
         <p>第三方接口对该出口地址的评估{r ? `，${relativeTime(r.checked_at)}检测` : ""}</p>
       </div>
       {onRefresh && (
-        <Button variant="outline" size="sm" onClick={onRefresh} disabled={busy || !!disabledWhy} title={disabledWhy ? undefined : "经该落地的链路重新查询，查询请求的来源即该出口"}>
+        <Button variant="outline" size="sm" onClick={onRefresh} disabled={busy || !!disabledWhy} title={disabledWhy ? undefined : "查询请求经该出口发出，第三方看到的来源即该出口"}>
           {busy ? <Loader2 className="spin" /> : <RefreshCw />}
-          {busy ? "检测中…" : "重新检测"}
+          {busy ? "检测中…" : r ? "重新检测" : "评估出口"}
         </Button>
       )}
     </div>
@@ -90,7 +93,7 @@ export function ExitCard({ report: r, currentIP, busy, onRefresh, disabledWhy, c
       <Card className={cn("panel", className)}>
         {head}
         <div className="empty-box plain flex-1">
-          <p className="text-center">暂无该出口的评估。<br />启动使用该落地的槽位时自动查询，24 小时内不重复查询。</p>
+          <p className="text-center">{emptyText ?? <>暂无该出口的评估。<br />可立即评估；启动使用该落地的槽位时也会自动查询，24 小时内不重复查询。</>}</p>
         </div>
       </Card>
     );

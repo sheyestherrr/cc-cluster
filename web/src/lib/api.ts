@@ -278,6 +278,8 @@ export interface Delay {
   estimate_ms?: number;
   /** 综合推荐的第一名。 */
   recommended?: boolean;
+  /** 节点自身最近一次出口预评估探测到的出口。 */
+  exit?: ExitProbe;
   info?: boolean;
   /** 从名称里认出的国家或地区代码。 */
   region?: string;
@@ -292,6 +294,25 @@ export interface LineSpeed {
   url: string;
   error?: string;
   at: string;
+}
+
+/** 出口预评估探测到的出口。 */
+export interface ExitProbe {
+  ip: string;
+  tz?: string;
+  /** 国家或地区代码（两位大写）。 */
+  country?: string;
+  org?: string;
+  /** 经过的中转节点；本机直连时为空。 */
+  via?: string;
+  at: string;
+}
+
+/** 一次出口预评估：探测到的出口，与第三方评估（未取到时为空，原因见 report_error）。 */
+export interface ExitEvaluation {
+  probe: ExitProbe;
+  report?: ExitReport;
+  report_error?: string;
 }
 
 export interface Check {
@@ -481,6 +502,10 @@ export const api = {
   testSub: (sub: string, landing: string) => post<Delay[]>(`subs/${id(sub)}/test`, { landing }),
   /** 测试速度：给出 names 时只测这些节点，否则测试全部节点的延迟后测延迟最低的前 top 个。 */
   speedSub: (sub: string, landing: string, pick: { names: string[] } | { top: number }) => post<Delay[]>(`subs/${id(sub)}/speed`, { landing, ...pick }),
+  /** 订阅中一个节点已保存的出口预评估；没有评估过时为 null。 */
+  subExit: (sub: string, name: string) => get<ExitEvaluation | null>(`subs/${id(sub)}/exit?name=${encodeURIComponent(name)}`),
+  /** 对订阅中的一个节点做出口预评估。 */
+  evaluateSubExit: (sub: string, name: string) => post<ExitEvaluation>(`subs/${id(sub)}/exit`, { name }),
   removeSub: (sub: string) => del(`subs/${id(sub)}`),
 
   addNode: (node: NodeInput) => post("nodes", node),
