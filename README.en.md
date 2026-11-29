@@ -106,7 +106,7 @@ This starts the web UI in the background and prints a local address carrying an 
 Four steps in the UI get you a working slot:
 
 1. **节点与网关 → 添加节点** (Nodes & gateways → Add node): register your landing node (a SOCKS5 or HTTP proxy). It is the slot's exit.
-2. **订阅管理 → 添加订阅** (Subscriptions → Add, optional): enter a subscription URL or paste share links, test latency, and register one node as the transit. Skip this if you do not want a transit hop.
+2. **订阅管理 → 添加订阅** (Subscriptions → Add, optional): enter a subscription URL or paste share links, test latency and download speed, and register one node as the transit. Skip this if you do not want a transit hop.
 3. **节点与网关 → 新建网关** (New gateway): choose the transit from the previous step, or none.
 4. **槽位 → 新建槽位 → 启动** (Slots → New slot → Start): choose the gateway and the landing node. Starting probes the chain and the exit, and the slot is only wired up if that passes. The exit address shown on the card should be your landing node.
 
@@ -151,7 +151,7 @@ Every step above has a command as well (for example `cc-cluster claude work` ent
 
 ![Nodes and gateways](docs/images/network.png)
 
-**Subscriptions**: remote subscriptions or pasted share links; filter by region and protocol, test latency, and register nodes as transit or landing.
+**Subscriptions**: remote subscriptions or pasted share links; filter by region and protocol, test latency and download speed (sorted by an overall recommendation that weighs both), and register nodes as transit or landing. When choosing a transit, select a landing first so the whole node → landing path is tested. A speed test downloads at most 50 MB per node; see the [CLI documentation](docs/cli.md#测试延迟与速度) for the rules and limitations.
 
 ![Subscription](docs/images/subscription.png)
 
