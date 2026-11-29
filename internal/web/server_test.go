@@ -247,6 +247,29 @@ func TestLocalSubscriptionAPI(t *testing.T) {
 	}
 }
 
+func TestAddGatewayWithBackups(t *testing.T) {
+	srv, h := newTestServer(t)
+	call := func(method, path, body string) (int, string) {
+		code, _, raw := do(t, h, method, path, "127.0.0.1:7878", srv.Token(), body)
+		return code, raw
+	}
+	for _, n := range []string{`{"id":"hk","role":"transit","type":"socks5","server":"203.0.113.11","port":1080}`, `{"id":"sg","role":"transit","type":"socks5","server":"203.0.113.12","port":1080}`} {
+		if code, raw := call("POST", "/api/nodes", n); code != http.StatusOK {
+			t.Fatalf("添加中转失败: %d %s", code, raw)
+		}
+	}
+	if code, raw := call("POST", "/api/gateways", `{"id":"main","transit":"hk","backups":["sg"]}`); code != http.StatusOK {
+		t.Fatalf("创建带备用中转的网关失败: %d %s", code, raw)
+	}
+	if code, raw := call("GET", "/api/state", ""); code != http.StatusOK || !strings.Contains(raw, `"transit":"hk","transit_backups":["sg"]`) {
+		t.Errorf("现状里的中转不对: %d %s", code, raw)
+	}
+	// 没有主用的中转时不能只设备用。
+	if code, raw := call("POST", "/api/gateways", `{"id":"solo","backups":["sg"]}`); code != http.StatusBadRequest {
+		t.Errorf("只有备用中转时应被拒绝: %d %s", code, raw)
+	}
+}
+
 func TestAddNodeFromLinkAndFragment(t *testing.T) {
 	srv, h := newTestServer(t)
 	call := func(body string) (int, string) {

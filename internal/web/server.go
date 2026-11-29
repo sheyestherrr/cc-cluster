@@ -962,12 +962,14 @@ func (s *Server) gatewayAdd(c *call) (any, error) {
 		ID      string `json:"id"`
 		Note    string `json:"note"`
 		Transit string `json:"transit"`
-		Pool    string `json:"pool"`
+		// 备用中转，按顺序使用；须同时给出主用的中转。
+		Backups []string `json:"backups"`
+		Pool    string   `json:"pool"`
 	}
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
-	return nil, c.eng.AddGateway(model.Gateway{ID: in.ID, Note: strings.TrimSpace(in.Note), Transit: in.Transit, Pool: in.Pool})
+	return nil, c.eng.AddGateway(model.Gateway{ID: in.ID, Note: strings.TrimSpace(in.Note), Transit: in.Transit, Backups: in.Backups, Pool: in.Pool})
 }
 
 func (s *Server) slotAdd(c *call) (any, error) {
