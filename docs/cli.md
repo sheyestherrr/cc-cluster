@@ -80,6 +80,20 @@ cc-cluster sub nodes air --landing home-jp      # 查看已保存的结果，按
 - **综合推荐**：按估计耗时 = 4 × 延迟 + 1 MB ÷ 速度从小到大排序，最小者标为“推荐”；未测试速度的节点按延迟排在其后。4 个往返近似一次 TLS 连接加一次请求，1 MB 代表一次较大的响应：延迟相近时由速度决定，速度均足够时由延迟决定。`node add --sub` 未指定 `--name` 时选用推荐的中转，没有速度结果时选用延迟最低的。
 - **限制**：结果只反映测试时本机经该线路到测速地址的情况，随时段变化；超过 24 小时的结果标为“结果较旧”。测速地址是第三方服务，经节点（或落地）的出口访问。备用中转的自动切换仍只看是否可用，不按速度切换。
 
+### 出口预评估
+
+选用节点作为出口之前，可先查看其出口 IP、时区与第三方评估：
+
+```sh
+cc-cluster sub report air --name "日本 01"      # 订阅中的节点：本机经一次性容器直连该节点
+cc-cluster node report home-jp                  # 已添加的落地：无需先启动槽位
+```
+
+- 在一次性容器中经该节点访问出口探测地址，得到出口 IP、时区、国家与运营商，再经该出口查询两家第三方评估（与启动槽位时的出口评估相同）。不需要网关或槽位，测完即删除容器。
+- 已添加的落地：使用该落地的槽位在运行时经其链路查询；否则用一次性容器，该落地被带中转的网关使用时先经该网关的主用中转，否则由本机直连。落地尚未设置时区时，按探测到的时区设置。
+- 第三方评估按出口 IP 保存 24 小时（只取到一家时为 1 小时），期间同一 IP 不重复查询，启动槽位时也沿用。
+- 订阅中的节点评估后 24 小时内添加为落地（含直出），沿用评估结果；未指定 `--tz` 时采用探测到的时区。
+
 ## 日常使用
 
 ```sh
@@ -145,8 +159,8 @@ cc-cluster slot add research --direct "air:节点名" && cc-cluster slot up rese
 | 命令 | 作用 |
 | --- | --- |
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
-| `sub add\|list\|nodes\|note\|set\|test\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`set` 修改来源与自动刷新 |
-| `node add\|list\|note\|resolve\|report\|rm` | 代理节点（中转 / 落地）；`report` 重新查询落地出口的第三方评估 |
+| `sub add\|list\|nodes\|note\|set\|test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`set` 修改来源与自动刷新，`report` 评估节点的出口 |
+| `node add\|list\|note\|resolve\|report\|rm` | 代理节点（中转 / 落地）；`report` 重新查询落地出口的第三方评估，无需先启动槽位 |
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
