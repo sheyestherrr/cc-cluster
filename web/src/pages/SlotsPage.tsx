@@ -1,6 +1,6 @@
 // 槽位：一格一张卡片，点开是带页签的详情页（概况、流量与连接、环境与挂载、运维）。
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
-import { ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { ActionNotice, useActions } from "@/components/Actions";
@@ -10,7 +10,7 @@ import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
-import { SlotEditDialog } from "@/components/SlotEditDialog";
+import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
 import { SlotTraffic } from "@/components/SlotTraffic";
@@ -59,6 +59,7 @@ interface Actions {
   enter: (s: Slot) => void;
   note: (s: Slot) => void;
   edit: (s: Slot) => void;
+  changeExit: (s: Slot) => void;
   /** 添加一个挂载目录；成功时返回 true。 */
   mount: (s: Slot, dir: string) => Promise<boolean>;
   unmount: (s: Slot, target: string) => void;
@@ -73,6 +74,7 @@ function menuItems(s: Slot, a: Actions): (MenuEntry | "sep")[] {
     { label: "重建 worker 并接线", icon: RotateCw, onSelect: () => a.up(s, true), disabled: s.state === "hold" },
     s.state === "hold" ? { label: "解除手动断网", icon: ShieldCheck, onSelect: () => a.release(s) } : { label: "手动断网", icon: Ban, onSelect: () => a.hold(s) },
     { label: "备注…", icon: Pencil, onSelect: () => a.note(s) },
+    { label: "更换出口…", icon: ArrowLeftRight, onSelect: () => a.changeExit(s) },
     { label: "修改配置…", icon: SlidersHorizontal, onSelect: () => a.edit(s) },
     "sep",
     { label: "删除…", icon: Trash2, onSelect: () => a.remove(s), danger: true },
@@ -105,7 +107,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const [entering, setEntering] = useState<Slot | null>(null);
   const [deleting, setDeleting] = useState<Slot | null>(null);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
-  const [editing, setEditing] = useState<Slot | null>(null);
+  const [editing, setEditing] = useState<{ slot: Slot; mode: SlotEditMode } | null>(null);
   const [purge, setPurge] = useState(false);
   // 各槽位此刻的流量。
   const traffic = usePolling(api.traffic, 5000);
@@ -121,7 +123,8 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
     release: (s) => run(s, "解除中…", () => api.slotRelease(s.id), `已解除 ${s.id} 的手动断网，启动后恢复网络`),
     enter: setEntering,
     note: (s) => setNoting({ kind: "slots", what: "槽位", id: s.id, note: s.note }),
-    edit: setEditing,
+    edit: (s) => setEditing({ slot: s, mode: "config" }),
+    changeExit: (s) => setEditing({ slot: s, mode: "exit" }),
     mount: (s, dir) => run(s, "保存中…", () => api.slotMountAdd(s.id, dir), `已为 ${s.id} 添加挂载 ${dir}，重建 worker 后生效`),
     unmount: (s, target) => void run(s, "保存中…", () => api.slotMountRemove(s.id, target), `已移除 ${s.id} 的挂载 ${target}，重建 worker 后生效`),
     remove: (s) => {
@@ -172,7 +175,8 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
 
       {state && (
         <SlotEditDialog
-          slot={editing}
+          slot={editing?.slot ?? null}
+          mode={editing?.mode ?? "config"}
           state={state}
           onClose={() => setEditing(null)}
           onSaved={async (s, warnings) => {
@@ -499,6 +503,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
                   <h3>链路</h3>
                   <p>流量从槽位到出口依次经过的节点</p>
                 </div>
+                <Button variant="outline" size="sm" onClick={() => a.changeExit(s)} disabled={!!busy}><ArrowLeftRight />更换出口</Button>
               </div>
               <div className="chain">
                 <Hop label="槽位" name={s.id} sub={s.user} />
@@ -598,7 +603,10 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               <Op title="进入槽位" hint="网页界面不提供终端，此处给出在本机终端执行的命令。">
                 <Button variant="outline" onClick={() => a.enter(s)}><Terminal />进入命令</Button>
               </Op>
-              <Op title="重新探测并接线" hint="重新探测链路与出口，通过后为槽位接线；配置有改动时用于应用配置。">
+              <Op title="更换出口" hint="更换网关或落地。保存后自动撤线，无需先停止或断网。">
+                <Button variant="outline" onClick={() => a.changeExit(s)} disabled={!!busy}><ArrowLeftRight />更换出口</Button>
+              </Op>
+              <Op title="重新探测并接线" hint="按已保存的配置重新探测链路与出口，通过后为槽位接线；不修改配置。">
                 <Button variant="outline" onClick={() => a.up(s)} disabled={!!busy || s.state === "hold"}><RefreshCw />重新接线</Button>
               </Op>
               <Op title="重建 worker 并接线" hint="删除并重新创建 worker 容器，HOME 与身份保留；槽内正在运行的程序将中断。">

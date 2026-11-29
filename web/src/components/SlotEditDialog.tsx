@@ -1,4 +1,4 @@
-// 修改已有槽位的配置：出口（网关与落地）、资源上限、时区与硬件信息的显示。本项目自己写的。
+// 修改已有槽位：更换出口（网关与落地），或修改资源上限、时区与硬件信息的显示。本项目自己写的。
 import { useEffect, useState } from "react";
 import { ERRORS, FORMAT, Field, FormGrid, SwitchItem } from "@/components/Form";
 import { ErrorBox } from "@/components/PageHeader";
@@ -28,22 +28,24 @@ const formOf = (s: Slot): Form => ({
   fake_proc: !!s.fake_proc,
 });
 
-export function SlotEditDialog({ slot, state, onClose, onSaved }: { slot: Slot | null; state: State; onClose: () => void; onSaved: (s: Slot, warnings: string[]) => void }) {
+/** exit：更换出口（网关与落地）；config：修改其余配置。 */
+export type SlotEditMode = "exit" | "config";
+
+export function SlotEditDialog({ slot, mode, state, onClose, onSaved }: { slot: Slot | null; mode: SlotEditMode; state: State; onClose: () => void; onSaved: (s: Slot, warnings: string[]) => void }) {
   const [form, setForm] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     setForm(slot ? formOf(slot) : null);
     setError("");
-    // 只在换了槽位时重置：轮询刷新不应覆盖正在填写的内容。
+    // 只在换了槽位或模式时重置：轮询刷新不应覆盖正在填写的内容。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slot?.id]);
+  }, [slot?.id, mode]);
   if (!slot || !form) return null;
 
   const before = formOf(slot);
   const landings = state.nodes.filter((n) => n.role === "landing" && (!n.direct || n.id === slot.landing));
   const direct = !!state.nodes.find((n) => n.id === slot.landing)?.direct;
-  const exitChanged = form.gateway !== before.gateway || form.landing !== before.landing;
   const sharing = form.landing === before.landing ? 0 : state.slots.filter((x) => x.landing === form.landing && x.id !== slot.id).length;
   const changes: SlotConfig = {};
   if (form.gateway !== before.gateway) changes.gateway = form.gateway;
@@ -68,12 +70,64 @@ export function SlotEditDialog({ slot, state, onClose, onSaved }: { slot: Slot |
     }
   };
 
+  if (mode === "exit") {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        title={`更换槽位 ${slot.id} 的出口`}
+        description={direct ? undefined : "无需先停止或断网。保存后该槽位自动撤线，槽内暂无网络；执行“重新探测并接线”，通过出口核对后恢复。"}
+        className="mid"
+        busy={saving}
+        form={!direct}
+        onSubmit={() => void save()}
+        footer={
+          direct ? (
+            <Button variant="outline" onClick={onClose}>关闭</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={onClose}>取消</Button>
+              <Button type="submit" disabled={saving || unchanged}>{saving ? "保存中…" : "保存"}</Button>
+            </>
+          )
+        }
+      >
+        <div className="space-y-3">
+          {direct ? (
+            <div className="callout">
+              <span>该槽位为直出，出口是订阅中的节点，不能更换。需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建。</span>
+            </div>
+          ) : (
+            <FormGrid>
+              <Field label="网关">
+                <Select aria-label="网关" value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })}>
+                  {state.gateways.map((g) =><option key={g.id} value={g.id}>{g.id}（{g.transit ? `中转 ${g.transit}` : "不经中转"}）</option>)}
+                </Select>
+              </Field>
+              <Field label="落地" warn={sharing > 0 ? `该落地已绑定 ${sharing} 个槽位，这些槽位的出口地址相同。` : undefined}>
+                <Select aria-label="落地" value={form.landing} onChange={(e) => setForm({ ...form, landing: e.target.value })}>
+                  {landings.map((n) => <option key={n.id} value={n.id}>{n.id}（{n.type}，{n.server}:{n.port}）</option>)}
+                </Select>
+              </Field>
+              {form.landing !== before.landing && (
+                <div className="callout callout-warning field-span-2">
+                  <span>更换落地后出口 IP 改变，槽内已登录的账号将从新的地址访问。</span>
+                </div>
+              )}
+            </FormGrid>
+          )}
+          {error && <ErrorBox text={error} />}
+        </div>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       open
       onClose={onClose}
       title={`修改槽位 ${slot.id} 的配置`}
-      description="修改只写入配置，重新接线后生效；提示 worker 与配置不一致时，执行“重建 worker 并接线”。HOME、身份与名称不变。"
+      description="修改只写入配置，重新接线后生效；提示 worker 与配置不一致时，执行“重建 worker 并接线”。HOME、身份与名称不变。更换网关或落地请使用“更换出口”。"
       className="mid"
       busy={saving}
       form
@@ -87,29 +141,6 @@ export function SlotEditDialog({ slot, state, onClose, onSaved }: { slot: Slot |
     >
       <div className="space-y-3">
         <FormGrid>
-          {direct ? (
-            <div className="callout field-span-2">
-              <span>该槽位为直出，出口是订阅中的节点，不能更换网关与落地。需要更换出口时请删除槽位后重新创建。</span>
-            </div>
-          ) : (
-            <>
-              <Field label="网关">
-                <Select aria-label="网关" value={form.gateway} onChange={(e) => setForm({ ...form, gateway: e.target.value })}>
-                  {state.gateways.map((g) =><option key={g.id} value={g.id}>{g.id}（{g.transit ? `中转 ${g.transit}` : "不经中转"}）</option>)}
-                </Select>
-              </Field>
-              <Field label="落地" warn={sharing > 0 ? `该落地已绑定 ${sharing} 个槽位，这些槽位的出口地址相同。` : undefined}>
-                <Select aria-label="落地" value={form.landing} onChange={(e) => setForm({ ...form, landing: e.target.value })}>
-                  {landings.map((n) => <option key={n.id} value={n.id}>{n.id}（{n.type}，{n.server}:{n.port}）</option>)}
-                </Select>
-              </Field>
-              {exitChanged && (
-                <div className="callout callout-warning field-span-2">
-                  <span>保存后该槽位立即撤线，槽内无网络；重新启动并通过出口核对后恢复。更换落地后出口 IP 改变，槽内已登录的账号将从新的地址访问。</span>
-                </div>
-              )}
-            </>
-          )}
           <Field label="CPU 核数">
             <Input aria-label="CPU 核数" type="number" min={0} step={0.5} placeholder="不限" value={form.cpus || ""} onChange={(e) => setForm({ ...form, cpus: Number(e.target.value) || 0 })} />
           </Field>
