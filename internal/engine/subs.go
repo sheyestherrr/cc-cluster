@@ -485,7 +485,7 @@ func (e *Engine) SubRemove(id string) (err error) {
 const DirectGatewayID = "direct"
 
 // DirectNotice 是登记直出槽位时给用户的提醒。
-const DirectNotice = "该槽位直接使用订阅中的节点作为出口：出口地址为多人共用；节点已固定，不会自动更换，节点不可用时槽位无网络，需手动更换"
+const DirectNotice = "该槽位直接使用订阅中的节点作为出口：出口地址为多人共用；节点已固定，不会自动更换，节点不可用时槽位无网络；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建"
 
 // PrepareDirect 为“不用落地、直接用订阅里的一个节点当出口”的槽位做准备：把订阅 subID 里名为
 // name 的节点登记为该槽专用的出口节点（<槽位>-exit，标记为直出），并确保有一个不带中转的网关。

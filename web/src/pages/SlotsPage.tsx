@@ -775,7 +775,7 @@ function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; sta
                   </Select>
                 </Field>
                 <div className="callout callout-warning field-span-2">
-                  <span>出口即该节点，出口地址为多人共用。节点固定后，其不可用时槽位无网络，不会自动更换节点（否则出口可能切换到其他国家），需手动更换。列表按最近一次测试的延迟排序，不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟。</span>
+                  <span>出口即该节点，出口地址为多人共用。节点固定后，其不可用时槽位无网络，不会自动更换节点（否则出口可能切换到其他国家）；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建。列表按最近一次测试的延迟排序，不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟。</span>
                 </div>
               </>
             )}
