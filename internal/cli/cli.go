@@ -125,6 +125,17 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	default:
 		err = a.dispatch(ctx, rest[0], rest[1:])
 	}
+	return exitStatus(err, stderr)
+}
+
+// cmdExit 是槽内命令的非零退出码。它的输出已经转交，Run 原样以它作为进程退出码，不另外输出。
+type cmdExit int
+
+func (c cmdExit) Error() string { return fmt.Sprintf("命令退出码 %d", int(c)) }
+
+// exitStatus 把命令的结果换成进程退出码，需要时把原因写到 stderr。
+func exitStatus(err error, stderr io.Writer) int {
+	var code cmdExit
 	switch {
 	case err == nil:
 		return 0
@@ -135,6 +146,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case errors.Is(err, errCancelled):
 		fmt.Fprintln(stderr, "已取消")
 		return 1
+	case errors.As(err, &code):
+		return int(code)
 	}
 	fmt.Fprintf(stderr, "错误：%v\n", err)
 	return 1

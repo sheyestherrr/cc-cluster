@@ -863,7 +863,7 @@ func (a *app) slotExec(ctx context.Context, args []string) error {
 	fmt.Fprint(a.out, res.Stdout)
 	fmt.Fprint(a.errw, res.Stderr)
 	if res.ExitCode != 0 {
-		return fmt.Errorf("命令退出码 %d", res.ExitCode)
+		return cmdExit(res.ExitCode)
 	}
 	return nil
 }

@@ -246,8 +246,9 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.out, a.errw
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return fmt.Errorf("命令退出码 %d", ee.ExitCode())
+		// 被信号终止时退出码为 -1，按普通错误处理。
+		if errors.As(err, &ee) && ee.ExitCode() > 0 {
+			return cmdExit(ee.ExitCode())
 		}
 		return err
 	}
