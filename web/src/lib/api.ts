@@ -469,7 +469,7 @@ export const api = {
   nodeReport: (node: string) => post<ExitReport>(`nodes/${id(node)}/report`),
   removeNode: (node: string) => del(`nodes/${id(node)}`),
 
-  addGateway: (gw: { id: string; note?: string; transit: string; pool: string }) => post("gateways", gw),
+  addGateway: (gw: { id: string; note?: string; transit: string; backups?: string[]; pool: string }) => post("gateways", gw),
   /** 更换网关的中转：第一个是主用的，其余是候选。 */
   setTransits: (gw: string, transits: string[], skipCheck = false) =>
     post<{ reloaded: boolean; rechecked: string[]; failed: Record<string, string> | null }>(`gateways/${id(gw)}/transits`, { transits, skip_check: skipCheck }),

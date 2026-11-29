@@ -114,7 +114,7 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
 
   const dialogs = (
     <>
-      {state && <AddGatewayDialog open={dialog === "gateway"} state={state} onClose={() => setDialog(null)} onCreated={(id) => created(`已创建网关 ${id}，启动绑定它的槽位时自动启动。`)} />}
+      {state && <AddGatewayDialog open={dialog === "gateway"} state={state} refresh={refresh} onClose={() => setDialog(null)} onCreated={(id) => created(`已创建网关 ${id}，启动绑定它的槽位时自动启动。`)} />}
       {state && <AddNodeDialog open={dialog === "node"} state={state} onClose={() => setDialog(null)} onCreated={(id) => created(`已添加节点 ${id}。`)} />}
       <NoteDialog
         target={noting}
@@ -550,31 +550,91 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
       }
     >
       <div className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2">
-          {transits.map((n) => {
-            const at = picked.indexOf(n.id);
-            return (
-              <div key={n.id} className="snapshot-row">
-                <span className="w-12 shrink-0 text-[12px] font-semibold text-brand">{at === 0 ? "主用" : at > 0 ? `备用 ${at}` : ""}</span>
-                <div className="grow">
-                  <p>{n.id}{n.source && <span className="ml-1.5 text-[12px] font-normal text-muted">{n.source.name}</span>}</p>
-                  <p className="mono">{n.type} · {n.server}:{n.port}</p>
-                </div>
-                {at > 0 && <Button variant="outline" size="sm" disabled={saving} onClick={() => setPicked([n.id, ...picked.filter((x) => x !== n.id)])}>设为主用</Button>}
-                {at >= 0
-                  ? <Button variant="outline" size="sm" disabled={saving} onClick={() => setPicked(picked.filter((x) => x !== n.id))}>移除</Button>
-                  : <Button variant="outline" size="sm" disabled={saving} onClick={() => setPicked([...picked, n.id])}>{picked.length ? "设为备用" : "设为主用"}</Button>}
-              </div>
-            );
-          })}
-        </div>
-        <p className="field-hint !mt-0">
-          此处仅列出已添加的中转节点。如需从订阅中选择：在“订阅管理”页选择一个落地测试整条链路，将可连通该落地的节点添加为中转。更换时逐个验证该网关各槽位的落地能否连通，任一失败则不更换。
-        </p>
+        <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} />
+        <p className="field-hint !mt-0">更换时逐个验证该网关各槽位的落地能否连通，任一失败则不更换。</p>
         <SwitchItem label="跳过落地连通性验证" hint="仅在落地暂时无法连接时使用。" checked={skipCheck} onChange={setSkipCheck} />
+        <SubTransitAdder state={state} active={open} refresh={onChanged} onAdded={(id) => setPicked([...picked, id])} />
         {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
+  );
+}
+
+/** 中转的排列：首位为主用，其余为备用。新建网关与更换中转共用。 */
+function TransitList({ transits, picked, setPicked, disabled }: { transits: NodeInfo[]; picked: string[]; setPicked: (p: string[]) => void; disabled?: boolean }) {
+  if (!transits.length) return <div className="empty-box plain"><p>暂无已添加的中转节点，可在下方从订阅中添加。</p></div>;
+  return (
+    <div className="flex flex-col gap-2">
+      {transits.map((n) => {
+        const at = picked.indexOf(n.id);
+        return (
+          <div key={n.id} className="snapshot-row">
+            <span className="w-12 shrink-0 text-[12px] font-semibold text-brand">{at === 0 ? "主用" : at > 0 ? `备用 ${at}` : ""}</span>
+            <div className="grow">
+              <p>{n.id}{n.source && <span className="ml-1.5 text-[12px] font-normal text-muted">{n.source.name}</span>}</p>
+              <p className="mono">{n.type} · {n.server}:{n.port}</p>
+            </div>
+            {at > 0 && <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPicked([n.id, ...picked.filter((x) => x !== n.id)])}>设为主用</Button>}
+            {at >= 0
+              ? <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPicked(picked.filter((x) => x !== n.id))}>移除</Button>
+              : <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPicked([...picked, n.id])}>{picked.length ? "设为备用" : "设为主用"}</Button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 从订阅中选一个节点，就地添加为中转节点；添加后由 onAdded 放入中转的排列。 */
+function SubTransitAdder({ state, active, refresh, onAdded }: { state: State; active: boolean; refresh: () => Promise<void>; onAdded: (id: string) => void }) {
+  const [pick, setPick] = useState<SubPick>({ sub: state.subs[0]?.id ?? "", name: "" });
+  const [id, setId] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const ready = !!id.trim() && !!pick.name;
+
+  const add = async () => {
+    if (!ready) return;
+    setAdding(true);
+    setError("");
+    try {
+      await api.addNode({ id: id.trim(), role: "transit", sub: pick.sub, name: pick.name });
+      await refresh();
+      onAdded(id.trim());
+      setId("");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  return (
+    <FormSection title="从订阅添加中转" hint="节点自身可用，不代表能经它连接落地；可在“订阅管理”页经落地测试整条链路。">
+      <FormGrid>
+        <SubNodePicker subs={state.subs} active={active} value={pick} onChange={setPick} nodeLabel="作为中转的节点" />
+        <Field label="节点名称" hint={ID_HINT} error={ERRORS.id}>
+          {/* 不设为必填：它在新建网关的表单内，留空不应阻止创建网关。回车添加中转，不提交外层的表单。 */}
+          <NameInput
+            aria-label="中转节点名称"
+            required={false}
+            value={id}
+            placeholder="例如 hk-01"
+            onChange={(e) => setId(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void add();
+              }
+            }}
+          />
+        </Field>
+        <div className="flex items-start pt-[22px]">
+          <Button variant="outline" onClick={() => void add()} disabled={adding || !ready}>{adding ? <Loader2 className="spin" /> : <Plus />}{adding ? "添加中…" : "添加为中转"}</Button>
+        </div>
+      </FormGrid>
+      {error && <ErrorBox text={error} />}
+    </FormSection>
   );
 }
 
@@ -596,13 +656,16 @@ function useResetOnOpen(open: boolean, reset: () => void) {
   }
 }
 
-function AddGatewayDialog({ open, state, onClose, onCreated }: { open: boolean; state: State; onClose: () => void; onCreated: (id: string) => void }) {
+function AddGatewayDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string) => void }) {
   const transits = state.nodes.filter((n) => n.role === "transit");
-  const [gw, setGw] = useState({ id: "", note: "", transit: "", pool: "" });
+  const [gw, setGw] = useState({ id: "", note: "", pool: "" });
+  // 首位为主用的中转，其余为备用；为空时不使用中转。
+  const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useResetOnOpen(open, () => {
-    setGw({ id: state.gateways.length ? "" : "main", note: "", transit: transits[0]?.id ?? "", pool: freePool(state.gateways) });
+    setGw({ id: state.gateways.length ? "" : "main", note: "", pool: freePool(state.gateways) });
+    setPicked(transits[0] ? [transits[0].id] : []);
     setError("");
   });
 
@@ -610,7 +673,7 @@ function AddGatewayDialog({ open, state, onClose, onCreated }: { open: boolean; 
     setSaving(true);
     setError("");
     try {
-      await api.addGateway({ ...gw, id: gw.id.trim() });
+      await api.addGateway({ ...gw, id: gw.id.trim(), transit: picked[0] ?? "", backups: picked.slice(1) });
       onCreated(gw.id.trim());
     } catch (e) {
       setError(errorText(e));
@@ -644,16 +707,17 @@ function AddGatewayDialog({ open, state, onClose, onCreated }: { open: boolean; 
           <Field label="备注">
             <Input aria-label="网关备注" value={gw.note} maxLength={NOTE_MAX} placeholder={NOTE_PLACEHOLDER} onChange={(e) => setGw({ ...gw, note: e.target.value })} />
           </Field>
-          <Field label="中转" wide>
-            <Select aria-label="中转节点" value={gw.transit} onChange={(e) => setGw({ ...gw, transit: e.target.value })}>
-              <option value="">不使用中转（各槽位直连自己的落地）</option>
-              {transits.map((n) => <option key={n.id} value={n.id}>{n.id}（{n.type}，{n.server}:{n.port}）</option>)}
-            </Select>
-          </Field>
           <Field label="地址池" wide error={ERRORS.cidr} hint="网关分配给各槽位的私有网段，仅在网关与槽位之间使用，通常无需修改。">
             <Input aria-label="地址池" className="mono" {...FORMAT.cidr} value={gw.pool} onChange={(e) => setGw({ ...gw, pool: e.target.value })} />
           </Field>
         </FormGrid>
+        <FormSection
+          title="中转"
+          hint={picked.length ? "排在首位的为主用，其余为备用：主用不可用时核心自动切换到下一个，恢复后切回。" : "未选择中转：各槽位直连自己的落地。"}
+        >
+          <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} />
+        </FormSection>
+        <SubTransitAdder state={state} active={open} refresh={refresh} onAdded={(id) => setPicked([...picked, id])} />
         {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
