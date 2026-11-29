@@ -1,0 +1,65 @@
+// 从订阅中选一个节点：先选订阅，再从可用的节点中选（接口已按最近一次测试的延迟排序）。
+// 新建槽位（直出）与添加节点共用。本项目自己写的。
+import { useEffect, useRef, useState } from "react";
+import { Field } from "@/components/Form";
+import { Select } from "@/components/ui/input";
+import { api, errorText, type Delay, type Sub } from "@/lib/api";
+
+export interface SubPick {
+  sub: string;
+  name: string;
+}
+
+/** 订阅与节点两个字段，放在 FormGrid 中。active 为 false 时不读取节点（例如对话框未打开）。 */
+export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { subs: Sub[]; active: boolean; value: SubPick; onChange: (v: SubPick) => void; nodeLabel: string }) {
+  const [nodes, setNodes] = useState<Delay[] | null>(null);
+  const [failed, setFailed] = useState("");
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+
+  // 读取所选订阅的可用节点；订阅换得快时，较早发出的请求后到，其结果丢弃。
+  useEffect(() => {
+    setNodes(null);
+    setFailed("");
+    if (!active || !value.sub) return;
+    let stale = false;
+    api.subNodes(value.sub).then(
+      (all) => {
+        if (stale) return;
+        const usable = all.filter((d) => !d.info && d.delay_ms >= 0);
+        setNodes(usable);
+        const { value: v, onChange: set } = latest.current;
+        if (!usable.some((d) => d.name === v.name)) set({ sub: v.sub, name: usable[0]?.name ?? "" });
+      },
+      (e) => !stale && setFailed(errorText(e)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [active, value.sub]);
+
+  const warn = failed ? `无法读取该订阅的节点：${failed}` : nodes?.length === 0 ? "该订阅中没有可用的节点，请先在“订阅管理”页测试延迟。" : undefined;
+  return (
+    <>
+      <Field label="订阅">
+        <Select aria-label="订阅" value={value.sub} disabled={!subs.length} onChange={(e) => onChange({ sub: e.target.value, name: "" })}>
+          {subs.length === 0 && <option value="">暂无订阅，请先在“订阅管理”页添加</option>}
+          {subs.map((s) => <option key={s.id} value={s.id}>{s.id}（{s.count} 个节点）</option>)}
+        </Select>
+      </Field>
+      <Field label="节点" warn={warn} hint={warn ? undefined : "按最近一次测试的延迟排序，不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟。"}>
+        <Select aria-label={nodeLabel} value={value.name} disabled={!nodes?.length} onChange={(e) => onChange({ ...value, name: e.target.value })}>
+          {!nodes && <option value="">{failed ? "读取失败" : value.sub ? "加载中…" : "请先选择订阅"}</option>}
+          {nodes?.length === 0 && <option value="">无可用节点</option>}
+          {nodes?.map((d, i) => <option key={`${i}:${d.name}`} value={d.name}>{optionText(d)}</option>)}
+        </Select>
+      </Field>
+    </>
+  );
+}
+
+function optionText(d: Delay): string {
+  const delay = d.delay_ms > 0 ? `${d.delay_ms} ms` : "未测试";
+  const added = d.nodes?.length ? `（已添加为 ${d.nodes.join("、")}）` : "";
+  return `${delay} · ${d.name}${added}`;
+}

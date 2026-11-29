@@ -2,7 +2,7 @@
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
 import { ArrowLeftRight, ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ActionNotice, useActions } from "@/components/Actions";
 import { CopyButton } from "@/components/CopyButton";
 import { ExitCard } from "@/components/ExitCard";
@@ -12,6 +12,7 @@ import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
 import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
+import { SubNodePicker, type SubPick } from "@/components/SubNodePicker";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
 import { SlotTraffic } from "@/components/SlotTraffic";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, type Delay, type Slot, type SlotInput, type SlotLive, type SlotState, type State } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, type Slot, type SlotInput, type SlotLive, type SlotState, type State } from "@/lib/api";
 import { usePolling } from "@/lib/live";
 import { routeHash } from "@/lib/route";
 import { dotTone, isRunning, isWired } from "@/lib/slot-state";
@@ -659,31 +660,7 @@ function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; sta
   const [wasOpen, setWasOpen] = useState(false);
   // 出口的两种来源：自己的落地，或者直接用订阅里的一个节点（直出）。
   const [direct, setDirect] = useState(false);
-  const [dsub, setDsub] = useState("");
-  const [dname, setDname] = useState("");
-  const [dnodes, setDnodes] = useState<Delay[] | null>(null);
-  const [dfailed, setDfailed] = useState("");
-
-  // 直出时读取所选订阅的可用节点。订阅换得快时，较早发出的请求后到，其结果丢弃。
-  useEffect(() => {
-    setDname("");
-    setDnodes(null);
-    setDfailed("");
-    if (!open || !direct || !dsub) return;
-    let stale = false;
-    api.subNodes(dsub).then(
-      (all) => {
-        if (stale) return;
-        const usable = all.filter((d) => !d.info && d.delay_ms >= 0);
-        setDnodes(usable);
-        setDname(usable[0]?.name ?? "");
-      },
-      (e) => !stale && setDfailed(errorText(e)),
-    );
-    return () => {
-      stale = true;
-    };
-  }, [open, direct, dsub]);
+  const [pick, setPick] = useState<SubPick>({ sub: "", name: "" });
 
   // 每次打开时重置表单，并预选第一个网关和落地。
   if (open !== wasOpen) {
@@ -693,20 +670,20 @@ function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; sta
       setMounts("");
       setError("");
       setDirect(landings.length === 0 && state.subs.length > 0);
-      setDsub(state.subs[0]?.id ?? "");
+      setPick({ sub: state.subs[0]?.id ?? "", name: "" });
     }
   }
 
   const gateway = state.gateways.find((g) => g.id === slot.gateway);
   const sharing = state.slots.filter((s) => s.landing === slot.landing).length;
-  const ready = direct ? !!dsub && !!dname : !!slot.gateway && !!slot.landing;
+  const ready = direct ? !!pick.sub && !!pick.name : !!slot.gateway && !!slot.landing;
 
   const save = async () => {
     setSaving(true);
     setError("");
     try {
       const base = { ...slot, id: slot.id.trim(), mounts: mounts.split("\n").map((m) => m.trim()).filter(Boolean) };
-      const r = await api.addSlot(direct ? { ...base, gateway: "", landing: "", direct_sub: dsub, direct_name: dname } : base);
+      const r = await api.addSlot(direct ? { ...base, gateway: "", landing: "", direct_sub: pick.sub, direct_name: pick.name } : base);
       onCreated(slot.id.trim(), r.data.warnings);
     } catch (e) {
       setError(errorText(e));
@@ -769,21 +746,9 @@ function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; sta
             )}
             {direct && (
               <>
-                <Field label="订阅">
-                  <Select aria-label="订阅" value={dsub} disabled={!state.subs.length} onChange={(e) => setDsub(e.target.value)}>
-                    {state.subs.length === 0 && <option value="">暂无订阅，请先在“订阅管理”页添加</option>}
-                    {state.subs.map((s) => <option key={s.id} value={s.id}>{s.id}（{s.count} 个节点）</option>)}
-                  </Select>
-                </Field>
-                <Field label="节点" warn={dfailed ? `无法读取该订阅的节点：${dfailed}` : dnodes?.length === 0 ? "该订阅中没有可用的节点，请先在“订阅管理”页测试延迟。" : undefined}>
-                  <Select aria-label="作为出口的节点" value={dname} disabled={!dnodes?.length} onChange={(e) => setDname(e.target.value)}>
-                    {!dnodes && <option value="">{dfailed ? "读取失败" : dsub ? "加载中…" : "请先选择订阅"}</option>}
-                    {dnodes?.length === 0 && <option value="">无可用节点</option>}
-                    {dnodes?.map((d, i) => <option key={`${i}:${d.name}`} value={d.name}>{d.delay_ms > 0 ? `${d.delay_ms} ms` : "未测试"} · {d.name}</option>)}
-                  </Select>
-                </Field>
+                <SubNodePicker subs={state.subs} active={open && direct} value={pick} onChange={setPick} nodeLabel="作为出口的节点" />
                 <div className="callout callout-warning field-span-2">
-                  <span>出口即该节点，出口地址为多人共用。节点固定后，其不可用时槽位无网络，不会自动更换节点（否则出口可能切换到其他国家）；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建。列表按最近一次测试的延迟排序，不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟。</span>
+                  <span>出口即该节点，出口地址为多人共用。节点固定后，其不可用时槽位无网络，不会自动更换节点（否则出口可能切换到其他国家）；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建。</span>
                 </div>
               </>
             )}

@@ -10,10 +10,11 @@ import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } f
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
 import { ErrorBox, Fact, Page, PageHeader, Tag, TileTitle, tileProps } from "@/components/PageHeader";
+import { SubNodePicker, type SubPick } from "@/components/SubNodePicker";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Gateway, type NodeInfo, type NodeInput, type Role, type State } from "@/lib/api";
 import { routeHash } from "@/lib/route";
@@ -114,7 +115,7 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
   const dialogs = (
     <>
       {state && <AddGatewayDialog open={dialog === "gateway"} state={state} onClose={() => setDialog(null)} onCreated={(id) => created(`已创建网关 ${id}，启动绑定它的槽位时自动启动。`)} />}
-      <AddNodeDialog open={dialog === "node"} onClose={() => setDialog(null)} onCreated={(id) => created(`已添加节点 ${id}。`)} />
+      {state && <AddNodeDialog open={dialog === "node"} state={state} onClose={() => setDialog(null)} onCreated={(id) => created(`已添加节点 ${id}。`)} />}
       <NoteDialog
         target={noting}
         onClose={() => setNoting(null)}
@@ -661,21 +662,48 @@ function AddGatewayDialog({ open, state, onClose, onCreated }: { open: boolean; 
 
 const emptyNode = (): NodeInput => ({ id: "", note: "", role: "landing", type: "socks5", server: "", port: 0, username: "", password: "", tz: "", expect_exit_ip: "" });
 
-function AddNodeDialog({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (id: string) => void }) {
+/** 节点配置的四种来源。 */
+type NodeSource = "manual" | "link" | "sub" | "fragment";
+
+function AddNodeDialog({ open, state, onClose, onCreated }: { open: boolean; state: State; onClose: () => void; onCreated: (id: string) => void }) {
   const [node, setNode] = useState<NodeInput>(emptyNode);
+  const [source, setSource] = useState<NodeSource>("manual");
+  const [link, setLink] = useState("");
+  const [fragment, setFragment] = useState("");
+  const [pick, setPick] = useState<SubPick>({ sub: "", name: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useResetOnOpen(open, () => {
     setNode(emptyNode());
+    setSource("manual");
+    setLink("");
+    setFragment("");
+    setPick({ sub: state.subs[0]?.id ?? "", name: "" });
     setError("");
   });
+
+  const filled = {
+    manual: !!node.server?.trim() && !!node.port,
+    link: !!link.trim(),
+    sub: !!pick.sub && !!pick.name,
+    fragment: !!fragment.trim(),
+  }[source];
 
   const save = async () => {
     setSaving(true);
     setError("");
+    const id = node.id.trim();
+    const landing = node.role === "landing";
+    const base: NodeInput = { id, note: node.note, role: node.role, tz: landing ? node.tz : "", expect_exit_ip: landing ? node.expect_exit_ip : "" };
+    const from: Partial<NodeInput> = {
+      manual: { type: node.type, server: node.server, port: node.port, username: node.username, password: node.password },
+      link: { link: link.trim() },
+      sub: { sub: pick.sub, name: pick.name },
+      fragment: { fragment },
+    }[source];
     try {
-      await api.addNode({ ...node, id: node.id.trim() });
-      onCreated(node.id.trim());
+      await api.addNode({ ...base, ...from });
+      onCreated(id);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -691,12 +719,11 @@ function AddNodeDialog({ open, onClose, onCreated }: { open: boolean; onClose: (
       busy={saving}
       form
       onSubmit={() => void save()}
-      description="此处手动填写 SOCKS5 或 HTTP 代理。其他协议的节点请从订阅中选择，或通过命令行 node add --file 提供 Mihomo 配置片段。"
       className="mid"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button type="submit" disabled={saving || !node.id.trim() || !node.server?.trim() || !node.port}>{saving ? "添加中…" : "添加"}</Button>
+          <Button type="submit" disabled={saving || !node.id.trim() || !filled}>{saving ? "添加中…" : "添加"}</Button>
         </>
       }
     >
@@ -720,24 +747,47 @@ function AddNodeDialog({ open, onClose, onCreated }: { open: boolean; onClose: (
 
         <FormSection title="代理">
           <FormGrid>
-            <Field label="类型" wide>
-              <Select aria-label="代理类型" value={node.type} onChange={(e) => setNode({ ...node, type: e.target.value })}>
-                <option value="socks5">SOCKS5</option>
-                <option value="http">HTTP</option>
+            <Field label="来源" wide>
+              <Select aria-label="节点的来源" value={source} onChange={(e) => setSource(e.target.value as NodeSource)}>
+                <option value="manual">手动填写 SOCKS5 或 HTTP 代理</option>
+                <option value="link">分享链接（ss、vmess、vless、trojan、hysteria2 等）</option>
+                <option value="sub">从订阅中选择</option>
+                <option value="fragment">Mihomo 片段（JSON 或 YAML）</option>
               </Select>
             </Field>
-            <Field label="服务器" error={ERRORS.server} required>
-              <Input aria-label="服务器地址" required className="mono" placeholder="地址" value={node.server} onChange={(e) => setNode({ ...node, server: e.target.value })} />
-            </Field>
-            <Field label="端口" error={ERRORS.port} required>
-              <Input aria-label="端口" required className="mono" type="number" min={1} max={65535} placeholder="1–65535" value={node.port || ""} onChange={(e) => setNode({ ...node, port: Number(e.target.value) || 0 })} />
-            </Field>
-            <Field label="用户名">
-              <Input aria-label="用户名" autoComplete="off" placeholder="选填" value={node.username} onChange={(e) => setNode({ ...node, username: e.target.value })} />
-            </Field>
-            <Field label="密码">
-              <Input aria-label="密码" type="password" autoComplete="new-password" placeholder="选填" value={node.password} onChange={(e) => setNode({ ...node, password: e.target.value })} />
-            </Field>
+            {source === "manual" && (
+              <>
+                <Field label="类型" wide>
+                  <Select aria-label="代理类型" value={node.type} onChange={(e) => setNode({ ...node, type: e.target.value })}>
+                    <option value="socks5">SOCKS5</option>
+                    <option value="http">HTTP</option>
+                  </Select>
+                </Field>
+                <Field label="服务器" error={ERRORS.server} required>
+                  <Input aria-label="服务器地址" required className="mono" placeholder="地址" value={node.server} onChange={(e) => setNode({ ...node, server: e.target.value })} />
+                </Field>
+                <Field label="端口" error={ERRORS.port} required>
+                  <Input aria-label="端口" required className="mono" type="number" min={1} max={65535} placeholder="1–65535" value={node.port || ""} onChange={(e) => setNode({ ...node, port: Number(e.target.value) || 0 })} />
+                </Field>
+                <Field label="用户名">
+                  <Input aria-label="用户名" autoComplete="off" placeholder="选填" value={node.username} onChange={(e) => setNode({ ...node, username: e.target.value })} />
+                </Field>
+                <Field label="密码">
+                  <Input aria-label="密码" type="password" autoComplete="new-password" placeholder="选填" value={node.password} onChange={(e) => setNode({ ...node, password: e.target.value })} />
+                </Field>
+              </>
+            )}
+            {source === "link" && (
+              <Field label="分享链接" wide required hint="仅填写一条。">
+                <Input aria-label="分享链接" required className="mono" autoComplete="off" spellCheck={false} placeholder="例如 trojan://…" value={link} onChange={(e) => setLink(e.target.value)} />
+              </Field>
+            )}
+            {source === "sub" && <SubNodePicker subs={state.subs} active={open && source === "sub"} value={pick} onChange={setPick} nodeLabel="订阅中的节点" />}
+            {source === "fragment" && (
+              <Field label="片段" wide required hint="一个代理的配置，可从 Mihomo 配置的 proxies 列表中复制一项；name 与 udp 由管理器设置。">
+                <Textarea aria-label="Mihomo 片段" required spellCheck={false} rows={6} placeholder={"type: vless\nserver: …\nport: 443\nuuid: …"} value={fragment} onChange={(e) => setFragment(e.target.value)} />
+              </Field>
+            )}
           </FormGrid>
         </FormSection>
 

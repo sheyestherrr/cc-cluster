@@ -399,6 +399,10 @@ export interface NodeInput {
   expect_exit_ip?: string;
   sub?: string;
   name?: string;
+  /** 一条分享链接。 */
+  link?: string;
+  /** Mihomo 代理片段（JSON 或 YAML）。 */
+  fragment?: string;
   type?: string;
   server?: string;
   port?: number;
