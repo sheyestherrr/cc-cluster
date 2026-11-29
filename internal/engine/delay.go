@@ -90,6 +90,8 @@ type NodeDelay struct {
 	EstimateMS int
 	// Recommended 表示估计耗时最短，即综合推荐的第一个；提示项不参与。
 	Recommended bool
+	// Exit 是节点自身最近一次出口预评估探测到的出口；经落地的结果里为空（出口由落地决定）。
+	Exit *model.ExitProbe
 	// Info 表示名称像订阅里的提示项（剩余流量、到期时间等），自动挑选时跳过。
 	Info bool
 	// Region 是从名称里认出的国家或地区（两位大写代码），认不出或是提示项时为空。
@@ -145,14 +147,14 @@ func Stale(at, now time.Time) bool { return !at.IsZero() && now.Sub(at) > StaleA
 
 // SubDelays 返回订阅里各节点自身最近一次的结果，按综合推荐排序（见 recommend）。
 func SubDelays(sub model.Subscription) []NodeDelay {
-	return subLines(sub, func(p model.SubProxy, _ string) (int, *model.LineSpeed) { return p.DelayMS, p.Speed })
+	return subLines(sub, true, func(p model.SubProxy, _ string) (int, *model.LineSpeed) { return p.DelayMS, p.Speed })
 }
 
 // ViaDelays 返回订阅里各节点经落地 landing 的整条链路最近一次的结果，排序同 SubDelays。
 // 落地的配置变更后，以前的结果不再使用，全部视为未测试。
 func ViaDelays(sub model.Subscription, landing model.Node) []NodeDelay {
 	v := viaResult(sub, landing)
-	return subLines(sub, func(_ model.SubProxy, hash string) (int, *model.LineSpeed) {
+	return subLines(sub, false, func(_ model.SubProxy, hash string) (int, *model.LineSpeed) {
 		l := v.Lines[hash]
 		return l.DelayMS, l.Speed
 	})
@@ -171,7 +173,8 @@ func viaResult(sub model.Subscription, landing model.Node) model.ViaResult {
 	return v
 }
 
-func subLines(sub model.Subscription, result func(p model.SubProxy, hash string) (int, *model.LineSpeed)) []NodeDelay {
+// subLines 列出订阅里的节点与 result 给出的结果；withExit 为 true 时带上节点自身的出口预评估。
+func subLines(sub model.Subscription, withExit bool, result func(p model.SubProxy, hash string) (int, *model.LineSpeed)) []NodeDelay {
 	res := make([]NodeDelay, len(sub.Proxies))
 	for i, p := range sub.Proxies {
 		n := model.Node{Proxy: p.Proxy}
@@ -182,6 +185,9 @@ func subLines(sub model.Subscription, result func(p model.SubProxy, hash string)
 			Info: subscription.IsInfoName(p.Name), Hash: hash,
 		}
 		res[i].DelayMS, res[i].Speed = result(p, hash)
+		if withExit {
+			res[i].Exit = p.Exit
+		}
 		if !res[i].Info {
 			res[i].Region = model.RegionFromName(p.Name)
 		}
@@ -603,7 +609,7 @@ type probe struct {
 // 用于下载测速文件。stop 删除容器，可以调用多次。
 func (e *Engine) startProbe(ctx context.Context, proxies []map[string]any, via map[string]any, opt DelayOptions, listen bool) (p *probe, stop func(), err error) {
 	if e.dk == nil {
-		return nil, nil, errors.New("延迟测试需要连接 Docker")
+		return nil, nil, errors.New("测试节点需要连接 Docker")
 	}
 	target := opt.URL
 	if target == "" {
@@ -674,7 +680,7 @@ func (e *Engine) startProbe(ctx context.Context, proxies []map[string]any, via m
 		"delay.yaml": {Data: config, Mode: 0o600},
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("写入延迟测试的配置：%w", err)
+		return nil, nil, fmt.Errorf("写入测试所用的配置：%w", err)
 	}
 	if err = e.dk.ContainerStart(ctx, id); err != nil {
 		return nil, nil, err
@@ -697,7 +703,7 @@ func (e *Engine) startProbe(ctx context.Context, proxies []map[string]any, via m
 		return err == nil, err
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("延迟测试所用的核心未就绪：%w", err)
+		return nil, nil, fmt.Errorf("测试所用的核心未就绪：%w", err)
 	}
 	return &probe{e: e, id: id, names: names, target: target, timeout: timeout}, stop, nil
 }

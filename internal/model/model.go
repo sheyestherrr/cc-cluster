@@ -195,6 +195,19 @@ type SubProxy struct {
 	DelayMS int `json:"delay_ms,omitempty"`
 	// Speed 是最近一次测得的下载速度；没测过时为空。
 	Speed *LineSpeed `json:"speed,omitempty"`
+	// Exit 是最近一次出口预评估探测到的出口；第三方评估按出口 IP 另行保存。没评估过时为空。
+	Exit *ExitProbe `json:"exit,omitempty"`
+}
+
+// ExitProbe 是经一个节点探测到的出口：出口 IP 与探测地址给出的时区、国家和运营商。
+type ExitProbe struct {
+	IP      string `json:"ip"`
+	TZ      string `json:"tz,omitempty"`
+	Country string `json:"country,omitempty"`
+	Org     string `json:"org,omitempty"`
+	// Via 是探测时经过的中转节点 ID；本机直连时为空。
+	Via string    `json:"via,omitempty"`
+	At  time.Time `json:"at"`
 }
 
 // LineSpeed 是经一条线路下载测速文件测得的速度。

@@ -189,6 +189,7 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	sub, _ = st.Sub("main")
 	sub.Proxies[0].DelayMS = 88
 	sub.Proxies[0].Speed = &model.LineSpeed{BPS: 4096, URL: "https://speed.example/x"}
+	sub.Proxies[0].Exit = &model.ExitProbe{IP: "198.51.100.9", TZ: "Asia/Hong_Kong"}
 	jp, _ := st.Node("jp")
 	kept := model.ProxyHash(sub.Proxies[0].Proxy)
 	sub.Via = map[string]model.ViaResult{
@@ -208,7 +209,7 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	if hk, _ = st.Node("hk"); hk.Source.Name != "🇭🇰 香港 01" || hk.Proxy["password"] != "new" {
 		t.Fatalf("节点应跟着订阅改名: %+v", hk)
 	}
-	if sub, _ = st.Sub("main"); sub.Proxies[0].DelayMS != 88 || sub.Proxies[0].Speed == nil || sub.Proxies[0].Speed.BPS != 4096 {
+	if sub, _ = st.Sub("main"); sub.Proxies[0].DelayMS != 88 || sub.Proxies[0].Speed == nil || sub.Proxies[0].Speed.BPS != 4096 || sub.Proxies[0].Exit == nil || sub.Proxies[0].Exit.IP != "198.51.100.9" {
 		t.Fatalf("配置没变的条目应保留测速结果: %+v", sub.Proxies[0])
 	}
 	if v, ok := sub.Via["jp"]; !ok || len(sub.Via) != 1 || len(v.Lines) != 1 || v.Lines[kept].DelayMS != 120 {

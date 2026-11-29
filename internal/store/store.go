@@ -130,6 +130,30 @@ func (s *Store) SaveNotify(n model.Notify) error {
 	return writeJSON(s.path("notify.json"), n)
 }
 
+// ---- 出口评估 ----
+
+// ExitReports 读取按出口 IP 保存的第三方评估；没有时返回空表。
+func (s *Store) ExitReports() (map[string]model.ExitReport, error) {
+	m := map[string]model.ExitReport{}
+	err := readJSON(s.path("exit-reports.json"), &m)
+	return m, ignoreNotExist(err)
+}
+
+// SaveExitReport 按出口 IP 保存一份评估，同时删除检测时间早于 drop 的条目。
+func (s *Store) SaveExitReport(r model.ExitReport, drop time.Time) error {
+	m, err := s.ExitReports()
+	if err != nil {
+		return err
+	}
+	for ip, old := range m {
+		if old.CheckedAt.Before(drop) {
+			delete(m, ip)
+		}
+	}
+	m[r.IP] = r
+	return writeJSON(s.path("exit-reports.json"), m)
+}
+
 // ---- 节点 ----
 
 // SaveNode 写入节点；create 为 true 时节点已存在则返回 ErrExists。

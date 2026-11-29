@@ -394,17 +394,18 @@ func (e *Engine) SubSet(ctx context.Context, id string, in SubInput) (res Refres
 // reload 按 sub 上的来源取一次节点、保存，并更新取自它的已登记节点。
 //
 // 节点先按名称对上订阅里的条目；名称不在了，但有一项的配置与它完全相同，就认为只是改了名。
-// 配置没变的条目保留上一次的延迟与速度，经落地的结果同样按配置保留。
+// 配置没变的条目保留上一次的延迟、速度与出口预评估，经落地的结果同样按配置保留。
 func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res RefreshResult, err error) {
 	id := sub.ID
 	type result struct {
 		delay int
 		speed *model.LineSpeed
+		exit  *model.ExitProbe
 	}
 	prev := map[string]result{}
 	for _, p := range sub.Proxies {
-		if p.DelayMS != 0 || p.Speed != nil {
-			prev[model.ProxyHash(p.Proxy)] = result{p.DelayMS, p.Speed}
+		if p.DelayMS != 0 || p.Speed != nil || p.Exit != nil {
+			prev[model.ProxyHash(p.Proxy)] = result{p.DelayMS, p.Speed, p.Exit}
 		}
 	}
 	if err := e.pull(ctx, sub); err != nil {
@@ -414,7 +415,7 @@ func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res Refre
 	for i, p := range sub.Proxies {
 		h := model.ProxyHash(p.Proxy)
 		r := prev[h]
-		sub.Proxies[i].DelayMS, sub.Proxies[i].Speed = r.delay, r.speed
+		sub.Proxies[i].DelayMS, sub.Proxies[i].Speed, sub.Proxies[i].Exit = r.delay, r.speed, r.exit
 		if _, dup := byHash[h]; !dup {
 			byHash[h] = p.Name
 		}
@@ -559,5 +560,6 @@ func (e *Engine) NodeFromSub(ctx context.Context, n model.Node, subID, name stri
 	}
 	n.Proxy = p.Proxy
 	n.Source = &model.NodeSource{Sub: subID, Name: name}
+	e.adoptExitProbe(&n, p)
 	return e.AddNode(ctx, n)
 }

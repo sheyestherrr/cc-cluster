@@ -1125,16 +1125,22 @@ func (e *Engine) checkChain(ctx context.Context, rt *gatewayRuntime, p *gatewayP
 }
 
 // probeChain 经该槽所用链路在网关回环上的入口访问探测地址，返回出口信息。
+func (e *Engine) probeChain(ctx context.Context, rt *gatewayRuntime, link netplan.Link, urls []string, needTZ bool) (exitInfo, error) {
+	return e.probeExit(ctx, rt.name, link.ProbePort(), urls, needTZ)
+}
+
+// probeExit 经容器 container 回环地址上端口 port 的入口访问探测地址，返回出口信息。
+// 网关（各槽位的探测入口）与测试用的一次性容器（各线路的测速入口）都是这种入口。
 //
 // needTZ 为 false 时取第一个给出 IPv4 的结果。为 true 时（槽位和落地都还没有时区）
 // 继续往后找一个带时区的；找不到就用第一个结果，那时只有 IP。纯文本的后备地址排在最后，
 // 轮到它们就不再往下试：它们都不带时区。
-func (e *Engine) probeChain(ctx context.Context, rt *gatewayRuntime, link netplan.Link, urls []string, needTZ bool) (exitInfo, error) {
+func (e *Engine) probeExit(ctx context.Context, container string, port int, urls []string, needTZ bool) (exitInfo, error) {
 	var last error
 	for attempt := 0; attempt < 3; attempt++ {
 		var first exitInfo
 		for _, u := range urls {
-			out, err := e.sh(ctx, rt.name, fmt.Sprintf("curl -sS -m 10 -x socks5h://127.0.0.1:%d '%s'", link.ProbePort(), u))
+			out, err := e.sh(ctx, container, fmt.Sprintf("curl -sS -m 10 -x socks5h://127.0.0.1:%d '%s'", port, u))
 			if err != nil {
 				last = err
 				continue

@@ -48,70 +48,132 @@ const (
 	byIPAPI   = "ip-api"
 )
 
-// refreshExitReport 在需要时查询落地出口 ip 的评估并记在落地上。force 为 false 时（启动槽位时
-// 顺带查询），已有同一个 IP 的、还没过期的结果就不再查，等待的时间也短。失败只返回错误，不改动落地。
+// refreshExitReport 在启动槽位时（force 为 false）或手动重测时查询落地出口 ip 的评估，
+// 经该槽在网关上的探测入口发出。见 updateExitReport。
 func (e *Engine) refreshExitReport(ctx context.Context, rt *gatewayRuntime, link netplan.Link, landing *model.Node, ip string, force bool) error {
 	if !force && !e.ExitReportAuto() {
 		return nil
 	}
+	return e.updateExitReport(ctx, rt.name, link.ProbePort(), landing, ip, force)
+}
+
+// updateExitReport 在需要时经容器 container 上端口 port 的入口查询出口 ip 的评估，记在落地上并按 IP 保存。
+// force 为 false 时，已有同一个 IP 的有效结果（落地上的，或按 IP 保存的）就不再查，等待的时间也短。
+// 失败只返回错误，不改动落地。
+func (e *Engine) updateExitReport(ctx context.Context, container string, port int, landing *model.Node, ip string, force bool) error {
 	old := landing.ExitReport
 	if old != nil && old.IP != ip {
 		old = nil
 	}
-	wait := exitReportManualWait
-	if !force {
-		wait = exitReportQuickWait
-		if old != nil {
-			ttl := exitReportTTL
-			if len(old.Sources) < 2 {
-				ttl = exitReportPartialTTL
-			}
-			if time.Since(old.CheckedAt) < ttl {
-				return nil
-			}
-		}
+	if cached, ok := e.cachedExitReport(ip); ok && betterReport(cached, old) {
+		old = &cached
 	}
-	// ip 来自 parseExitIP，只可能是点分十进制的 IPv4。汇总接口每次都要十几秒，只在手动重测时查，
-	// 与另一个同时发出；ip.net.coffee 失败时再试一次。末尾一段是两个 curl 的退出码，查不到时用来说明原因。
-	proxy := fmt.Sprintf("socks5h://127.0.0.1:%d", link.ProbePort())
+	if !force && old != nil && reportFresh(*old, time.Now()) {
+		return e.setExitReport(landing, *old)
+	}
+	rep, err := e.queryExitReport(ctx, container, port, ip, force)
+	if err != nil {
+		e.logf("提醒：未获取到出口 %s 的评估（%v）；不影响使用", ip, err)
+		return err
+	}
+	// 这次取到的来源比已有的还少（另一个接口暂时没应答）时，留着原来那份更完整的。
+	if old != nil && len(rep.Sources) < len(old.Sources) && time.Since(old.CheckedAt) < exitReportTTL {
+		e.logf("出口评估：本次仅 %s 有响应，沿用 %s 的结果", strings.Join(rep.Sources, "、"), old.CheckedAt.Local().Format("01-02 15:04"))
+		return e.setExitReport(landing, *old)
+	}
+	e.keepExitReport(rep)
+	if err := e.setExitReport(landing, rep); err != nil {
+		e.logf("提醒：未获取到出口 %s 的评估（%v）；不影响使用", ip, err)
+		return err
+	}
+	e.logf("出口评估（%s）：%s", strings.Join(rep.Sources, "、"), ExitReportSummary(rep))
+	return nil
+}
+
+// queryExitReport 经容器 container 回环地址上端口 port 的入口查询出口 ip 的第三方评估。
+// full 为 false 时（启动槽位时顺带查询）只查 ip.net.coffee、等得短：汇总接口每次都要十几秒。
+func (e *Engine) queryExitReport(ctx context.Context, container string, port int, ip string, full bool) (model.ExitReport, error) {
+	// ip 来自 parseExitIP，只可能是点分十进制的 IPv4。汇总接口与另一个同时发出；ip.net.coffee 失败时再试一次。
+	// 末尾一段是两个 curl 的退出码，查不到时用来说明原因。
+	wait := exitReportQuickWait
+	if full {
+		wait = exitReportManualWait
+	}
+	proxy := fmt.Sprintf("socks5h://127.0.0.1:%d", port)
 	meowCmd := "true"
-	if force {
+	if full {
 		meowCmd = fmt.Sprintf("curl -s -m %d -x %s -o \"$t\" -e '%s' '%s%s'", wait, proxy, reportMeowReferer, reportMeowURL, ip)
 	}
 	coffeeCmd := fmt.Sprintf("curl -s -m %d -x %s '%s%s'", wait, proxy, reportCoffeeURL, ip)
 	script := fmt.Sprintf("t=$(mktemp); %[1]s & p=$!; %[2]s || { sleep 1; %[2]s; }; c=$?; echo; echo '%[3]s'; "+
 		"wait $p; m=$?; cat \"$t\"; rm -f \"$t\"; echo; echo '%[3]s'; echo \"curl 退出码 ip.net.coffee=$c meowvps=$m\"",
 		meowCmd, coffeeCmd, reportSep)
-	out, err := e.sh(ctx, rt.name, script)
-	if err == nil {
-		coffee, rest, _ := strings.Cut(out, reportSep)
-		meow, codes, _ := strings.Cut(rest, reportSep)
-		var rep model.ExitReport
-		if rep, err = buildExitReport(ip, coffee, meow); err != nil {
-			err = fmt.Errorf("%w，%s", err, strings.TrimSpace(codes))
-		} else {
-			// 这次取到的来源比已有的还少（另一个接口暂时没应答）时，留着原来那份更完整的。
-			if old != nil && len(rep.Sources) < len(old.Sources) && time.Since(old.CheckedAt) < exitReportTTL {
-				e.logf("出口评估：本次仅 %s 有响应，沿用 %s 的结果", strings.Join(rep.Sources, "、"), old.CheckedAt.Local().Format("01-02 15:04"))
-				return nil
-			}
-			rep.CheckedAt = time.Now().UTC().Truncate(time.Second)
-			landing.ExitReport = &rep
-			if err = e.st.SaveNode(*landing, false); err == nil {
-				e.logf("出口评估（%s）：%s", strings.Join(rep.Sources, "、"), ExitReportSummary(rep))
-				if force && len(rep.Sources) < 2 {
-					e.logf("提醒：有一个接口本次未响应（%s）", strings.TrimSpace(codes))
-				}
-				return nil
-			}
-		}
+	out, err := e.sh(ctx, container, script)
+	if err != nil {
+		return model.ExitReport{}, err
 	}
-	e.logf("提醒：未获取到出口 %s 的评估（%v）；不影响使用", ip, err)
-	return err
+	coffee, rest, _ := strings.Cut(out, reportSep)
+	meow, codes, _ := strings.Cut(rest, reportSep)
+	rep, err := buildExitReport(ip, coffee, meow)
+	if err != nil {
+		return rep, fmt.Errorf("%w，%s", err, strings.TrimSpace(codes))
+	}
+	rep.CheckedAt = time.Now().UTC().Truncate(time.Second)
+	if full && len(rep.Sources) < 2 {
+		e.logf("提醒：有一个接口本次未响应（%s）", strings.TrimSpace(codes))
+	}
+	return rep, nil
 }
 
-// RefreshExitReport 重新查询一个落地出口 IP 的评估。查询要经链路发出，
-// 所以需要有一个使用该落地的槽位所在的网关正在运行。
+// reportFresh 报告评估是否仍然有效：两家接口都有应答的 24 小时内有效，只有一家的 1 小时内有效。
+func reportFresh(r model.ExitReport, now time.Time) bool {
+	ttl := exitReportTTL
+	if len(r.Sources) < 2 {
+		ttl = exitReportPartialTTL
+	}
+	return now.Sub(r.CheckedAt) < ttl
+}
+
+// betterReport 报告 r 是否比 old（可为空）更可取：来源更多，或来源一样多而更新。
+func betterReport(r model.ExitReport, old *model.ExitReport) bool {
+	if old == nil {
+		return true
+	}
+	if len(r.Sources) != len(old.Sources) {
+		return len(r.Sources) > len(old.Sources)
+	}
+	return r.CheckedAt.After(old.CheckedAt)
+}
+
+// cachedExitReport 返回按出口 IP 保存的、仍然有效的评估。
+func (e *Engine) cachedExitReport(ip string) (model.ExitReport, bool) {
+	m, err := e.st.ExitReports()
+	if err != nil {
+		return model.ExitReport{}, false
+	}
+	r, ok := m[ip]
+	return r, ok && reportFresh(r, time.Now())
+}
+
+// keepExitReport 按出口 IP 保存一份评估，同时清掉超过 24 小时的。保存失败只记日志：评估只用于展示。
+func (e *Engine) keepExitReport(r model.ExitReport) {
+	if err := e.st.SaveExitReport(r, time.Now().Add(-exitReportTTL)); err != nil {
+		e.logf("提醒：未能保存出口 %s 的评估：%v", r.IP, err)
+	}
+}
+
+// setExitReport 把评估记在落地上；与已记的相同时不写。
+func (e *Engine) setExitReport(landing *model.Node, r model.ExitReport) error {
+	if cur := landing.ExitReport; cur != nil && cur.IP == r.IP && cur.CheckedAt.Equal(r.CheckedAt) {
+		return nil
+	}
+	landing.ExitReport = &r
+	return e.st.SaveNode(*landing, false)
+}
+
+// RefreshExitReport 重新查询一个落地出口 IP 的评估。有使用该落地的槽位、其网关在运行时，经该槽的链路查询，
+// 与实际使用的路径相同；否则在一次性容器里经该落地查询（出口预评估，见 evaluateExit）：
+// 落地被带中转的网关使用时先经该网关的主用中转，否则由本机直连。
 func (e *Engine) RefreshExitReport(ctx context.Context, nodeID string) (rep *model.ExitReport, err error) {
 	unlock, err := e.st.Lock()
 	if err != nil {
@@ -132,6 +194,7 @@ func (e *Engine) RefreshExitReport(ctx context.Context, nodeID string) (rep *mod
 		return nil, err
 	}
 	var last error
+	var stopped []model.Gateway // 使用该落地、但未运行的网关
 	for _, sl := range slots {
 		if sl.Landing != nodeID {
 			continue
@@ -143,7 +206,7 @@ func (e *Engine) RefreshExitReport(ctx context.Context, nodeID string) (rep *mod
 		}
 		rt, err := e.gatewayRuntime(ctx, p.gw)
 		if err != nil {
-			last = err
+			stopped = append(stopped, p.gw)
 			continue
 		}
 		link := p.links[sl.ID]
@@ -160,7 +223,69 @@ func (e *Engine) RefreshExitReport(ctx context.Context, nodeID string) (rep *mod
 	if last != nil {
 		return nil, last
 	}
-	return nil, fmt.Errorf("没有槽位使用落地 %s：出口评估需经链路查询，请先创建并启动使用该落地的槽位", nodeID)
+	return e.preEvaluateLanding(ctx, &landing, stopped)
+}
+
+// preEvaluateLanding 在一次性容器里评估落地的出口，结果记在落地上；落地还没有真实的时区时，
+// 按探测到的时区设置（与启动槽位时的规则相同）。gateways 是使用该落地、但未运行的网关：
+// 其中有带中转的，就先经它的主用中转，出口网络与探测地址也用它的。
+func (e *Engine) preEvaluateLanding(ctx context.Context, landing *model.Node, gateways []model.Gateway) (*model.ExitReport, error) {
+	var opt ExitOptions
+	var transit *model.Node
+	for i, g := range gateways {
+		if i == 0 || (g.Transit != "" && transit == nil) {
+			opt = ExitOptions{Network: g.EgressNetwork, EchoURLs: g.EchoURLs, DelayURL: g.ConnectivityURLs()[0]}
+		}
+		if g.Transit != "" && transit == nil {
+			t, err := e.st.Node(g.Transit)
+			if err != nil {
+				return nil, err
+			}
+			transit = &t
+		}
+	}
+	hosts := map[string]string{}
+	for _, n := range []*model.Node{transit, landing} {
+		if n != nil && n.ConnectIPv4 != "" && n.ServerIsDomain() {
+			hosts[n.Server()] = n.ConnectIPv4
+		}
+	}
+	if transit != nil {
+		e.logf("正在评估落地 %s 的出口（经中转 %s）", landing.ID, transit.ID)
+	} else {
+		e.logf("正在评估落地 %s 的出口（本机直连）", landing.ID)
+	}
+	ev, err := e.evaluateExit(ctx, landing.Proxy, transit, hosts, opt)
+	if err != nil {
+		return nil, err
+	}
+	if landing.ExpectExitIP != "" && ev.Probe.IP != landing.ExpectExitIP {
+		e.logf("提醒：探测到的出口为 %s，与落地 %s 指定的 %s 不符", ev.Probe.IP, landing.ID, landing.ExpectExitIP)
+	}
+	changed := false
+	if (landing.TZ == "" || landing.TZFallback) && ev.Probe.TZ != "" {
+		landing.TZ, landing.TZAuto, landing.TZFallback = ev.Probe.TZ, true, false
+		changed = true
+		e.logf("落地 %s 的时区按出口探测结果设为 %s", landing.ID, ev.Probe.TZ)
+	}
+	if ev.Report != nil {
+		e.keepExitReport(*ev.Report)
+		old := landing.ExitReport
+		if old == nil || old.IP != ev.Report.IP || betterReport(*ev.Report, old) {
+			landing.ExitReport = ev.Report
+			changed = true
+		}
+		e.logf("出口评估（%s）：%s", strings.Join(ev.Report.Sources, "、"), ExitReportSummary(*ev.Report))
+	}
+	if changed {
+		if err := e.st.SaveNode(*landing, false); err != nil {
+			return nil, err
+		}
+	}
+	if ev.Report == nil {
+		return nil, fmt.Errorf("出口为 %s，未获取到第三方评估：%s", ev.Probe.IP, ev.ReportError)
+	}
+	return landing.ExitReport, nil
 }
 
 // jsonObj 是解析后的 JSON 对象，带几个取值的办法：取不到或类型不对时返回零值。

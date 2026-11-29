@@ -1216,6 +1216,41 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("出口预评估", func(t *testing.T) {
+		e.t = t
+		// 模拟的探测服务给出时区；第三方评估接口在内部网络中不可达，只记下原因，不影响出口信息。
+		opt := engine.ExitOptions{Network: netEgress, EchoURLs: []string{"http://" + ipTarget + "/json"}, DelayURL: "http://" + ipTarget + "/"}
+		ev, err := e.eng.EvaluateSubExit(e.ctx, "s", "能用的节点", opt)
+		must(t, err)
+		if net.ParseIP(ev.Probe.IP).To4() == nil || ev.Probe.TZ != "Europe/Berlin" || ev.Probe.Country != "DE" || ev.Probe.Via != "" {
+			t.Errorf("应在一次性容器里经该节点探测到出口与时区: %+v", ev.Probe)
+		}
+		if ev.Report != nil || ev.ReportError == "" {
+			t.Errorf("第三方评估不可达时应只记下原因: %+v", ev)
+		}
+		s, err := e.st.Sub("s")
+		must(t, err)
+		if p := s.Proxies[2]; p.Exit == nil || p.Exit.IP != ev.Probe.IP || s.Proxies[0].Exit != nil {
+			t.Errorf("探测结果应随订阅保存在该条目上: %+v", s.Proxies)
+		}
+		if _, err := e.eng.EvaluateSubExit(e.ctx, "s", "不通的节点", opt); err == nil || !strings.Contains(err.Error(), "不可用") {
+			t.Errorf("节点不可用时应直接报告: %v", err)
+		}
+		// 添加为落地时沿用探测到的时区。
+		must(t, e.eng.NodeFromSub(e.ctx, model.Node{ID: "lpre", Role: model.RoleLanding}, "s", "能用的节点"))
+		n, err := e.st.Node("lpre")
+		must(t, err)
+		if n.TZ != "Europe/Berlin" || !n.TZAuto {
+			t.Errorf("添加为落地时应沿用预评估的时区: %+v", n)
+		}
+		must(t, e.eng.RemoveNode("lpre"))
+		left, err := e.dk.ContainerList(e.ctx, map[string]string{"cc-cluster.cluster": cluster, "cc-cluster.role": "helper"})
+		must(t, err)
+		if len(left) != 0 {
+			t.Errorf("评估后不应留下助手容器: %+v", left)
+		}
+	})
+
 	t.Run("直出", func(t *testing.T) {
 		e.t = t
 		// 不用落地：订阅里的节点直接当出口。测试里的“节点”是假中转，目标看到的来源是它在远端网络的地址。

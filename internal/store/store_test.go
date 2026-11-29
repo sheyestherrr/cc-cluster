@@ -179,6 +179,29 @@ func TestWriteSlotFileAndOps(t *testing.T) {
 	}
 }
 
+func TestExitReportsByIP(t *testing.T) {
+	s := newStore(t)
+	if m, err := s.ExitReports(); err != nil || len(m) != 0 {
+		t.Fatalf("没有保存过时应为空: %v %v", m, err)
+	}
+	now := time.Now().UTC()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.SaveExitReport(model.ExitReport{IP: "203.0.113.1", CheckedAt: now.Add(-30 * time.Hour)}, time.Time{}))
+	must(s.SaveExitReport(model.ExitReport{IP: "203.0.113.2", CheckedAt: now}, now.Add(-24*time.Hour)))
+	m, err := s.ExitReports()
+	if err != nil || len(m) != 1 || m["203.0.113.2"].IP != "203.0.113.2" {
+		t.Fatalf("保存时应清掉过期的条目: %+v %v", m, err)
+	}
+	if got := mode(t, filepath.Join(s.Dir(), "exit-reports.json")); got != 0o600 {
+		t.Errorf("权限 = %o", got)
+	}
+}
+
 func TestLastOK(t *testing.T) {
 	s := newStore(t)
 	if got, err := s.LastOK("slot.stop"); err != nil || len(got) != 0 {
