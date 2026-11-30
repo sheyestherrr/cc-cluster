@@ -629,16 +629,37 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 
 // slotDigest 是"这个槽的期望配置"的摘要：槽位、身份、它用到的节点与网关设置。
 // 别的槽的增删不改变它。备注只用于展示，不计入：改备注不应让已经接好线的槽位变成“需要重新应用”。
+// 节点同理，只计入影响槽位的字段（见 digestNode）：出口评估、经落地的测试结果会随时更新。
 func (e *Engine) slotDigest(slot model.Slot, ident model.Identity, p *gatewayPlan) (string, error) {
+	return e.digestWith(slot, ident, p, digestNode)
+}
+
+// legacySlotDigest 是 slotDigest 早先的算法：节点除备注外全部计入。之前的版本启动的槽位记下的是它，
+// 判断是否已应用时两者都认，这些槽位升级后不必重新启动；下次启动时改记新的摘要。
+func (e *Engine) legacySlotDigest(slot model.Slot, ident model.Identity, p *gatewayPlan) (string, error) {
+	return e.digestWith(slot, ident, p, func(n model.Node) model.Node {
+		n.Note = ""
+		return n
+	})
+}
+
+// digestNode 取节点中影响槽位的字段：角色、连接、首跳地址，以及槽位沿用的时区、语言与预期出口。
+// 来源、出口评估、经落地的测试结果与各项自动设置的标记不计入。
+func digestNode(n model.Node) model.Node {
+	return model.Node{ID: n.ID, Role: n.Role, Proxy: n.Proxy, ConnectIPv4: n.ConnectIPv4, ExpectExitIP: n.ExpectExitIP, TZ: n.TZ, Lang: n.Lang}
+}
+
+func (e *Engine) digestWith(slot model.Slot, ident model.Identity, p *gatewayPlan, node func(model.Node) model.Node) (string, error) {
 	image := slot.Image
 	if image == "" {
 		image = e.cl.WorkerImage
 	}
-	landing, gw, transit := p.landings[slot.ID], p.gw, p.transit
-	slot.Note, landing.Note, gw.Note = "", "", ""
-	if transit != nil {
-		t := *transit
-		t.Note = ""
+	gw := p.gw
+	slot.Note, gw.Note = "", ""
+	landing := node(p.landings[slot.ID])
+	var transit *model.Node
+	if p.transit != nil {
+		t := node(*p.transit)
 		transit = &t
 	}
 	b, err := json.Marshal(struct {

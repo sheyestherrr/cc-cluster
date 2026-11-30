@@ -138,6 +138,12 @@ func (e *Engine) readSlotStatus(ctx context.Context, sl model.Slot) (SlotStatus,
 	if err != nil {
 		return s, err
 	}
+	if hasApplied && applied.Digest != digest {
+		// 之前的版本启动的槽位记下的是旧算法的摘要。
+		if legacy, lerr := e.legacySlotDigest(sl, s.Identity, p); lerr == nil && applied.Digest == legacy {
+			digest = legacy
+		}
+	}
 	if hasApplied && applied.Digest == digest && applied.WorkerID == wc.ID && applied.GatewayID == gc.ID {
 		s.State = StateReady
 	}
