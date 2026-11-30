@@ -708,11 +708,35 @@ func (e *Engine) startProbe(ctx context.Context, proxies []map[string]any, via m
 	return &probe{e: e, id: id, names: names, target: target, timeout: timeout}, stop, nil
 }
 
-// delays 一次请求测完全部线路：核心并发地经每条线路访问测试地址，超时的不出现在结果里。
+// delayParallel 是逐条测延迟时同时进行的请求数。
+const delayParallel = 64
+
+// delayGrace 是每条线路的请求在核心的时限之外多等的时间；超过后由 curl 中止，这条线路记为不通。
+const delayGrace = 5 * time.Second
+
+// delayCollect 在 curl 结束后逐行输出“线路名<Tab>核心的应答”，最后一行是 curl 的最后一条报错，随后删除临时目录。
+const delayCollect = ` 2>err
+for n in "$@"; do printf '%s\t%s\n' "$n" "$(cat "$n" 2>/dev/null)"; done
+printf 'curl\t%s\n' "$(tail -n 1 err)"
+cd / && rm -rf "$d"`
+
+// delays 测全部线路的延迟：容器里的 curl 并发地经控制接口逐条请求，每条各自限时，超时或失败的记为不通。
+// 不用核心的整组接口：它要等组内每条线路都返回，一条线路超过时限仍不返回时，整组的结果都拿不到。
 func (p *probe) delays(ctx context.Context) ([]int, error) {
-	query := url.Values{"url": {p.target}, "timeout": {fmt.Sprint(p.timeout.Milliseconds())}}
-	out, err := p.e.sh(ctx, p.id, fmt.Sprintf("curl -sS -m %d --unix-socket %s 'http://localhost/group/%s/delay?%s'",
-		int(p.timeout.Seconds())+10, mihomo.SocketPath, mihomo.DelayGroup, query.Encode()))
+	if len(p.names) == 0 {
+		return nil, nil
+	}
+	query := url.Values{"url": {p.target}, "timeout": {fmt.Sprint(p.timeout.Milliseconds())}}.Encode()
+	var b strings.Builder
+	fmt.Fprintf(&b, "set -- %s\n", strings.Join(p.names, " "))
+	fmt.Fprintf(&b, "d=$(mktemp -d) && cd \"$d\" || exit 1\ncurl -sS -Z --parallel-max %d -m %d --unix-socket %s",
+		delayParallel, int((p.timeout + delayGrace).Seconds()), mihomo.SocketPath)
+	// 线路名由 RenderLineProbe 生成（n0、c0 这样的字母加数字），可以直接写进命令；测试地址经过编码，不含单引号。
+	for _, n := range p.names {
+		fmt.Fprintf(&b, " -o %s 'http://localhost/proxies/%s/delay?%s'", n, url.PathEscape(n), query)
+	}
+	b.WriteString(delayCollect)
+	out, err := p.e.sh(ctx, p.id, b.String())
 	if err != nil {
 		return nil, fmt.Errorf("发起延迟测试：%w", err)
 	}
@@ -799,23 +823,38 @@ func measureSpeed(urls []string, get func(url string) (download, error)) (model.
 	return model.LineSpeed{URL: urls[len(urls)-1], Error: strings.Join(why, "；")}, nil
 }
 
-// parseDelays 解析核心的整组测速应答：成功时是 "节点名 → 毫秒" 的对象，
-// 全部不通时是带 message 的错误对象。
-func parseDelays(body string, names []string) ([]int, error) {
-	var m map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &m); err != nil {
-		return nil, fmt.Errorf("无法解析延迟测试的响应：%s", truncate(strings.TrimSpace(body), 120))
-	}
-	res := make([]int, len(names))
-	hit := false
-	for i, name := range names {
-		res[i] = model.DelayFailed
-		if v, ok := m[name].(float64); ok && v > 0 {
-			res[i], hit = int(v), true
+// parseDelays 解析逐条测延迟的输出：每行是“线路名<Tab>核心的应答”，最后一行是 curl 的最后一条报错。
+// 应答带正的 delay 时记毫秒；核心报告超时或出错、或请求被 curl 中止（应答为空）的记为不通。
+// 没有任何一条线路收到应答时，问题在控制接口本身，返回错误。
+func parseDelays(out string, names []string) ([]int, error) {
+	got := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(line, "\t"); ok {
+			got[k] = strings.TrimSpace(v)
 		}
 	}
-	if _, isErr := m["message"]; !hit && !isErr && len(m) > 0 {
-		return nil, fmt.Errorf("延迟测试的响应中没有对应的节点：%s", truncate(strings.TrimSpace(body), 120))
+	res := make([]int, len(names))
+	answered := false
+	for i, name := range names {
+		res[i] = model.DelayFailed
+		body := got[name]
+		if body == "" {
+			continue
+		}
+		answered = true
+		var r struct {
+			Delay int `json:"delay"`
+		}
+		if json.Unmarshal([]byte(body), &r) == nil && r.Delay > 0 {
+			res[i] = r.Delay
+		}
+	}
+	if !answered && len(names) > 0 {
+		why := strings.TrimPrefix(got["curl"], "curl: ")
+		if why == "" {
+			why = "没有输出"
+		}
+		return nil, fmt.Errorf("核心的控制接口没有应答：%s", truncate(why, 200))
 	}
 	return res, nil
 }

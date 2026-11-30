@@ -12,19 +12,26 @@ import (
 )
 
 func TestParseDelays(t *testing.T) {
-	names := []string{"n0", "n1", "n2"}
-	got, err := parseDelays(`{"n0": 120, "n2": 45}`, names)
-	if err != nil || got[0] != 120 || got[1] != model.DelayFailed || got[2] != 45 {
-		t.Errorf("成功的记毫秒，没出现的记不通: %v %v", got, err)
+	names := []string{"n0", "n1", "n2", "n3"}
+	// n0 可用；n1 核心报告超时；n2 被 curl 中止，没有应答；n3 不在输出里。
+	out := "n0\t{\"delay\":120}\nn1\t{\"message\":\"Timeout\"}\nn2\t\nn3x\t{\"delay\":9}\ncurl\tcurl: (28) Operation timed out after 13000 milliseconds\n"
+	got, err := parseDelays(out, names)
+	if err != nil || got[0] != 120 || got[1] != model.DelayFailed || got[2] != model.DelayFailed || got[3] != model.DelayFailed {
+		t.Errorf("可用的记毫秒，其余记不通: %v %v", got, err)
 	}
-	// 全部不通时核心返回的是错误对象，不算测速本身失败。
-	got, err = parseDelays(`{"message": "get delay: all proxies timeout"}`, names)
-	if err != nil || got[0] != model.DelayFailed || got[1] != model.DelayFailed || got[2] != model.DelayFailed {
+	// 全部不通但核心有应答：不算测试本身失败。
+	got, err = parseDelays("n0\t{\"message\":\"Timeout\"}\nn1\t{\"message\":\"An error occurred in the delay test\"}\n", names[:2])
+	if err != nil || got[0] != model.DelayFailed || got[1] != model.DelayFailed {
 		t.Errorf("全部不通: %v %v", got, err)
 	}
-	for _, body := range []string{"", "<html>502</html>", `{"other": 12}`} {
-		if got, err = parseDelays(body, names); err == nil {
-			t.Errorf("parseDelays(%q) 应当报错: %v", body, got)
+	// 一条应答都没有：控制接口的问题，报错并带上 curl 的原因。
+	for out, want := range map[string]string{
+		"n0\t\nn1\t\ncurl\tcurl: (7) Failed to connect to localhost port 80\n": "(7) Failed to connect",
+		"":       "没有输出",
+		"n0\t\n": "没有输出",
+	} {
+		if got, err = parseDelays(out, names[:2]); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("parseDelays(%q) 应当报错并包含 %q: %v %v", out, want, got, err)
 		}
 	}
 }
