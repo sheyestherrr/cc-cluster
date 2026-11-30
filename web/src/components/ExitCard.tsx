@@ -168,6 +168,11 @@ export function ExitCard({ report: r, currentIP, busy, onRefresh, disabledWhy, e
  * 出口评估的一行摘要，用于选择出口时：所在地、出口 IP、类型与不利标记。
  * probe 是只探测到出口、第三方未应答时的结果（出口预评估）。
  */
+/** “地址不固定”标记的说明：评估时先后探测到的出口地址。 */
+export function unstableTitle(p: ExitProbe): string {
+  return `评估时先后探测到 ${[p.ip, ...(p.seen ?? [])].join("、")}；这样的出口无法保证账号的出口 IP 一致，不适合作为槽位的出口`;
+}
+
 export function ExitBrief({ report: r, probe, busy, onEvaluate, emptyText }: { report?: ExitReport; probe?: ExitProbe; busy?: boolean; onEvaluate: () => void; emptyText: string }) {
   const kind = r && kindOf(r);
   const country = r?.country_code || probe?.country;
@@ -181,6 +186,7 @@ export function ExitBrief({ report: r, probe, busy, onEvaluate, emptyText }: { r
             {r?.country || (country ? regionName(country) : "所在地未知")}
           </span>
           <span className="mono">{ip}</span>
+          {probe?.seen?.length ? <Tag tone="danger" title={unstableTitle(probe)}>地址不固定</Tag> : null}
           {kind && <Tag tone={kind.tone}>{kind.text}</Tag>}
           {r && r.flags.length === 0 && <Tag tone="ok">无不利标记</Tag>}
           {r?.flags.map((f) => (

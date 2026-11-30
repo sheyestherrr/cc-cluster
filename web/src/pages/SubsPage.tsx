@@ -4,7 +4,7 @@ import { Download, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, Shiel
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ActionNotice, useActions, type Notice } from "@/components/Actions";
-import { ExitCard } from "@/components/ExitCard";
+import { ExitCard, unstableTitle } from "@/components/ExitCard";
 import { Flag, RegionIcon, regionName } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, NameInput } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
@@ -495,6 +495,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                           <Flag code={d.exit.country} />
                           {regionName(d.exit.country)}
                           <span className="text-[11px] text-muted">出口</span>
+                          {d.exit.seen?.length ? <Tag tone="danger" title={unstableTitle(d.exit)}>地址不固定</Tag> : null}
                         </span>
                       ) : d.region ? (
                         <span className="flex items-center gap-1.5 whitespace-nowrap" title="根据名称识别，不代表实际出口">
@@ -563,7 +564,11 @@ function ExitDialog({ open, busy, onEvaluate, onClose }: { open: { name: string;
       {open?.error && <ErrorBox text={open.error} />}
       {p && (
         <div className="kv-grid">
-          <div className="kv"><span>出口 IP</span><strong className="mono">{p.ip}</strong></div>
+          <div className="kv">
+            <span>出口 IP</span>
+            <strong className="mono flex items-center gap-1.5">{p.ip}{p.seen?.length ? <Tag tone="danger" title={unstableTitle(p)}>地址不固定</Tag> : null}</strong>
+          </div>
+          {!!p.seen?.length && <div className="kv"><span>复测得到的其他地址</span><strong className="mono">{p.seen.join("、")}</strong></div>}
           <div className="kv">
             <span>所在地</span>
             <strong className="flex items-center gap-1.5">{p.country ? <><Flag code={p.country} />{regionName(p.country)}</> : "未知"}</strong>

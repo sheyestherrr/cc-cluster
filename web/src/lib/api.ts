@@ -305,6 +305,8 @@ export interface ExitProbe {
   org?: string;
   /** 经过的中转节点；本机直连时为空。 */
   via?: string;
+  /** 评估时复测得到的其他出口地址；不为空表示出口地址不固定。 */
+  seen?: string[];
   at: string;
 }
 
