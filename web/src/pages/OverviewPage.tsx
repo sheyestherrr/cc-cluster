@@ -326,7 +326,7 @@ function SlotLine({ s, state, live, onClick }: { s: Slot; state: State; live?: S
         </p>
         <p>
           <span className={`status-dot mr-1.5 inline-block align-middle ${dotTone(s)}`} />
-          {stateText[s.state]} · 落地 {s.landing}{node?.direct ? "（直出）" : ` · 网关 ${s.gateway}`}
+          {stateText[s.state]} · {node?.direct && node.source ? `订阅节点 ${node.source.name}` : `落地 ${s.landing}`} · 网关 {s.gateway}
         </p>
       </div>
       {live && (

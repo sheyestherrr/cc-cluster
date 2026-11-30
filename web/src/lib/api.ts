@@ -169,7 +169,7 @@ export interface ExitReport {
 export interface NodeInfo {
   id: string;
   note?: string;
-  /** 直出的出口：订阅里的节点直接当出口用，固定给一个槽位。 */
+  /** 槽位专用的出口节点（<槽位>-exit）：订阅中的节点被选作该槽位的出口时登记，随槽位删除。 */
   direct?: boolean;
   role: Role;
   type: string;
@@ -462,9 +462,9 @@ export interface SlotInput {
   fake_dmi: boolean;
   fake_proc: boolean;
   tmux_bridge: boolean;
-  /** 直出：不用落地，直接用订阅里的这个节点当出口；给了它们就不用给网关和落地。 */
-  direct_sub?: string;
-  direct_name?: string;
+  /** 出口为订阅中的节点时给出这两项，landing 留空；gateway 为空表示不经中转。 */
+  exit_sub?: string;
+  exit_name?: string;
 }
 
 /** 能设置备注的对象种类，取值就是接口地址里的那一段。 */
@@ -584,8 +584,12 @@ export interface NotifierInput {
 
 /** 槽位里可以修改的配置；memory 的写法与新建时相同，空串表示不限。 */
 export interface SlotConfig {
+  /** 空串表示不经中转（使用不带中转的网关，不存在时创建）。 */
   gateway?: string;
   landing?: string;
+  /** 改用订阅中的节点作为出口。 */
+  exit_sub?: string;
+  exit_name?: string;
   tz?: string;
   memory?: string;
   cpus?: number;

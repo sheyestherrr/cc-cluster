@@ -1,5 +1,5 @@
 // 从订阅中选一个节点：先选订阅，再从可用的节点中选（接口已按综合推荐排序，默认选第一个）。
-// 新建槽位（直出）与添加节点共用。本项目自己写的。
+// 出口选择器、添加节点与从订阅添加中转共用。本项目自己写的。
 import { useEffect, useRef, useState } from "react";
 import { Field } from "@/components/Form";
 import { Select } from "@/components/ui/input";
@@ -19,6 +19,7 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
   latest.current = { value, onChange };
 
   // 读取所选订阅的可用节点；订阅换得快时，较早发出的请求后到，其结果丢弃。
+  // 已选中的节点即使不可用也保留在列表中（例如更换出口时的当前节点），不替换为其他节点。
   useEffect(() => {
     setNodes(null);
     setFailed("");
@@ -27,10 +28,10 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
     api.subNodes(value.sub).then(
       (all) => {
         if (stale) return;
-        const usable = all.filter((d) => !d.info && d.delay_ms >= 0);
-        setNodes(usable);
         const { value: v, onChange: set } = latest.current;
-        if (!usable.some((d) => d.name === v.name)) set({ sub: v.sub, name: usable[0]?.name ?? "" });
+        const usable = all.filter((d) => !d.info && (d.delay_ms >= 0 || d.name === v.name));
+        setNodes(usable);
+        if (!usable.some((d) => d.name === v.name)) set({ sub: v.sub, name: usable.find((d) => d.delay_ms >= 0)?.name ?? "" });
       },
       (e) => !stale && setFailed(errorText(e)),
     );
@@ -39,7 +40,14 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
     };
   }, [active, value.sub]);
 
-  const warn = failed ? `无法读取该订阅的节点：${failed}` : nodes?.length === 0 ? "该订阅中没有可用的节点，请先在“订阅管理”页测试延迟。" : undefined;
+  const chosen = nodes?.find((d) => d.name === value.name);
+  const warn = failed
+    ? `无法读取该订阅的节点：${failed}`
+    : nodes?.length === 0
+      ? "该订阅中没有可用的节点，请先在“订阅管理”页测试延迟。"
+      : chosen && chosen.delay_ms < 0
+        ? "该节点最近一次测试不可用。"
+        : undefined;
   return (
     <>
       <Field label="订阅">
@@ -60,7 +68,7 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
 }
 
 function optionText(d: Delay): string {
-  const delay = d.delay_ms > 0 ? `${d.delay_ms} ms` : "未测试";
+  const delay = d.delay_ms > 0 ? `${d.delay_ms} ms` : d.delay_ms < 0 ? "不可用" : "未测试";
   const speed = d.speed?.bps ? ` · ${rateText(d.speed.bps)}` : "";
   const mark = d.recommended ? "（推荐）" : "";
   const added = d.nodes?.length ? `（已添加为 ${d.nodes.join("、")}）` : "";

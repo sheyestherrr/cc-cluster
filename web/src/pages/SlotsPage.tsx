@@ -6,21 +6,21 @@ import { useId, useRef, useState } from "react";
 import { ActionNotice, useActions } from "@/components/Actions";
 import { CopyButton } from "@/components/CopyButton";
 import { ExitCard } from "@/components/ExitCard";
+import { ExitPicker, choiceReady, initialChoice, type ExitChoice } from "@/components/ExitPicker";
 import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
 import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
-import { SubNodePicker, type SubPick } from "@/components/SubNodePicker";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
 import { SlotTraffic } from "@/components/SlotTraffic";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, type Slot, type SlotInput, type SlotLive, type SlotState, type State } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type SlotState, type State } from "@/lib/api";
 import { usePolling } from "@/lib/live";
 import { routeHash } from "@/lib/route";
 import { dotTone, isRunning, isWired } from "@/lib/slot-state";
@@ -48,7 +48,20 @@ export const stateText: Record<SlotState, string> = {
 };
 
 /** 还不能新建槽位时的说明：槽位需要一个出口。 */
-const NEED_EXIT = "请先在“节点与网关”页添加落地节点与网关，或在“订阅管理”页添加订阅";
+const NEED_EXIT = "请先在“节点与网关”页添加落地节点，或在“订阅管理”页添加订阅";
+
+/** 出口为订阅中的节点时的说明。 */
+const SUB_EXIT_HINT = "出口为订阅中的节点：出口地址为多人共用；节点已固定，不会自动更换";
+
+/** 出口的种类：落地，或订阅中的节点（槽位专用的出口节点）。 */
+function exitKind(landing?: NodeInfo): string {
+  return landing?.direct ? "订阅节点" : "落地";
+}
+
+/** 出口的名称：订阅节点写节点名，落地写节点名称。 */
+function exitName(s: Slot, landing?: NodeInfo): string {
+  return landing?.direct && landing.source ? landing.source.name : s.landing;
+}
 
 
 
@@ -136,8 +149,8 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   };
 
   const slots = state?.slots ?? null;
-  // 有网关和落地，或者有订阅（可以直出）就能新建。
-  const canAdd = !!state && ((state.gateways.length > 0 && state.nodes.some((n) => n.role === "landing")) || state.subs.length > 0);
+  // 有落地或订阅就能新建：不经中转时网关自动创建。
+  const canAdd = !!state && (state.nodes.some((n) => n.role === "landing" && !n.direct) || state.subs.length > 0);
   const current = open ? slots?.find((s) => s.id === open) : undefined;
 
   // 宿主或 Docker 重启后：此前已就绪的槽位都未接线，可一次全部启动。逐个进行，遇到失败即停，原因留在页面上。
@@ -163,6 +176,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
         <AddSlotDialog
           open={adding}
           state={state}
+          refresh={refresh}
           onClose={() => setAdding(false)}
           onCreated={async (id, warnings) => {
             setAdding(false);
@@ -179,6 +193,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
           slot={editing?.slot ?? null}
           mode={editing?.mode ?? "config"}
           state={state}
+          refresh={refresh}
           onClose={() => setEditing(null)}
           onSaved={async (s, warnings) => {
             setEditing(null);
@@ -355,8 +370,8 @@ function SlotTile({ s, state, live, busy, a, onOpen }: { s: Slot; state: State; 
       </div>
 
       <div className="platform-tile-facts">
-        <span className="platform-fact"><span>落地</span><strong>{s.landing}</strong></span>
-        {landing?.direct ? <span className="platform-fact"><strong>直出</strong></span> : <span className="platform-fact"><span>网关</span><strong>{s.gateway}</strong></span>}
+        <span className="platform-fact"><span>{exitKind(landing)}</span><strong>{exitName(s, landing)}</strong></span>
+        <span className="platform-fact"><span>网关</span><strong>{s.gateway}</strong></span>
         <StateBadges s={s} />
       </div>
 
@@ -468,8 +483,8 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
         </div>
         <div className="platform-detail-header-footer">
           <div className="platform-tile-facts">
-            <Fact k="落地">{s.landing}</Fact>
-            {landing?.direct ? <Fact k="出口方式">直出</Fact> : <Fact k="网关">{s.gateway}</Fact>}
+            <Fact k={exitKind(landing)}>{exitName(s, landing)}</Fact>
+            <Fact k="网关">{s.gateway}</Fact>
             {gateway?.transit && <Fact k="中转">{gateway.transit}</Fact>}
             <Fact k="用户">{s.user}</Fact>
             <Fact k="时区">{s.tz || "未设置"}</Fact>
@@ -511,7 +526,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
                 <Hop label="网关" name={s.gateway} sub={gatewayText} />
                 {gateway?.transit && <>{arrow}<Hop label="中转" name={gateway.transit} /></>}
                 {arrow}
-                <Hop label="落地" name={s.landing} sub={landing ? `${landing.type} · ${landing.server}:${landing.port}` : "已不存在"} />
+                <Hop label={exitKind(landing)} name={exitName(s, landing)} sub={landing ? `${landing.type} · ${landing.server}:${landing.port}` : "已不存在"} />
                 {wired && s.exit_ip && <>{arrow}<Hop label="出口" name={s.exit_ip} sub={s.exit_where} /></>}
               </div>
               <div className="kv-grid">
@@ -520,7 +535,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
                   <strong className="flex flex-wrap items-center gap-1.5">
                     {gatewayText}
                     {gateway && !gateway.transit && <Tag title="不经中转，直接连接出口节点">不经中转</Tag>}
-                    {landing?.direct && <Tag tone="warn" title="直接使用订阅中的节点作为出口：出口地址为多人共用；节点已固定，不会自动更换">直出</Tag>}
+                    {landing?.direct && <Tag tone="warn" title={SUB_EXIT_HINT}>订阅节点</Tag>}
                     {gateway && gatewayUp && !gateway.config_current && <Tag tone="warn" title="节点或槽位的设置有改动，重新启动槽位后生效">配置待更新</Tag>}
                   </strong>
                 </div>
@@ -650,39 +665,31 @@ function Op({ title, hint, children }: { title: string; hint: string; children: 
 
 const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, tmux_bridge: false });
 
-function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; state: State; onClose: () => void; onCreated: (id: string, warnings: string[]) => void }) {
-  const landings = state.nodes.filter((n) => n.role === "landing");
+function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[]) => void }) {
   const [slot, setSlot] = useState<SlotInput>(emptySlot);
   const [mounts, setMounts] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [wasOpen, setWasOpen] = useState(false);
-  // 出口的两种来源：自己的落地，或者直接用订阅里的一个节点（直出）。
-  const [direct, setDirect] = useState(false);
-  const [pick, setPick] = useState<SubPick>({ sub: "", name: "" });
+  const [exit, setExit] = useState<ExitChoice>(() => initialChoice(state));
 
-  // 每次打开时重置表单，并预选第一个网关和落地。
+  // 每次打开时重置表单，并预选第一个落地与线路。
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setSlot({ ...emptySlot(), gateway: state.gateways[0]?.id ?? "", landing: landings[0]?.id ?? "" });
+      setSlot(emptySlot());
       setMounts("");
       setError("");
-      setDirect(landings.length === 0 && state.subs.length > 0);
-      setPick({ sub: state.subs[0]?.id ?? "", name: "" });
+      setExit(initialChoice(state));
     }
   }
-
-  const gateway = state.gateways.find((g) => g.id === slot.gateway);
-  const sharing = state.slots.filter((s) => s.landing === slot.landing).length;
-  const ready = direct ? !!pick.sub && !!pick.name : !!slot.gateway && !!slot.landing;
 
   const save = async () => {
     setSaving(true);
     setError("");
     try {
-      const base = { ...slot, id: slot.id.trim(), mounts: mounts.split("\n").map((m) => m.trim()).filter(Boolean) };
-      const r = await api.addSlot(direct ? { ...base, gateway: "", landing: "", direct_sub: pick.sub, direct_name: pick.name } : base);
+      const base = { ...slot, id: slot.id.trim(), mounts: mounts.split("\n").map((m) => m.trim()).filter(Boolean), gateway: exit.gateway };
+      const r = await api.addSlot(exit.source === "sub" ? { ...base, landing: "", exit_sub: exit.pick.sub, exit_name: exit.pick.name } : { ...base, landing: exit.landing });
       onCreated(slot.id.trim(), r.data.warnings);
     } catch (e) {
       setError(errorText(e));
@@ -704,7 +711,7 @@ function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; sta
       footer={
         <>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button type="submit" disabled={saving || !slot.id.trim() || !ready}>{saving ? "创建中…" : "创建"}</Button>
+          <Button type="submit" disabled={saving || !slot.id.trim() || !choiceReady(exit)}>{saving ? "创建中…" : "创建"}</Button>
         </>
       }
     >
@@ -717,40 +724,12 @@ function AddSlotDialog({ open, state, onClose, onCreated }: { open: boolean; sta
             <Field label="备注">
               <Input aria-label="槽位备注" value={slot.note} maxLength={NOTE_MAX} placeholder={NOTE_PLACEHOLDER} onChange={(e) => setSlot({ ...slot, note: e.target.value })} />
             </Field>
-            <Field label="出口" wide>
-              <Select
-                aria-label="出口的来源"
-                value={direct ? "direct" : "landing"}
-                onChange={(e) => setDirect(e.target.value === "direct")}
-              >
-                <option value="landing">使用自己的落地（固定的出口地址）</option>
-                <option value="direct">直出：直接使用订阅中的节点作为出口</option>
-              </Select>
-            </Field>
-            {!direct && (
-              <>
-                <Field label="网关" hint={gateway?.transit ? "流量经中转到达落地，由落地出站；落地无法连接时槽位无网络，不会改由中转出站。" : undefined}>
-                  <Select aria-label="网关" value={slot.gateway} disabled={!state.gateways.length} onChange={(e) => setSlot({ ...slot, gateway: e.target.value })}>
-                    {!state.gateways.length && <option value="">暂无网关，请先在“节点与网关”页新建</option>}
-                    {state.gateways.map((g) => <option key={g.id} value={g.id}>{g.id}（{g.transit ? `中转 ${g.transit}` : "不经中转"}，已有 {g.slots.length} 个槽位）</option>)}
-                  </Select>
-                </Field>
-                <Field label="落地" warn={sharing > 0 ? `该落地已绑定 ${sharing} 个槽位，它们的出口地址相同；同一落地最多同时为 ${state.landing_limit} 个槽位接线。` : undefined}>
-                  <Select aria-label="落地" value={slot.landing} disabled={!landings.length} onChange={(e) => setSlot({ ...slot, landing: e.target.value })}>
-                    {!landings.length && <option value="">暂无落地节点，请先在“节点与网关”页添加</option>}
-                    {landings.map((n) => <option key={n.id} value={n.id}>{n.id}（{n.type}，{n.server}:{n.port}）</option>)}
-                  </Select>
-                </Field>
-              </>
-            )}
-            {direct && (
-              <>
-                <SubNodePicker subs={state.subs} active={open && direct} value={pick} onChange={setPick} nodeLabel="作为出口的节点" />
-                <div className="callout callout-warning field-span-2">
-                  <span>出口即该节点，出口地址为多人共用。节点固定后，其不可用时槽位无网络，不会自动更换节点（否则出口可能切换到其他国家）；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建。</span>
-                </div>
-              </>
-            )}
+          </FormGrid>
+        </FormSection>
+
+        <FormSection title="出口">
+          <FormGrid>
+            <ExitPicker state={state} active={open} value={exit} onChange={setExit} refresh={refresh} />
           </FormGrid>
         </FormSection>
 

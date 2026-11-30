@@ -2,11 +2,11 @@
 // 数据是第三方接口对这个 IP 的看法，各家经常不一致，所以标记写成“命中的家数 / 给出判断的家数”。
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import type React from "react";
-import { Flag } from "@/components/Flag";
+import { Flag, regionName } from "@/components/Flag";
 import { Tag } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { ExitReport } from "@/lib/api";
+import type { ExitProbe, ExitReport } from "@/lib/api";
 import { cn, relativeTime } from "@/lib/utils";
 
 type Tone = "ok" | "warn" | "danger";
@@ -161,5 +161,43 @@ export function ExitCard({ report: r, currentIP, busy, onRefresh, disabledWhy, e
 
       <p className="field-hint mt-auto truncate" title={r.checked_at}>来源 {r.sources.join("、")}{r.timezone ? ` · ${r.timezone}` : ""}</p>
     </Card>
+  );
+}
+
+/**
+ * 出口评估的一行摘要，用于选择出口时：所在地、出口 IP、类型与不利标记。
+ * probe 是只探测到出口、第三方未应答时的结果（出口预评估）。
+ */
+export function ExitBrief({ report: r, probe, busy, onEvaluate, emptyText }: { report?: ExitReport; probe?: ExitProbe; busy?: boolean; onEvaluate: () => void; emptyText: string }) {
+  const kind = r && kindOf(r);
+  const country = r?.country_code || probe?.country;
+  const ip = r?.ip || probe?.ip;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[13px]">
+      {ip ? (
+        <>
+          <span className="flex items-center gap-1.5">
+            <Flag code={country} className="h-[13px]" />
+            {r?.country || (country ? regionName(country) : "所在地未知")}
+          </span>
+          <span className="mono">{ip}</span>
+          {kind && <Tag tone={kind.tone}>{kind.text}</Tag>}
+          {r && r.flags.length === 0 && <Tag tone="ok">无不利标记</Tag>}
+          {r?.flags.map((f) => (
+            <Tag key={f.name} tone={f.by.length === f.of ? "danger" : "warn"} title={`${f.by.join("、")} 标记为${f.name}；共 ${f.of} 个数据源给出判断`}>
+              {f.name} {f.by.length}/{f.of}
+            </Tag>
+          ))}
+          {r?.trust_score !== undefined && <span className="text-fg-2">信任分 {r.trust_score}</span>}
+          <span className="text-muted">{r ? `${relativeTime(r.checked_at)}检测` : "未获取到第三方评估"}</span>
+        </>
+      ) : (
+        <span className="text-muted">{emptyText}</span>
+      )}
+      <Button variant="outline" size="sm" className="ml-auto" onClick={onEvaluate} disabled={busy} title="查询请求经该出口发出，第三方看到的来源即该出口">
+        {busy ? <Loader2 className="spin" /> : <RefreshCw />}
+        {busy ? "评估中…" : ip ? "重新检测" : "评估出口"}
+      </Button>
+    </div>
   );
 }
