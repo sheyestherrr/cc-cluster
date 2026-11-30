@@ -1208,6 +1208,26 @@ func TestEndToEnd(t *testing.T) {
 		if engine.ViaTestedAt(s, la).IsZero() || s.Proxies[2].Speed == nil || s.Proxies[2].Speed.BPS != self {
 			t.Errorf("经落地的结果应另行保存，不覆盖节点自身的速度: %+v %+v", s.Via, s.Proxies[2])
 		}
+
+		// 已添加的中转经落地测试：按网关 main 的出口网络与连通性地址，域名形式的中转按已解析的地址连接；结果保存在中转节点上。
+		// 此时只剩中转 transit（transit2 已在“候选中转”一组中删除）。
+		lines, err := e.eng.TransitTest(e.ctx, engine.TransitTestOptions{Landing: "la", Gateway: "main", Speed: true, SpeedURL: speedURL})
+		must(t, err)
+		if len(lines) != 1 || lines[0].Name != "transit" {
+			t.Fatalf("应列出中转 transit: %+v", lines)
+		}
+		if d := lines[0]; d.DelayMS <= 0 || d.Speed == nil || d.Speed.BPS <= 0 || !d.Recommended {
+			t.Errorf("中转经落地应可用、测得速度并标为推荐: %+v", d)
+		}
+		if n, err := e.st.Node("transit"); err != nil || n.Via["la"].DelayMS <= 0 || n.Via["la"].Speed == nil {
+			t.Errorf("结果应保存在中转节点上: %+v %v", n.Via, err)
+		}
+		if saved, err := e.eng.TransitLines("la"); err != nil || len(saved) != 1 || saved[0].DelayMS != lines[0].DelayMS {
+			t.Errorf("读取已保存的结果应与测试结果相同: %+v %v", saved, err)
+		}
+		if other, err := e.eng.TransitLines("lb"); err != nil || other[0].DelayMS != 0 {
+			t.Errorf("未经测试的落地应显示为未测试: %+v %v", other, err)
+		}
 		// 测速用的一次性容器不能留下：里面有节点凭据。
 		left, err := e.dk.ContainerList(e.ctx, map[string]string{"cc-cluster.cluster": cluster, "cc-cluster.role": "helper"})
 		must(t, err)

@@ -97,6 +97,19 @@ type Node struct {
 	TZFallback bool `json:"tz_fallback,omitempty"`
 	// ExitReport 是第三方对这个落地出口 IP 的评估，只用于展示，不参与任何判断。
 	ExitReport *ExitReport `json:"exit_report,omitempty"`
+	// Via 是该中转经各落地测试整条线路的结果，按落地名称；只用于中转。
+	Via map[string]NodeLine `json:"via,omitempty"`
+}
+
+// NodeLine 是一个中转经某个落地测试整条线路（中转 → 落地 → 测试地址）的结果。
+// 测试时落地与中转的片段指纹记在其中，任一方的配置变更后结果作废。
+type NodeLine struct {
+	LandingHash string `json:"landing_hash"`
+	ProxyHash   string `json:"proxy_hash"`
+	// DelayMS 的含义与订阅节点的相同：0 表示未测试，DelayFailed 表示不可用。
+	DelayMS int        `json:"delay_ms"`
+	Speed   *LineSpeed `json:"speed,omitempty"`
+	At      time.Time  `json:"at"`
 }
 
 // ExitReport 是第三方对一个出口 IP 的评估：所在地、所属网络，以及各家数据是否把它
