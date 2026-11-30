@@ -85,7 +85,12 @@ export function ExitPicker({ state, active, value, onChange, slotId, refresh }: 
   return (
     <>
       <Field label="出口来源" wide>
-        <Select aria-label="出口来源" value={value.source} onChange={(e) => set({ source: e.target.value as ExitSource })}>
+        {/* 改为落地且尚未选定时选中第一个：否则下拉框显示第一项，取值却为空。 */}
+        <Select aria-label="出口来源" value={value.source} onChange={(e) => {
+          const source = e.target.value as ExitSource;
+          const keep = landings.some((n) => n.id === value.landing);
+          set(source === "landing" && !keep ? { source, landing: landings[0]?.id ?? "" } : { source });
+        }}>
           <option value="landing">已添加的落地</option>
           <option value="sub">订阅中的节点（出口地址为多人共用）</option>
         </Select>
