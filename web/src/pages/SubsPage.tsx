@@ -48,15 +48,19 @@ function skippedText(n?: number): string {
 /** 刷新或修改来源之后的提示。 */
 function refreshText(id: string, d: RefreshResult): string {
   const parts = [`订阅 ${id} 共 ${d.Total} 个节点${skippedText(d.Skipped)}`];
-  if (d.Updated?.length) parts.push(`已更新节点 ${d.Updated.join("、")}（重新启动网关或槽位后生效）`);
+  if (d.Updated?.length) parts.push(`已更新节点 ${d.Updated.join("、")}`);
   if (d.Renamed?.length) parts.push(`${d.Renamed.join("、")} 在订阅中已改名，已同步更新`);
   return parts.join("；");
 }
 
-/** 刷新后订阅中已找不到的节点：需要使用者处理，留在页面上，不放进短暂的提示条。 */
-function missingNotice(id: string, d: RefreshResult): Notice | null {
-  if (!d.Missing?.length) return null;
-  return { tone: "warning", text: `订阅 ${id} 中已无 ${d.Missing.join("、")} 对应的节点。这些节点保持不变，不再随订阅更新；如已失效，请在“节点与网关”页更换或删除。` };
+/**
+ * 刷新后需要使用者处理的事：订阅中已找不到的节点，以及使用中的节点更新后对槽位的处理结果（撤线、重新核对）。
+ * 留在页面上，不放进短暂的提示条。
+ */
+function refreshNotice(id: string, d: RefreshResult): Notice | null {
+  const lines = [...(d.notices ?? [])];
+  if (d.Missing?.length) lines.unshift(`订阅 ${id} 中已无 ${d.Missing.join("、")} 对应的节点。这些节点保持不变，不再随订阅更新；如已失效，请在“节点与网关”页更换或删除。`);
+  return lines.length ? { tone: "warning", text: lines.join("\n") } : null;
 }
 
 interface SubActions {
@@ -101,11 +105,11 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
 
   const actions = (s: Sub): SubActions => ({
     reload: () => {
-      let missing: Notice | null = null;
+      let notice: Notice | null = null;
       void run(s.id, s.local ? "解析中…" : "刷新中…", () => api.refreshSub(s.id), (r) => {
-        missing = missingNotice(s.id, r.data);
+        notice = refreshNotice(s.id, r.data);
         return refreshText(s.id, r.data);
-      }).then(() => missing && setNotice(missing));
+      }).then(() => notice && setNotice(notice));
     },
     edit: () => setEditing({ mode: "edit", sub: s }),
     note: () => setNoting({ kind: "subs", what: "订阅", id: s.id, note: s.note }),
@@ -397,7 +401,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
             )}
             {/* 生效条件写在页面上：开着自动刷新却没有刷新时，原因多半在这里。 */}
             {!s.local && !!s.every_min && (
-              <p className="field-hint basis-full text-right">自动刷新仅在 cc-cluster web 或 cc-cluster watch 运行期间执行；已添加的节点随订阅更新，重新启动网关或槽位后生效。</p>
+              <p className="field-hint basis-full text-right">自动刷新仅在 cc-cluster web 或 cc-cluster watch 运行期间执行；已添加的节点随订阅更新，使用中的节点更新后，相关槽位重新核对出口。</p>
             )}
           </div>
         </div>
@@ -736,7 +740,7 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
       const source = kind === "url" ? { url: url.trim() } : { content };
       if (sub) {
         const r = await api.setSubSource(sub.id, kind === "content" && canAppend && append ? { content, append: true } : source);
-        onDone(sub.id, refreshText(sub.id, r.data), missingNotice(sub.id, r.data));
+        onDone(sub.id, refreshText(sub.id, r.data), refreshNotice(sub.id, r.data));
       } else {
         const r = await api.addSub(id.trim(), source, note.trim());
         onDone(r.data.id, `已添加订阅 ${r.data.id}：${r.data.count} 个节点${skippedText(r.data.skipped)}。`);

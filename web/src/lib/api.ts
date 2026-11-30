@@ -220,6 +220,8 @@ export interface RefreshResult {
   Updated: string[] | null;
   Renamed: string[] | null;
   Missing: string[] | null;
+  /** 已更新的节点正在使用时的处理结果：撤线、重新应用网关、重新核对。 */
+  notices: string[];
 }
 
 export interface State {
@@ -450,6 +452,26 @@ export interface NodeInput {
   password?: string;
 }
 
+/**
+ * 对已有节点的修改：只给出要改的项。新的连接最多一种来源（sub 与 name、link、fragment，或手动填写的几项）；
+ * 手动填写时只替换给出的项，用户名或密码为空串表示去掉。skip_check 跳过“中转能连通各落地”的验证。
+ */
+export interface NodeEdit {
+  role?: Role;
+  tz?: string;
+  expect_exit_ip?: string;
+  skip_check?: boolean;
+  sub?: string;
+  name?: string;
+  link?: string;
+  fragment?: string;
+  type?: string;
+  server?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+}
+
 export interface SlotInput {
   id: string;
   note?: string;
@@ -511,6 +533,8 @@ export const api = {
   removeSub: (sub: string) => del(`subs/${id(sub)}`),
 
   addNode: (node: NodeInput) => post("nodes", node),
+  /** 修改节点：只给出要改的项；返回需要提醒的事项（含使用中节点的撤线与重新核对结果）。 */
+  setNode: (node: string, edit: NodeEdit) => post<{ warnings: string[] }>(`nodes/${id(node)}/config`, edit),
   resolveNode: (node: string) => post<{ connect_ipv4: string }>(`nodes/${id(node)}/resolve`),
   nodeReport: (node: string) => post<ExitReport>(`nodes/${id(node)}/report`),
   /** 已添加的中转经落地测试整条线路的已保存结果，按综合推荐排序；name 是节点名称。 */

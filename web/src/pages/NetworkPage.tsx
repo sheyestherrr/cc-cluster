@@ -1,10 +1,11 @@
 // 节点与网关：一格一张卡片，点开是这个对象的详情页（落地带出口评估）。
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
-import { Download, Gauge, Globe2, Loader2, Pencil, Play, Plus, Power, RefreshCw, Rss, Router, Trash2, Waypoints } from "lucide-react";
+import { Download, Gauge, Globe2, Loader2, Pencil, Play, Plus, Power, RefreshCw, Rss, Router, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { ActionNotice, useActions } from "@/components/Actions";
 import { AddNodeDialog, useResetOnOpen } from "@/components/AddNodeDialog";
+import { EditNodeDialog } from "@/components/EditNodeDialog";
 import { ExitCard } from "@/components/ExitCard";
 import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
@@ -50,9 +51,10 @@ function KV({ k, children, mono }: { k: string; children: React.ReactNode; mono?
 
 export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }: Props) {
   const toast = useToast();
-  const { busy, run, confirm } = useActions();
+  const { busy, run, confirm, setNotice } = useActions();
   const [dialog, setDialog] = useState<"gateway" | "node" | null>(null);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
+  const [editing, setEditing] = useState<NodeInfo | null>(null);
   const opened = useRef(open);
   opened.current = open;
 
@@ -93,6 +95,7 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
     },
   });
   const nodeActions = (n: NodeInfo): NodeActions => ({
+    edit: () => setEditing(n),
     resolve: () => run(`node:${n.id}`, "解析中…", () => api.resolveNode(n.id), (r) => `${n.id} 的首跳地址：${r.data.connect_ipv4}`),
     report: () => run(`node:${n.id}`, "检测中…", () => api.nodeReport(n.id), `已更新 ${n.id} 的出口评估`),
     note: () => setNoting({ kind: "nodes", what: "节点", id: n.id, note: n.note }),
@@ -117,6 +120,20 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
     <>
       {state && <AddGatewayDialog open={dialog === "gateway"} state={state} refresh={refresh} onClose={() => setDialog(null)} onCreated={(id) => created(`已创建网关 ${id}，启动绑定它的槽位时自动启动。`)} />}
       {state && <AddNodeDialog open={dialog === "node"} state={state} onClose={() => setDialog(null)} onCreated={(id) => created(`已添加节点 ${id}。`)} />}
+      {state && (
+        <EditNodeDialog
+          node={editing}
+          state={state}
+          onClose={() => setEditing(null)}
+          onSaved={async (n, warnings) => {
+            setEditing(null);
+            await refresh();
+            // 撤线、重新核对的结果需要读完并处理，留在页面上，不放进短暂的提示条。
+            if (warnings.length) setNotice({ tone: "warning", text: warnings.join("\n") });
+            else toast(`已修改节点 ${n.id}。`);
+          }}
+        />
+      )}
       <NoteDialog
         target={noting}
         onClose={() => setNoting(null)}
@@ -210,7 +227,7 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
 }
 
 type GatewayActions = { up: () => void; down: () => void; note: () => void; remove: () => void };
-type NodeActions = { resolve: () => void; report: () => void; note: () => void; remove: () => void };
+type NodeActions = { edit: () => void; resolve: () => void; report: () => void; note: () => void; remove: () => void };
 
 function gatewayMenu(_g: Gateway, a: GatewayActions): (MenuEntry | "sep")[] {
   return [
@@ -223,6 +240,7 @@ function gatewayMenu(_g: Gateway, a: GatewayActions): (MenuEntry | "sep")[] {
 
 function nodeMenu(n: NodeInfo, a: NodeActions): (MenuEntry | "sep")[] {
   return [
+    { label: "修改…", icon: SlidersHorizontal, onSelect: a.edit },
     { label: "重新解析首跳地址", icon: RefreshCw, onSelect: a.resolve, disabled: !n.connect_auto },
     { label: "备注…", icon: Pencil, onSelect: a.note },
     "sep",
