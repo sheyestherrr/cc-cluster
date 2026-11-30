@@ -60,7 +60,7 @@ cc-cluster sub set air --url-file ./new.url     # 更换地址；已添加的节
 - 内容可以是 Clash（Mihomo）配置，也可以是每行一个的分享链接或其 base64 编码：`ss://`、`vmess://`、`vless://`、`trojan://`、`hysteria2://`、`socks5://`、`http(s)://`。无法识别的行将跳过，并给出行数；暂不支持 sing-box 的 JSON 配置。
 - 订阅地址与本地订阅的内容只保存在数据目录中（权限 0600），保存后不再显示，也不写入操作记录。
 - 自动刷新在 `cc-cluster web` 或 `cc-cluster watch` 运行期间进行，随持续检测的周期执行；间隔最短 10 分钟。刷新失败时节点保持不变，原因显示在 `sub list` 的状态一栏。
-- 订阅中的节点仅名称变更而配置未变时，取自该节点的节点随之改名；配置有变更的节点在重新启动网关或槽位后生效。
+- 订阅中的节点仅名称变更而配置未变时，取自该节点的节点随之改名；配置有变更的节点随之更新，正在使用时的处理与[修改节点](#修改节点)相同。
 
 ### 测试延迟与速度
 
@@ -138,6 +138,21 @@ cc-cluster gateway set-transit main sg hk                  # 在线更换：第�
 
 `set-transit` 先验证每个中转均可连通该网关各槽位的落地，无法连通时不更换（`--skip-check` 跳过验证）。
 
+### 修改节点
+
+```sh
+cc-cluster node set home-jp --password-file ./new-pw.txt          # 落地换密码：只改这一项，其余沿用
+cc-cluster node set home-jp --server 198.51.100.21 --expect-exit-ip 198.51.100.21
+cc-cluster node set hk --sub air --name "节点名"                   # 改为订阅中的另一个节点
+cc-cluster node set home-jp --tz Asia/Tokyo
+```
+
+- 可修改连接、首跳地址（`--connect-ipv4`）、时区、语言与预期出口。连接可整体替换（`--sub` 与 `--name`、`--file`），也可只改 `--type`、`--server`、`--port`、`--username`、`--password-file` 中给出的项。名称不能修改，备注用 `node note` 修改；角色只在节点未被使用时可以修改。
+- 落地的连接改变时，使用它的槽位先撤线再保存；之后已就绪的槽位重新接线并核对出口，出口与之前相同则恢复，不同则保持撤线，确认使用新的出口后执行 `slot up`。
+- 中转的连接改变时，先验证它可连通各网关上槽位的落地，无法连通时不修改（`--skip-check` 跳过验证）；保存后运行中的网关重新应用配置，已就绪的槽位重新核对出口。
+- 只改时区、语言或预期出口时，使用该落地的槽位在 `slot up` 后生效；提示 worker 与当前配置不一致时加 `--recreate`。
+- 取自订阅的节点改用 `--file` 或手动填写的连接后，不再随订阅刷新。槽位专用的出口节点 `<槽位>-exit` 的连接与角色随槽位的出口设置，用 `slot set <槽位> --sub 订阅:节点名` 更换。
+
 ## 出口的两种来源
 
 槽位的出口是已添加的落地（`--landing`），或订阅中的一个节点（`--sub 订阅:节点名`）；线路由网关决定（`--gateway`，未指定时不经中转）。两者可以任意组合，规则不同，目的均为避免出口自行变更：
@@ -167,7 +182,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | --- | --- |
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
 | `sub add\|list\|nodes\|note\|set\|test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`set` 修改来源与自动刷新，`report` 评估节点的出口 |
-| `node add\|list\|note\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
+| `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
