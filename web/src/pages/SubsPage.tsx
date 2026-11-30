@@ -234,7 +234,7 @@ type Sort = "recommend" | "delay" | "name";
 
 /** 测试速度的个数（未指定节点时：延迟最低的前几个）与每个节点的下载上限，与后端一致。 */
 const SPEED_TOP = 5;
-const SPEED_LIMIT = "每个节点最多下载 50 MB、最长 10 秒";
+export const SPEED_LIMIT = "每个节点最多下载 50 MB、最长 10 秒";
 /** 超过这个时间的速度结果标为“结果较旧”。 */
 const STALE_MS = 24 * 3600_000;
 
@@ -537,8 +537,10 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   );
 }
 
+// 以下的单元格、对话框与工具函数也用于节点池（PoolPage）。
+
 /** 订阅中一个节点的出口预评估：探测到的出口，与第三方评估（复用出口评估卡片）。 */
-function ExitDialog({ open, busy, onEvaluate, onClose }: { open: { name: string; ev?: ExitEvaluation | null; error?: string } | null; busy: boolean; onEvaluate: (name: string) => void; onClose: () => void }) {
+export function ExitDialog({ open, busy, onEvaluate, onClose }: { open: { name: string; ev?: ExitEvaluation | null; error?: string } | null; busy: boolean; onEvaluate: (name: string) => void; onClose: () => void }) {
   const ev = open?.ev;
   const p = ev?.probe;
   const empty = busy ? "评估中…" : ev === undefined ? "加载中…" : ev?.report_error ? `未获取到第三方评估：${ev.report_error}` : "尚未评估该节点的出口。";
@@ -574,13 +576,13 @@ function ExitDialog({ open, busy, onEvaluate, onClose }: { open: { name: string;
 }
 
 /** 节点最近取得的出口：测试延迟时取得的与出口预评估中较新的一个。 */
-function latestExit(d: Delay): ExitProbe | undefined {
+export function latestExit(d: Delay): ExitProbe | undefined {
   if (!d.last_exit || (d.exit && d.exit.at > d.last_exit.at)) return d.exit;
   return d.last_exit;
 }
 
 /** 节点所在的国家或地区：取得过出口的按出口，否则按名称识别。 */
-function regionOf(d: Delay): string {
+export function regionOf(d: Delay): string {
   return latestExit(d)?.country || d.region || "";
 }
 
@@ -590,7 +592,7 @@ function exitTitle(d: Delay, x: ExitProbe): string {
 }
 
 /** “地区”一栏：取得过出口的按出口所在地，否则按名称识别。 */
-function RegionCell({ d }: { d: Delay }) {
+export function RegionCell({ d }: { d: Delay }) {
   const x = latestExit(d);
   if (x?.country) {
     return (
@@ -614,31 +616,36 @@ function RegionCell({ d }: { d: Delay }) {
 }
 
 /** “出口 IP”一栏：测试延迟或评估出口时取得的出口；服务器地址不一定是出口，放在提示中。 */
-function ExitIPCell({ d }: { d: Delay }) {
+export function ExitIPCell({ d }: { d: Delay }) {
   const x = latestExit(d);
   const title = [x ? exitTitle(d, x) : "测试延迟后显示", `服务器 ${d.server}`].join("\n");
   return <td className="mono cell-sub break-all" title={title}>{x ? x.ip : <span className="text-faint">—</span>}</td>;
 }
 
 /** 统计各个取值出现的次数，按次数从多到少排。 */
-function tally(values: string[]): [string, number][] {
+export function tally(values: string[]): [string, number][] {
   const count = new Map<string, number>();
   for (const v of values) count.set(v, (count.get(v) ?? 0) + 1);
   return [...count.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
 /** “按延迟”的排序键：可用的按延迟，其后是未测试的、不可用的。 */
-function delayKey(d: Delay) {
+export function delayKey(d: Delay) {
   return d.delay_ms > 0 ? d.delay_ms : d.delay_ms === 0 ? 1e9 : 2e9;
 }
 
-function delayLabel(d: Delay) {
-  if (d.delay_ms > 0) return <span className="font-semibold text-ok">{d.delay_ms} ms</span>;
-  if (d.delay_ms < 0) return <span className="text-danger">不可用</span>;
+/** 延迟；提示中是测试时间，不可用时还有原因与连续失败的次数。 */
+export function delayLabel(d: Delay) {
+  const when = d.tested_at ? `${clockTime(d.tested_at)} 测试` : "";
+  if (d.delay_ms > 0) return <span className="font-semibold text-ok" title={when || undefined}>{d.delay_ms} ms</span>;
+  if (d.delay_ms < 0) {
+    const title = [when, d.delay_error && `原因：${d.delay_error}`, (d.fails ?? 0) > 1 && `连续 ${d.fails} 次不可用`].filter(Boolean).join("\n");
+    return <span className="text-danger" title={title || undefined}>不可用</span>;
+  }
   return <span className="text-muted">未测试</span>;
 }
 
-function speedLabel(d: Delay) {
+export function speedLabel(d: Delay) {
   const sp = d.speed;
   if (!sp) return <span className="text-muted">未测试</span>;
   const title = `${clockTime(sp.at)} 测试 · ${sp.url}${sp.error ? `\n${sp.error}` : ""}`;
@@ -652,7 +659,7 @@ function speedLabel(d: Delay) {
 }
 
 /** 把订阅里的一个节点登记为中转或落地。 */
-function RegisterDialog({ sub, node, onClose, onDone }: { sub: string; node: Delay | null; onClose: () => void; onDone: () => Promise<void> }) {
+export function RegisterDialog({ sub, node, onClose, onDone }: { sub: string; node: Delay | null; onClose: () => void; onDone: () => Promise<void> }) {
   const toast = useToast();
   const [form, setForm] = useState<{ id: string; note: string; role: Role; tz: string }>({ id: "", note: "", role: "transit", tz: "" });
   const [saving, setSaving] = useState(false);

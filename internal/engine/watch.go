@@ -190,7 +190,7 @@ func (e *Engine) holdIfUnchanged(ctx context.Context, id, expect, reason string)
 	return e.disconnect(ctx, slot, false)
 }
 
-// Watch 每隔 interval 检测一遍，直到 ctx 结束；每一轮之后顺带刷新到了时间的远程订阅。
+// Watch 每隔 interval 检测一遍，直到 ctx 结束；每一轮之后顺带刷新到了时间的远程订阅，并定期测试订阅节点（每轮至多一个订阅）。
 // open 每一轮新开一个 Engine（数据目录与 Docker 连接），
 // 用完由调用方回收；这样长时间运行时不握着旧的状态。第一轮在启动后稍等片刻就做。
 func Watch(ctx context.Context, interval time.Duration, open func(context.Context) (*Engine, error)) {
@@ -201,6 +201,8 @@ func Watch(ctx context.Context, interval time.Duration, open func(context.Contex
 	if wait > interval {
 		wait = interval
 	}
+	// 定期测试各订阅上次尝试的时间，见 TestDueSub。
+	tried := map[string]time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -228,6 +230,11 @@ func Watch(ctx context.Context, interval time.Duration, open func(context.Contex
 			rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			eng.RefreshDueSubs(rctx)
+		})
+		guard("订阅节点的定期测试", func() {
+			rctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+			defer cancel()
+			_, _ = eng.TestDueSub(rctx, tried)
 		})
 	}
 }

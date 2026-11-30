@@ -394,7 +394,7 @@ func (a *app) cmdWatch(ctx context.Context, args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	fmt.Fprintf(a.out, "每 %s 检测一次已就绪槽位的连通性与出口；出口变更时为该槽位断网并保持。运行期间同时记录各槽位的流量与连接。按 Ctrl-C 停止。\n", *interval)
+	fmt.Fprintf(a.out, "每 %s 检测一次已就绪槽位的连通性与出口；出口变更时为该槽位断网并保持。运行期间同时记录各槽位的流量与连接，并按设置自动刷新订阅、定期测试订阅节点。按 Ctrl-C 停止。\n", *interval)
 	open := func(ctx context.Context) (*engine.Engine, error) {
 		eng, _, err := a.open(ctx, true)
 		return eng, err

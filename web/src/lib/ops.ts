@@ -35,6 +35,7 @@ const names: Record<string, string> = {
   "notify.test": "发送测试消息",
   "notify.send": "发送通知",
   "cluster.exit-report": "设置出口评估",
+  "cluster.sub-test": "设置定期测试",
   "cluster.images": "更换镜像",
   watch: "持续检测",
 };

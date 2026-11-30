@@ -64,6 +64,9 @@ type Cluster struct {
 	// NoExitReport 关掉启动槽位时顺带进行的出口评估查询（它经该槽的链路访问第三方接口）。
 	// 手动的重新查询不受影响。
 	NoExitReport bool `json:"no_exit_report,omitempty"`
+	// SubTestEveryMin 是定期测试订阅节点的间隔（分钟）：为空时用默认值，0 表示关闭。
+	// 定期测试随持续检测进行（cc-cluster web 运行期间，或 cc-cluster watch）。
+	SubTestEveryMin *int `json:"sub_test_every_min,omitempty"`
 }
 
 // Node 是一个代理节点：Mihomo 原生 proxy 片段加上角色。
@@ -213,6 +216,11 @@ type SubProxy struct {
 	Exit *ExitProbe `json:"exit,omitempty"`
 	// LastExit 是最近一次测试延迟时经该节点取得的出口（IP 与国家，没有时区等）；没取到过时为空。
 	LastExit *ExitProbe `json:"last_exit,omitempty"`
+	// TestedAt 是最近一次测得该节点延迟的时间（测试全部节点、只测该节点或测试速度时）；没测过时为零值。
+	TestedAt time.Time `json:"tested_at"`
+	// Fails 是连续不可用的次数，DelayError 是最近一次不可用的原因（超时、连接失败）；可用时两者清零。
+	Fails      int    `json:"fails,omitempty"`
+	DelayError string `json:"delay_error,omitempty"`
 }
 
 // ExitProbe 是经一个节点探测到的出口：出口 IP 与探测地址给出的时区、国家和运营商。

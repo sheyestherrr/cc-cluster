@@ -1232,6 +1232,26 @@ func TestEndToEnd(t *testing.T) {
 		if s, err := e.st.Sub("s"); err != nil || s.TestedAt.IsZero() || s.Proxies[2].DelayMS <= 0 || s.Proxies[1].DelayMS != model.DelayFailed || s.Proxies[2].LastExit == nil {
 			t.Errorf("测速结果与出口应记在订阅上: %+v %v", s.Proxies, err)
 		}
+		if d := byName["不通的节点"]; d.Fails != 1 || d.DelayError == "" || d.TestedAt.IsZero() {
+			t.Errorf("不可用的节点应记下测试时间、连续不可用的次数与原因: %+v", d)
+		}
+		// 只测指定的节点：只更新这些节点，订阅的测试时间不变。
+		before, _ := e.st.Sub("s")
+		_, err = e.eng.SubTest(e.ctx, "s", engine.DelayOptions{
+			URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress, Names: []string{"不通的节点"},
+		})
+		must(t, err)
+		if s, _ := e.st.Sub("s"); !s.TestedAt.Equal(before.TestedAt) || !s.Proxies[2].TestedAt.Equal(before.Proxies[2].TestedAt) || s.Proxies[1].Fails != 2 {
+			t.Errorf("只测指定的节点时应只更新这些节点: %+v", s.Proxies)
+		}
+		// 定期测试的做法：最近取得过出口的节点不再取（这次的探测地址答的是另一个地址，取了就会变）。
+		_, err = e.eng.SubTest(e.ctx, "s", engine.DelayOptions{
+			URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress, ExitURL: "http://" + ipTarget + "/json6", KeepExitFor: time.Hour,
+		})
+		must(t, err)
+		if s, _ := e.st.Sub("s"); s.Proxies[2].LastExit == nil || s.Proxies[2].LastExit.IP != ipTransitRemote {
+			t.Errorf("一小时内取得过出口的节点不应再取: %+v", s.Proxies[2].LastExit)
+		}
 		// 接上落地测整条链路：落地连得上的测通，连不上的全部不通。
 		chain, err := e.eng.SubTest(e.ctx, "s", engine.DelayOptions{
 			URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress, Landing: "la",
@@ -1275,7 +1295,9 @@ func TestEndToEnd(t *testing.T) {
 
 		// 经落地、只测指定的节点；测速地址拒绝访问时记下原因，线路仍算可用。结果按落地保存，不覆盖节点自身的结果。
 		base.Landing = "la"
-		got, err = e.eng.SubSpeedTest(e.ctx, "s", engine.SpeedOptions{DelayOptions: base, Names: []string{"能用的节点"}, SpeedURL: "http://" + ipTarget + "/forbidden"})
+		named := base
+		named.Names = []string{"能用的节点"}
+		got, err = e.eng.SubSpeedTest(e.ctx, "s", engine.SpeedOptions{DelayOptions: named, SpeedURL: "http://" + ipTarget + "/forbidden"})
 		must(t, err)
 		for _, d := range got {
 			if d.Name == "能用的节点" && (d.DelayMS <= 0 || d.Speed == nil || d.Speed.BPS != 0 || !strings.Contains(d.Speed.Error, "HTTP 403")) {

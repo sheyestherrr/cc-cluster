@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,15 +77,20 @@ type DelayOptions struct {
 	Hosts map[string]string
 	// ExitURL 是测试订阅节点自身时，经测通的节点取出口的地址；为空时用 DefaultExitURL。
 	ExitURL string
+	// 以下两项只用于测试订阅中的节点（SubTest、SubSpeedTest）。
+	//
+	// Names 不为空时只测这些节点（订阅中的名称），不更新订阅的测试时间。
+	Names []string
+	// KeepExitFor 大于 0 时，这段时间内取得过出口的节点不再取（定期测试用它节省流量）。
+	KeepExitFor time.Duration
 }
 
 // SpeedOptions 是测速度的选项。测速度前先在同一个容器里测这些节点的延迟。
 type SpeedOptions struct {
 	DelayOptions
-	// Names 不为空时只测这些节点（订阅中的名称）；为空时先测全部节点的延迟，
-	// 再测其中延迟最低的前 Top 个（默认 DefaultSpeedTop），跳过提示项。
-	Names []string
-	Top   int
+	// Names（见 DelayOptions）为空时先测全部节点的延迟，再测其中延迟最低的前 Top 个（默认 DefaultSpeedTop），
+	// 跳过提示项；不为空时只测这些节点的延迟与速度。
+	Top int
 	// SpeedURL 是测速地址；为空时用 DefaultSpeedURL，无法访问时改用 FallbackSpeedURL 重测一次。
 	SpeedURL string
 }
@@ -107,6 +113,11 @@ type NodeDelay struct {
 	Exit *model.ExitProbe
 	// LastExit 是节点自身最近一次测试延迟时取得的出口（IP 与国家）；经落地的结果里为空。
 	LastExit *model.ExitProbe
+	// TestedAt、Fails 与 DelayError 是节点自身最近一次测得延迟的时间、连续不可用的次数与最近一次不可用的原因；
+	// 经落地的结果里为空。
+	TestedAt   time.Time
+	Fails      int
+	DelayError string
 	// Info 表示名称像订阅里的提示项（剩余流量、到期时间等），自动挑选时跳过。
 	Info bool
 	// Region 是从名称里认出的国家或地区（两位大写代码），认不出或是提示项时为空。
@@ -196,8 +207,9 @@ func viaResult(sub model.Subscription, landing model.Node) model.ViaResult {
 	return v
 }
 
-// subLines 列出订阅里的节点与 result 给出的结果；withExit 为 true 时带上节点自身的出口预评估与测试时取得的出口。
-func subLines(sub model.Subscription, withExit bool, result func(p model.SubProxy, hash string) (int, *model.LineSpeed)) []NodeDelay {
+// subLines 列出订阅里的节点与 result 给出的结果；self 为 true 时是节点自身的结果，
+// 带上出口预评估、测试时取得的出口、测试时间与连续不可用的次数。
+func subLines(sub model.Subscription, self bool, result func(p model.SubProxy, hash string) (int, *model.LineSpeed)) []NodeDelay {
 	res := make([]NodeDelay, len(sub.Proxies))
 	for i, p := range sub.Proxies {
 		n := model.Node{Proxy: p.Proxy}
@@ -208,8 +220,9 @@ func subLines(sub model.Subscription, withExit bool, result func(p model.SubProx
 			Info: subscription.IsInfoName(p.Name), Hash: hash,
 		}
 		res[i].DelayMS, res[i].Speed = result(p, hash)
-		if withExit {
+		if self {
 			res[i].Exit, res[i].LastExit = p.Exit, p.LastExit
+			res[i].TestedAt, res[i].Fails, res[i].DelayError = p.TestedAt, p.Fails, p.DelayError
 		}
 		if !res[i].Info {
 			res[i].Region = model.RegionFromName(p.Name)
@@ -307,35 +320,56 @@ func (e *Engine) testTarget(id, landingID string) (model.Subscription, *model.No
 	return sub, &landing, nil
 }
 
-// SubTest 对订阅里的全部节点测一次延迟，结果随订阅保存并返回（排序同 SubDelays）。
+// SubTest 对订阅里的全部节点（指定了 Names 时只对这些节点）测一次延迟，结果随订阅保存并返回订阅中全部节点的结果（排序同 SubDelays）。
 // 指定了落地时测的是整条链路，结果按落地另行保存，不覆盖节点自身的结果。
 //
 // 测速在一个一次性的容器里进行：用网关镜像里的同一个核心，接在出口网络上，
 // 没有 TUN、没有任何能力，也不对外监听；节点配置经归档接口写入，不经过命令行。
 func (e *Engine) SubTest(ctx context.Context, id string, opt DelayOptions) (res []NodeDelay, err error) {
 	defer func() {
-		ok := 0
+		named := map[string]bool{}
+		for _, n := range opt.Names {
+			named[n] = true
+		}
+		total, ok := 0, 0
 		for _, d := range res {
+			if len(named) > 0 && !named[d.Name] {
+				continue
+			}
+			total++
 			if d.Usable() {
 				ok++
 			}
 		}
-		detail := fmt.Sprintf("%d 个节点中 %d 个可用", len(res), ok)
+		detail := fmt.Sprintf("%d 个节点中 %d 个可用", total, ok)
+		if len(named) > 0 {
+			detail = fmt.Sprintf("测试了 %d 个指定的节点，%d 个可用", total, ok)
+		}
 		if opt.Landing != "" {
 			detail += "（经落地 " + opt.Landing + "）"
 		}
 		e.record("sub.test", id, err, detail)
 	}()
+	return e.subTest(ctx, id, opt)
+}
+
+// subTest 是 SubTest 的测试部分，不写操作记录（定期测试只在失败时写）。
+func (e *Engine) subTest(ctx context.Context, id string, opt DelayOptions) ([]NodeDelay, error) {
 	sub, landing, err := e.testTarget(id, opt.Landing)
 	if err != nil {
 		return nil, err
 	}
-	fragments := make([]map[string]any, len(sub.Proxies))
-	for i, p := range sub.Proxies {
-		fragments[i] = p.Proxy
+	idx, err := lineIndexes(sub, opt.Names)
+	if err != nil {
+		return nil, err
+	}
+	fragments := make([]map[string]any, len(idx))
+	for k, i := range idx {
+		fragments[k] = sub.Proxies[i].Proxy
 	}
 	var via map[string]any
 	var delays []int
+	var reasons []string
 	var exits []*model.ExitProbe
 	if landing != nil {
 		via = landing.Proxy
@@ -343,32 +377,65 @@ func (e *Engine) SubTest(ctx context.Context, id string, opt DelayOptions) (res 
 		delays, err = e.measureDelays(ctx, fragments, via, opt)
 	} else {
 		e.logf("正在测试订阅 %s 的 %d 个节点的延迟", id, len(fragments))
-		delays, exits, err = e.delaysAndExits(ctx, fragments, func(i int) bool { return subscription.IsInfoName(sub.Proxies[i].Name) }, opt)
+		now := time.Now()
+		delays, reasons, exits, err = e.delaysAndExits(ctx, fragments, func(k int) bool {
+			p := sub.Proxies[idx[k]]
+			if len(opt.Names) == 0 && subscription.IsInfoName(p.Name) {
+				return true
+			}
+			return opt.KeepExitFor > 0 && p.LastExit != nil && now.Sub(p.LastExit.At) < opt.KeepExitFor
+		}, opt)
 	}
 	if err != nil {
 		return nil, err
 	}
-	ups := make([]lineUpdate, len(sub.Proxies))
-	for i, p := range sub.Proxies {
-		ups[i] = lineUpdate{name: p.Name, proxy: p.Proxy, delay: delays[i]}
+	ups := make([]lineUpdate, len(idx))
+	for k, i := range idx {
+		ups[k] = lineUpdate{name: sub.Proxies[i].Name, proxy: sub.Proxies[i].Proxy, delay: delays[k]}
+		if reasons != nil {
+			ups[k].reason = reasons[k]
+		}
 		if exits != nil {
-			ups[i].exit = exits[i]
+			ups[k].exit = exits[k]
 		}
 	}
-	return e.saveLines(id, landing, ups, true)
+	return e.saveLines(id, landing, ups, len(opt.Names) == 0)
+}
+
+// lineIndexes 返回要测试的节点在订阅中的序号：names 为空时是全部节点，否则是这些名称的节点（去重，保持给出的顺序）。
+func lineIndexes(sub model.Subscription, names []string) ([]int, error) {
+	var idx []int
+	if len(names) == 0 {
+		for i := range sub.Proxies {
+			idx = append(idx, i)
+		}
+		return idx, nil
+	}
+	seen := map[int]bool{}
+	for _, name := range names {
+		i := slices.IndexFunc(sub.Proxies, func(p model.SubProxy) bool { return p.Name == name })
+		if i < 0 {
+			return nil, fmt.Errorf("订阅 %s 中没有名为 %s 的节点；可用 sub nodes %s 查看", sub.ID, name, sub.ID)
+		}
+		if !seen[i] {
+			seen[i] = true
+			idx = append(idx, i)
+		}
+	}
+	return idx, nil
 }
 
 // delaysAndExits 在同一个测试容器里测全部节点的延迟，再经测通的节点各取一次出口（skip 为真的跳过，例如提示项）。
-// 出口取不到不算失败：对应的项为空。
-func (e *Engine) delaysAndExits(ctx context.Context, proxies []map[string]any, skip func(i int) bool, opt DelayOptions) ([]int, []*model.ExitProbe, error) {
+// reasons 是各节点不可用的原因。出口取不到不算失败：对应的项为空。
+func (e *Engine) delaysAndExits(ctx context.Context, proxies []map[string]any, skip func(i int) bool, opt DelayOptions) (delays []int, reasons []string, exits []*model.ExitProbe, err error) {
 	p, stop, err := e.startProbe(ctx, proxies, nil, opt, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer stop()
-	delays, err := p.delays(ctx)
+	delays, reasons, err = p.results(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	var lines []int
 	for i, d := range delays {
@@ -376,7 +443,7 @@ func (e *Engine) delaysAndExits(ctx context.Context, proxies []map[string]any, s
 			lines = append(lines, i)
 		}
 	}
-	return delays, p.exits(ctx, lines, opt.ExitURL), nil
+	return delays, reasons, p.exits(ctx, lines, opt.ExitURL), nil
 }
 
 // SubSpeedTest 测订阅里节点的下载速度，结果随订阅保存并返回（排序同 SubDelays）。
@@ -411,29 +478,9 @@ func (e *Engine) SubSpeedTest(ctx context.Context, id string, opt SpeedOptions) 
 	}
 
 	// 参加测试的节点（在订阅中的序号）：指定了名称时只有这些，否则是全部节点。
-	var idx []int
-	if len(opt.Names) > 0 {
-		seen := map[int]bool{}
-		for _, name := range opt.Names {
-			i := -1
-			for j, p := range sub.Proxies {
-				if p.Name == name {
-					i = j
-					break
-				}
-			}
-			if i < 0 {
-				return nil, fmt.Errorf("订阅 %s 中没有名为 %s 的节点；可用 sub nodes %s 查看", id, name, id)
-			}
-			if !seen[i] {
-				seen[i] = true
-				idx = append(idx, i)
-			}
-		}
-	} else {
-		for i := range sub.Proxies {
-			idx = append(idx, i)
-		}
+	idx, err := lineIndexes(sub, opt.Names)
+	if err != nil {
+		return nil, err
 	}
 	fragments := make([]map[string]any, len(idx))
 	for k, i := range idx {
@@ -456,7 +503,7 @@ func (e *Engine) SubSpeedTest(ctx context.Context, id string, opt SpeedOptions) 
 		return nil, err
 	}
 	defer stop()
-	delays, err := p.delays(ctx)
+	delays, reasons, err := p.results(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +546,7 @@ func (e *Engine) SubSpeedTest(ctx context.Context, id string, opt SpeedOptions) 
 
 	ups := make([]lineUpdate, len(idx))
 	for k, i := range idx {
-		ups[k] = lineUpdate{name: sub.Proxies[i].Name, proxy: sub.Proxies[i].Proxy, delay: delays[k], speed: speeds[k]}
+		ups[k] = lineUpdate{name: sub.Proxies[i].Name, proxy: sub.Proxies[i].Proxy, delay: delays[k], reason: reasons[k], speed: speeds[k]}
 		if exits != nil {
 			ups[k].exit = exits[k]
 		}
@@ -512,6 +559,8 @@ type lineUpdate struct {
 	name  string
 	proxy map[string]any
 	delay int
+	// reason 是不可用的原因；经落地测试时为空。
+	reason string
 	// speed 在这次没有测速度时为空，保留以前的结果。
 	speed *model.LineSpeed
 	// exit 是这次取得的出口；没有取到（不可用、经落地测试或接口无应答）时为空，保留以前的结果。
@@ -541,12 +590,18 @@ func (e *Engine) saveLines(id string, landing *model.Node, ups []lineUpdate, ful
 		for i := range cur.Proxies {
 			for _, k := range byName[cur.Proxies[i].Name] {
 				if u := ups[k]; sameJSON(u.proxy, cur.Proxies[i].Proxy) {
-					cur.Proxies[i].DelayMS = u.delay
+					p := &cur.Proxies[i]
+					p.DelayMS, p.TestedAt = u.delay, now
+					if u.delay > 0 {
+						p.Fails, p.DelayError = 0, ""
+					} else {
+						p.Fails, p.DelayError = p.Fails+1, u.reason
+					}
 					if u.speed != nil {
-						cur.Proxies[i].Speed = u.speed
+						p.Speed = u.speed
 					}
 					if u.exit != nil {
-						cur.Proxies[i].LastExit = u.exit
+						p.LastExit = u.exit
 					}
 					break
 				}
@@ -834,8 +889,14 @@ cd / && rm -rf "$d"`
 // delays 测全部线路的延迟：容器里的 curl 并发地经控制接口逐条请求，每条各自限时，超时或失败的记为不通。
 // 不用核心的整组接口：它要等组内每条线路都返回，一条线路超过时限仍不返回时，整组的结果都拿不到。
 func (p *probe) delays(ctx context.Context) ([]int, error) {
+	delays, _, err := p.results(ctx)
+	return delays, err
+}
+
+// results 与 delays 相同，另外给出各条线路不可用的原因（可用的为空）。
+func (p *probe) results(ctx context.Context) ([]int, []string, error) {
 	if len(p.names) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	query := url.Values{"url": {p.target}, "timeout": {fmt.Sprint(p.timeout.Milliseconds())}}.Encode()
 	var b strings.Builder
@@ -849,7 +910,7 @@ func (p *probe) delays(ctx context.Context) ([]int, error) {
 	b.WriteString(delayCollect)
 	out, err := p.e.sh(ctx, p.id, b.String())
 	if err != nil {
-		return nil, fmt.Errorf("发起延迟测试：%w", err)
+		return nil, nil, fmt.Errorf("发起延迟测试：%w", err)
 	}
 	return parseDelays(out, p.names)
 }
@@ -985,10 +1046,16 @@ func measureSpeed(urls []string, get func(url string) (download, error)) (model.
 	return model.LineSpeed{URL: urls[len(urls)-1], Error: strings.Join(why, "；")}, nil
 }
 
+// 不可用的原因。核心的延迟接口只区分超时与其他错误，不给出底层的原因。
+const (
+	reasonTimeout = "超时"
+	reasonFailed  = "连接失败"
+)
+
 // parseDelays 解析逐条测延迟的输出：每行是“线路名<Tab>核心的应答”，最后一行是 curl 的最后一条报错。
-// 应答带正的 delay 时记毫秒；核心报告超时或出错、或请求被 curl 中止（应答为空）的记为不通。
+// 应答带正的 delay 时记毫秒；核心报告超时或出错、或请求被 curl 中止（应答为空）的记为不通，reasons 中是原因。
 // 没有任何一条线路收到应答时，问题在控制接口本身，返回错误。
-func parseDelays(out string, names []string) ([]int, error) {
+func parseDelays(out string, names []string) ([]int, []string, error) {
 	got := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(line, "\t"); ok {
@@ -996,19 +1063,26 @@ func parseDelays(out string, names []string) ([]int, error) {
 		}
 	}
 	res := make([]int, len(names))
+	reasons := make([]string, len(names))
 	answered := false
 	for i, name := range names {
-		res[i] = model.DelayFailed
+		res[i], reasons[i] = model.DelayFailed, reasonTimeout
 		body := got[name]
 		if body == "" {
 			continue
 		}
 		answered = true
 		var r struct {
-			Delay int `json:"delay"`
+			Delay   int    `json:"delay"`
+			Message string `json:"message"`
 		}
-		if json.Unmarshal([]byte(body), &r) == nil && r.Delay > 0 {
-			res[i] = r.Delay
+		switch {
+		case json.Unmarshal([]byte(body), &r) != nil:
+			reasons[i] = "核心的应答无法解析"
+		case r.Delay > 0:
+			res[i], reasons[i] = r.Delay, ""
+		case r.Message != "Timeout":
+			reasons[i] = reasonFailed
 		}
 	}
 	if !answered && len(names) > 0 {
@@ -1016,7 +1090,7 @@ func parseDelays(out string, names []string) ([]int, error) {
 		if why == "" {
 			why = "没有输出"
 		}
-		return nil, fmt.Errorf("核心的控制接口没有应答：%s", truncate(why, 200))
+		return nil, nil, fmt.Errorf("核心的控制接口没有应答：%s", truncate(why, 200))
 	}
-	return res, nil
+	return res, reasons, nil
 }

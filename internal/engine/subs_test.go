@@ -195,6 +195,8 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	sub.Proxies[0].DelayMS = 88
 	sub.Proxies[0].Speed = &model.LineSpeed{BPS: 4096, URL: "https://speed.example/x"}
 	sub.Proxies[0].Exit = &model.ExitProbe{IP: "198.51.100.9", TZ: "Asia/Hong_Kong"}
+	tested := time.Date(2026, 11, 30, 8, 0, 0, 0, time.UTC)
+	sub.Proxies[0].TestedAt, sub.Proxies[0].Fails, sub.Proxies[0].DelayError = tested, 2, "超时"
 	jp, _ := st.Node("jp")
 	kept := model.ProxyHash(sub.Proxies[0].Proxy)
 	sub.Via = map[string]model.ViaResult{
@@ -216,6 +218,9 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	}
 	if sub, _ = st.Sub("main"); sub.Proxies[0].DelayMS != 88 || sub.Proxies[0].Speed == nil || sub.Proxies[0].Speed.BPS != 4096 || sub.Proxies[0].Exit == nil || sub.Proxies[0].Exit.IP != "198.51.100.9" {
 		t.Fatalf("配置没变的条目应保留测速结果: %+v", sub.Proxies[0])
+	}
+	if p := sub.Proxies[0]; p.Name != "🇭🇰 香港 01" || !p.TestedAt.Equal(tested) || p.Fails != 2 || p.DelayError != "超时" {
+		t.Fatalf("改名的条目应使用新名称，并保留测试时间与连续不可用的次数: %+v", p)
 	}
 	if v, ok := sub.Via["jp"]; !ok || len(sub.Via) != 1 || len(v.Lines) != 1 || v.Lines[kept].DelayMS != 120 {
 		t.Fatalf("经落地的结果应只保留仍在订阅里的节点与仍然有效的落地: %+v", sub.Via)

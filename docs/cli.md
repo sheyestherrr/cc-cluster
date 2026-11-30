@@ -78,10 +78,12 @@ cc-cluster sub test air --speed 5               # 测试全部节点的延迟后
 cc-cluster sub test air --name "香港 01"        # 只测试该节点的延迟与速度，可重复指定
 cc-cluster sub test air --landing home-jp --speed 5   # 经落地测试整条链路：选择中转时使用
 cc-cluster sub nodes air --landing home-jp      # 查看已保存的结果，按综合推荐排序
+cc-cluster sub auto-test 6h                     # 每 6 小时定期测试一次各订阅全部节点的延迟；off 关闭，不带参数时显示当前设置
 cc-cluster node test --landing home-jp --speed  # 经落地测试已添加的中转，再测试延迟最低的 5 个的速度
 ```
 
 - **测试的对象是使用时的整条线路**：选择中转时经落地测试（节点 → 落地 → 测速地址），以订阅中的节点作为出口时测试节点自身。两种结果分别保存，订阅刷新后配置未变的节点保留结果。已添加的中转经落地的结果保存在中转节点上，落地或中转的配置变更后作废；`node test` 可用 `--transit` 只测指定的中转（可重复指定），`--gateway` 使用该网关的出口网络与连通性地址。网页的“新建网关”与“更换中转”对话框中可经落地同时测试已添加的中转与所选订阅中的节点。
+- **定期测试**：`cc-cluster web` 或 `cc-cluster watch` 运行期间，按设置的间隔（默认 1 小时，最短 30 分钟）测试各订阅全部节点自身的延迟，每轮持续检测至多测试一个订阅，先测上次测试最早的；出口 IP 每个节点每天至多取一次。每个节点每次约几 KB，计入节点的流量，不需要时可用 `sub auto-test off` 关闭。定期测试失败时写入操作记录，成功时不写。每个节点记录上次测试的时间与连续失败的次数（可用时清零），不可用时记录原因（超时或连接失败）；网页的“节点池”页汇总全部订阅的节点。
 - **速度**：下载测速文件，按首字节之后的时间计算，不含握手。每个节点最多下载 50 MB、最长 10 秒，逐个进行；一次最多测试 10 个节点，不提供全部节点的速度测试。
 - **出口 IP**：测试节点自身时，经测通的节点各访问一次 `https://www.cloudflare.com/cdn-cgi/trace`，取得出口 IP（IPv4 或 IPv6）与所在国家，每个节点约几百字节；提示项不取。`sub test`、`sub nodes` 与网页的节点表显示出口 IP，而不是服务器地址（网页中服务器地址见悬停提示），出口所在国家显示在“地区”一栏。经落地测试时出口是落地的，不取。
 - **测速地址**：默认为 Cloudflare（`https://speed.cloudflare.com/__down?bytes=50000000`），返回错误或无法连接时改用 CacheFly（`https://cachefly.cachefly.net/50mb.test`）重测一次；`--speed-url` 指定其他地址，指定后不再改用其他地址。两者均无法访问时显示“测速地址无法访问”，与速度慢分开显示。
@@ -127,7 +129,7 @@ cc-cluster panel                   # 交互式菜单
 
 **在脚本中执行**：不在终端中运行时（脚本、管道），`enter` / `claude` 带命令或参数执行（例如 `cc-cluster claude work -- -p "…"`）与 `slot exec` 的退出码即槽内命令的退出码，管理器不另外输出；管理器自身出错时退出码为 1（用法错误为 2），并在 stderr 输出“错误：…”。
 
-**持续检测**：`cc-cluster watch` 每隔数分钟检测各槽位的连通性与出口；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。网页界面运行期间自动进行；`watch --once` 仅检测一次。
+**持续检测**：`cc-cluster watch` 每隔数分钟检测各槽位的连通性与出口；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点。网页界面运行期间自动进行；`watch --once` 仅检测一次。
 
 **流量与连接**：`cc-cluster traffic` 列出各槽位的当前速率与最近 24 小时的流量；`cc-cluster traffic work` 列出该槽位的当前连接与这段时间内访问过的目标。
 
@@ -188,7 +190,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | 命令 | 作用 |
 | --- | --- |
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
-| `sub add\|list\|nodes\|note\|show\|set\|test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`report` 评估节点的出口 |
+| `sub add\|list\|nodes\|note\|show\|set\|test\|auto-test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`auto-test` 设置定期测试，`report` 评估节点的出口 |
 | `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |

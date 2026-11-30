@@ -8,11 +8,12 @@ import { ErrorBox, Page, PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, errorText, type Check, type Op, type State } from "@/lib/api";
 import { opDetail, opName } from "@/lib/ops";
 import { clockTime, cn, imageName } from "@/lib/utils";
+import { SUB_TEST_HINT, subTestOptions } from "@/pages/PoolPage";
 
 interface Props {
   state: State | null;
@@ -90,6 +91,16 @@ export function SystemPage({ state, loadError, refresh }: Props) {
     }
   };
 
+  const setSubTest = async (minutes: number) => {
+    setError("");
+    try {
+      await api.setSubTestEvery(minutes);
+      await refresh();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const doctor = async () => {
     setChecking(true);
     setError("");
@@ -131,6 +142,15 @@ export function SystemPage({ state, loadError, refresh }: Props) {
             disabled={!state}
             onChange={setExitReport}
           />
+          <div className="subscription-switch-item">
+            <div className="min-w-0">
+              <div className="field-label">定期测试订阅节点</div>
+              <p className="field-hint !mt-0.5">{SUB_TEST_HINT}</p>
+            </div>
+            <Select aria-label="定期测试订阅节点" className="field-sm !w-auto" value={state?.sub_test_every_min ?? 60} disabled={!state} onChange={(e) => void setSubTest(Number(e.target.value))}>
+              {subTestOptions(state?.sub_test_every_min ?? 60).map(([m, label]) => <option key={m} value={m}>{label}</option>)}
+            </Select>
+          </div>
         </Card>
 
         <Card className="panel">

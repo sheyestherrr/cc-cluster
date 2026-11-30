@@ -14,7 +14,7 @@ import (
 
 // cmdSub 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
 func (a *app) cmdSub(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|show|set|test|report|refresh|rm", args)
+	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|show|set|test|auto-test|report|refresh|rm", args)
 	if err != nil {
 		return err
 	}
@@ -291,6 +291,40 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			} else {
 				fmt.Fprintf(a.out, "订阅 %s 已设为每 %s 自动刷新（仅在 cc-cluster web 或 cc-cluster watch 运行期间执行）\n", id, interval)
 			}
+		}
+		return nil
+	case "auto-test":
+		fs := a.newFlags("sub auto-test", "sub auto-test [间隔|off]    定期测试订阅节点的间隔，例如 1h、6h；off 表示关闭；不带参数时显示当前设置")
+		if err := parse(fs, rest); err != nil {
+			return err
+		}
+		if fs.NArg() > 1 {
+			fs.Usage()
+			return errUsage
+		}
+		eng, _, err := a.open(ctx, false)
+		if err != nil {
+			return err
+		}
+		switch v := fs.Arg(0); v {
+		case "":
+		case "off":
+			if err := eng.SetSubTestEvery(0); err != nil {
+				return err
+			}
+		default:
+			every, err := time.ParseDuration(v)
+			if err != nil || every <= 0 {
+				return fmt.Errorf("间隔 %q 无效，应为 1h、6h 等时间间隔，或 off", v)
+			}
+			if err := eng.SetSubTestEvery(every); err != nil {
+				return err
+			}
+		}
+		if every := eng.SubTestEvery(); every > 0 {
+			fmt.Fprintf(a.out, "定期测试：%s测试一次各订阅全部节点的延迟，出口 IP 每个节点每天至多取一次；仅在 cc-cluster web 或 cc-cluster watch 运行期间执行\n", engine.SubTestEveryText(every))
+		} else {
+			fmt.Fprintln(a.out, "定期测试：已关闭；可执行 cc-cluster sub auto-test 1h 开启")
 		}
 		return nil
 	case "rm":

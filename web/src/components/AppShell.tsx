@@ -1,5 +1,5 @@
 // 外壳：侧栏加内容区，结构与样式取自 Resin（MIT）webui 的 components/AppShell.tsx，导航项换成本项目的。
-import { Boxes, LayoutDashboard, Network, Rss, Settings } from "lucide-react";
+import { Boxes, LayoutDashboard, Layers, Network, Rss, Settings } from "lucide-react";
 import type React from "react";
 import { cn } from "@/lib/utils";
 import { routeHash, type PageId } from "@/lib/route";
@@ -14,6 +14,7 @@ const navItems: NavItem[] = [
   { id: "slots", label: "槽位", icon: Boxes },
   { id: "network", label: "节点与网关", icon: Network },
   { id: "subs", label: "订阅管理", icon: Rss },
+  { id: "pool", label: "节点池", icon: Layers },
   { id: "system", label: "系统", icon: Settings },
 ];
 /** 各页面的名称：导航、页头、标签页标题和正文中的引用都取自这里。 */

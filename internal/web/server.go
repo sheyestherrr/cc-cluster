@@ -207,6 +207,15 @@ func (s *Server) Handler(port int) http.Handler {
 		}
 		return nil, c.eng.SetExitReportAuto(in.Auto)
 	})
+	api("POST /api/settings/sub-test", false, func(c *call) (any, error) {
+		var in struct {
+			Minutes int `json:"minutes"`
+		}
+		if err := c.body(&in); err != nil {
+			return nil, err
+		}
+		return nil, c.eng.SetSubTestEvery(time.Duration(in.Minutes) * time.Minute)
+	})
 	api("POST /api/settings/images", false, func(c *call) (any, error) {
 		var in struct {
 			GatewayImage string `json:"gateway_image"`
@@ -256,6 +265,7 @@ func (s *Server) Handler(port int) http.Handler {
 	api("GET /api/subs/{id}/exit", false, s.subExit)
 	api("POST /api/subs/{id}/exit", true, s.subEvaluateExit)
 	api("DELETE /api/subs/{id}", false, func(c *call) (any, error) { return nil, c.eng.SubRemove(c.id) })
+	api("GET /api/pool", false, s.pool)
 
 	api("POST /api/nodes", false, s.nodeAdd)
 	api("GET /api/nodes/lines", false, func(c *call) (any, error) {
@@ -584,6 +594,8 @@ type stateView struct {
 
 	// ExitReportAuto 表示启动槽位时顺带查询出口评估。
 	ExitReportAuto bool `json:"exit_report_auto"`
+	// SubTestEveryMin 是定期测试订阅节点的间隔（分钟），0 表示关闭。
+	SubTestEveryMin int `json:"sub_test_every_min"`
 }
 
 // StateUnknown 是连不上 Docker 时槽位与网关容器的状态。
@@ -597,6 +609,7 @@ func (s *Server) state(c *call) (any, error) {
 	out := stateView{
 		Version: s.opt.Version, DataDir: dataDir, Cluster: c.eng.Cluster(), ExitReportAuto: c.eng.ExitReportAuto(), LandingLimit: model.MaxSlotsPerLanding,
 		Gateways: []gatewayView{}, Slots: []slotView{}, Nodes: []nodeView{}, Subs: []subView{},
+		SubTestEveryMin: int(c.eng.SubTestEvery() / time.Minute),
 	}
 	slots, err := c.st.Slots()
 	if err != nil {
@@ -853,6 +866,12 @@ type delayView struct {
 	// Region 是从名称里认出的国家或地区代码；Nodes 是配置与它相同的已登记节点。
 	Region string   `json:"region,omitempty"`
 	Nodes  []string `json:"nodes,omitempty"`
+	// TestedAt、Fails 与 DelayError 是节点自身最近一次测得延迟的时间、连续不可用的次数与最近一次不可用的原因。
+	TestedAt   *time.Time `json:"tested_at,omitempty"`
+	Fails      int        `json:"fails,omitempty"`
+	DelayError string     `json:"delay_error,omitempty"`
+	// Sub 是节点所在的订阅，只在节点池中给出。
+	Sub string `json:"sub,omitempty"`
 }
 
 func (c *call) delays(in []engine.NodeDelay) ([]delayView, error) {
@@ -871,9 +890,45 @@ func (c *call) delays(in []engine.NodeDelay) ([]delayView, error) {
 		out[i] = delayView{
 			Name: d.Name, Type: d.Type, Server: d.Server, DelayMS: d.DelayMS, Speed: d.Speed, EstimateMS: d.EstimateMS, Recommended: d.Recommended,
 			Exit: d.Exit, LastExit: d.LastExit, Info: d.Info, Region: d.Region, Nodes: registered[d.Hash],
+			Fails: d.Fails, DelayError: d.DelayError,
+		}
+		if !d.TestedAt.IsZero() {
+			out[i].TestedAt = &d.TestedAt
 		}
 	}
 	return out, nil
+}
+
+// poolView 是节点池：全部订阅中的节点（不含提示项）与节点自身最近一次的结果，
+// 按订阅排列，订阅内的顺序同 SubDelays；以及定期测试的间隔（分钟，0 表示关闭）。
+type poolView struct {
+	Nodes    []delayView `json:"nodes"`
+	EveryMin int         `json:"every_min"`
+}
+
+func (s *Server) pool(c *call) (any, error) {
+	subs, err := c.st.Subs()
+	if err != nil {
+		return nil, err
+	}
+	var lines []engine.NodeDelay
+	var owner []string
+	for _, sub := range subs {
+		for _, d := range engine.SubDelays(sub) {
+			if !d.Info {
+				lines = append(lines, d)
+				owner = append(owner, sub.ID)
+			}
+		}
+	}
+	out, err := c.delays(lines)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Sub = owner[i]
+	}
+	return poolView{Nodes: out, EveryMin: int(c.eng.SubTestEvery() / time.Minute)}, nil
 }
 
 func (s *Server) subAdd(c *call) (any, error) {
@@ -944,14 +999,16 @@ func (s *Server) subNodes(c *call) (any, error) {
 	return c.delays(engine.SubDelays(sub))
 }
 
+// subTest 测试延迟：names 不为空时只测这些节点，否则测全部节点。
 func (s *Server) subTest(c *call) (any, error) {
 	var in struct {
-		Landing string `json:"landing"`
+		Landing string   `json:"landing"`
+		Names   []string `json:"names"`
 	}
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
-	res, err := c.eng.SubTest(c.ctx, c.id, engine.DelayOptions{Landing: in.Landing})
+	res, err := c.eng.SubTest(c.ctx, c.id, engine.DelayOptions{Landing: in.Landing, Names: in.Names})
 	if err != nil {
 		return nil, err
 	}
@@ -987,7 +1044,7 @@ func (s *Server) subSpeed(c *call) (any, error) {
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
-	res, err := c.eng.SubSpeedTest(c.ctx, c.id, engine.SpeedOptions{DelayOptions: engine.DelayOptions{Landing: in.Landing}, Names: in.Names, Top: in.Top})
+	res, err := c.eng.SubSpeedTest(c.ctx, c.id, engine.SpeedOptions{DelayOptions: engine.DelayOptions{Landing: in.Landing, Names: in.Names}, Top: in.Top})
 	if err != nil {
 		return nil, err
 	}

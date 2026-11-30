@@ -9,6 +9,7 @@ import { isWired } from "@/lib/slot-state";
 import { NetworkPage } from "@/pages/NetworkPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { SlotsPage } from "@/pages/SlotsPage";
+import { PoolPage } from "@/pages/PoolPage";
 import { SubsPage } from "@/pages/SubsPage";
 import { SystemPage } from "@/pages/SystemPage";
 
@@ -125,6 +126,7 @@ export default function App() {
       {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} />}
       {page === "network" && <NetworkPage state={state} loadError={loadError} refresh={refresh} goSubs={() => go("subs")} open={networkOpen} setOpen={(o) => (o ? go("network", o.kind, o.id) : go("network"))} />}
       {page === "subs" && <SubsPage state={state} loadError={loadError} refresh={refresh} open={one} setOpen={(id) => (id ? go("subs", id) : go("subs"))} />}
+      {page === "pool" && <PoolPage state={state} loadError={loadError} refresh={refresh} goSub={(id) => go("subs", id)} />}
       {page === "system" && <SystemPage state={state} loadError={loadError} refresh={refresh} />}
       <UpdateDialog open={updateOpen} onClose={() => setUpdateOpen(false)} version={version} info={update} checking={checking} error={updateError} onCheck={() => void checkUpdate(true)} />
     </AppShell>

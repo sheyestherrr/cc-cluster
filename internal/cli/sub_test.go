@@ -40,4 +40,21 @@ func TestSubShow(t *testing.T) {
 	if _, errOut, code := run("sub", "show", "none"); code == 0 || !strings.Contains(errOut, "none") {
 		t.Errorf("不存在的订阅应报错: %d %s", code, errOut)
 	}
+
+	// 定期测试：默认每小时一次，可以修改或关闭；过短的间隔报错。
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "定期测试：每 1 小时测试一次"},
+		{[]string{"6h"}, "定期测试：每 6 小时测试一次"},
+		{[]string{"off"}, "定期测试：已关闭"},
+	} {
+		if out := must(append([]string{"sub", "auto-test"}, c.args...)...); !strings.Contains(out, c.want) {
+			t.Errorf("sub auto-test %v 的输出 %q 应包含 %q", c.args, out, c.want)
+		}
+	}
+	if _, errOut, code := run("sub", "auto-test", "10m"); code == 0 || !strings.Contains(errOut, "30 分钟") {
+		t.Errorf("过短的间隔应报错: %d %s", code, errOut)
+	}
 }

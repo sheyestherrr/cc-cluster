@@ -229,6 +229,8 @@ export interface State {
   data_dir: string;
   cluster: { name: string; gateway_image: string; worker_image: string };
   exit_report_auto: boolean;
+  /** 定期测试订阅节点的间隔（分钟），0 表示关闭。 */
+  sub_test_every_min: number;
   docker_error?: string;
   landing_limit: number;
   gateways: Gateway[];
@@ -289,6 +291,18 @@ export interface Delay {
   region?: string;
   /** 配置与它相同的已登记节点。 */
   nodes?: string[];
+  /** 节点自身最近一次测得延迟的时间、连续不可用的次数与最近一次不可用的原因（超时、连接失败）。 */
+  tested_at?: string;
+  fails?: number;
+  delay_error?: string;
+  /** 节点所在的订阅，只在节点池中给出。 */
+  sub?: string;
+}
+
+/** 节点池：全部订阅中的节点（不含提示项），与定期测试的间隔（分钟，0 表示关闭）。 */
+export interface Pool {
+  nodes: Delay[];
+  every_min: number;
 }
 
 export interface LineSpeed {
@@ -527,7 +541,9 @@ export const api = {
   setSubEvery: (sub: string, minutes: number) => post(`subs/${id(sub)}/every`, { minutes }),
   subNodes: (sub: string, landing = "") => get<Delay[]>(`subs/${id(sub)}/nodes${landing ? `?landing=${encodeURIComponent(landing)}` : ""}`),
   refreshSub: (sub: string) => post<RefreshResult>(`subs/${id(sub)}/refresh`),
-  testSub: (sub: string, landing: string) => post<Delay[]>(`subs/${id(sub)}/test`, { landing }),
+  /** 测试延迟：names 不为空时只测这些节点。 */
+  testSub: (sub: string, landing: string, names?: string[]) => post<Delay[]>(`subs/${id(sub)}/test`, { landing, names }),
+  pool: () => get<Pool>("pool"),
   /** 测试速度：给出 names 时只测这些节点，否则测试全部节点的延迟后测延迟最低的前 top 个。 */
   speedSub: (sub: string, landing: string, pick: { names: string[] } | { top: number }) => post<Delay[]>(`subs/${id(sub)}/speed`, { landing, ...pick }),
   /** 订阅中一个节点已保存的出口预评估；没有评估过时为 null。 */
@@ -552,6 +568,7 @@ export const api = {
   setTransits: (gw: string, transits: string[], skipCheck = false) =>
     post<{ reloaded: boolean; rechecked: string[]; failed: Record<string, string> | null }>(`gateways/${id(gw)}/transits`, { transits, skip_check: skipCheck }),
   setExitReportAuto: (auto: boolean) => post("settings/exit-report", { auto }),
+  setSubTestEvery: (minutes: number) => post("settings/sub-test", { minutes }),
   setImages: (gateway_image: string, worker_image: string) => post("settings/images", { gateway_image, worker_image }),
   gatewayUp: (gw: string) => post(`gateways/${id(gw)}/up`),
   gatewayDown: (gw: string, force: boolean) => post(`gateways/${id(gw)}/down`, { force }),

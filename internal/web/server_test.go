@@ -253,6 +253,24 @@ func TestLocalSubscriptionAPI(t *testing.T) {
 	if code, raw = call("POST", "/api/subs/mine/source", `{"content":"https://sub.example.com/link?token=abc"}`); code != http.StatusBadRequest || !strings.Contains(raw, "订阅地址") {
 		t.Errorf("贴网址应提示填到订阅地址里: %d %s", code, raw)
 	}
+
+	// 节点池：全部订阅的节点，带所在的订阅与已添加为的节点；定期测试默认每小时一次，可以关闭。
+	code, raw = call("GET", "/api/pool", "")
+	if code != http.StatusOK || strings.Count(raw, `"sub":"mine"`) != 2 || !strings.Contains(raw, `"nodes":["hk"]`) || !strings.Contains(raw, `"every_min":60`) {
+		t.Errorf("节点池不对: %d %s", code, raw)
+	}
+	if strings.Contains(raw, "s3cret-pass") || strings.Contains(raw, `"pw"`) {
+		t.Errorf("节点池不应带凭据: %s", raw)
+	}
+	if code, raw = call("POST", "/api/settings/sub-test", `{"minutes":10}`); code != http.StatusBadRequest || !strings.Contains(raw, "30 分钟") {
+		t.Errorf("过短的间隔应报错: %d %s", code, raw)
+	}
+	if code, raw = call("POST", "/api/settings/sub-test", `{"minutes":0}`); code != http.StatusOK {
+		t.Errorf("关闭定期测试: %d %s", code, raw)
+	}
+	if code, raw = call("GET", "/api/state", ""); code != http.StatusOK || !strings.Contains(raw, `"sub_test_every_min":0`) {
+		t.Errorf("状态中应反映定期测试已关闭: %d %s", code, raw)
+	}
 }
 
 func TestAddGatewayWithBackups(t *testing.T) {

@@ -1025,6 +1025,26 @@ dialog.modal-card.mid {
   width: min(680px, calc(100vw - 36px));
 }
 
+/* 右侧抽屉（节点池的节点详情）：贴在视口右边、占满高度，位置与进入动画取自 Resin 的 drawer-panel。 */
+dialog.modal-card.drawer {
+  margin: 0 0 0 auto;
+  width: min(600px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  border-width: 0 0 0 1px;
+}
+
+dialog.modal-card.drawer[open] {
+  animation: drawer-in 0.2s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.modal-card.drawer[open] {
+    animation: none;
+  }
+}
+
 /* 两条都需要：否则在遮罩上或弹窗内滚动到头时，背后的页面会跟着滚动。 */
 dialog.modal-card:modal {
   overscroll-behavior: contain;

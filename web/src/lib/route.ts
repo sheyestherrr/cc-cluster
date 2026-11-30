@@ -4,7 +4,7 @@
 //   #/network/node/hk  节点 hk 的详情
 import { useCallback, useEffect, useState } from "react";
 
-export const PAGES = ["overview", "slots", "network", "subs", "system"] as const;
+export const PAGES = ["overview", "slots", "network", "subs", "pool", "system"] as const;
 export type PageId = (typeof PAGES)[number];
 
 export interface Route {

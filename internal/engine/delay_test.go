@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,15 +13,18 @@ import (
 )
 
 func TestParseDelays(t *testing.T) {
-	names := []string{"n0", "n1", "n2", "n3"}
-	// n0 可用；n1 核心报告超时；n2 被 curl 中止，没有应答；n3 不在输出里。
-	out := "n0\t{\"delay\":120}\nn1\t{\"message\":\"Timeout\"}\nn2\t\nn3x\t{\"delay\":9}\ncurl\tcurl: (28) Operation timed out after 13000 milliseconds\n"
-	got, err := parseDelays(out, names)
-	if err != nil || got[0] != 120 || got[1] != model.DelayFailed || got[2] != model.DelayFailed || got[3] != model.DelayFailed {
+	names := []string{"n0", "n1", "n2", "n3", "n4"}
+	// n0 可用；n1 核心报告超时；n2 被 curl 中止，没有应答；n3 不在输出里；n4 核心报告出错。
+	out := "n0\t{\"delay\":120}\nn1\t{\"message\":\"Timeout\"}\nn2\t\nn3x\t{\"delay\":9}\nn4\t{\"message\":\"An error occurred in the delay test\"}\ncurl\tcurl: (28) Operation timed out after 13000 milliseconds\n"
+	got, reasons, err := parseDelays(out, names)
+	if err != nil || got[0] != 120 || got[1] != model.DelayFailed || got[2] != model.DelayFailed || got[3] != model.DelayFailed || got[4] != model.DelayFailed {
 		t.Errorf("可用的记毫秒，其余记不通: %v %v", got, err)
 	}
+	if want := []string{"", "超时", "超时", "超时", "连接失败"}; !slices.Equal(reasons, want) {
+		t.Errorf("不可用的原因 = %q，应为 %q", reasons, want)
+	}
 	// 全部不通但核心有应答：不算测试本身失败。
-	got, err = parseDelays("n0\t{\"message\":\"Timeout\"}\nn1\t{\"message\":\"An error occurred in the delay test\"}\n", names[:2])
+	got, _, err = parseDelays("n0\t{\"message\":\"Timeout\"}\nn1\t{\"message\":\"An error occurred in the delay test\"}\n", names[:2])
 	if err != nil || got[0] != model.DelayFailed || got[1] != model.DelayFailed {
 		t.Errorf("全部不通: %v %v", got, err)
 	}
@@ -30,7 +34,7 @@ func TestParseDelays(t *testing.T) {
 		"":       "没有输出",
 		"n0\t\n": "没有输出",
 	} {
-		if got, err = parseDelays(out, names[:2]); err == nil || !strings.Contains(err.Error(), want) {
+		if got, _, err = parseDelays(out, names[:2]); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("parseDelays(%q) 应当报错并包含 %q: %v %v", out, want, got, err)
 		}
 	}
