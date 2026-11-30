@@ -22,6 +22,8 @@ const names: Record<string, string> = {
   "sub.add": "添加订阅",
   "sub.set": "修改订阅来源",
   "sub.every": "设置自动刷新",
+  "sub.enable": "启用订阅",
+  "sub.disable": "停用订阅",
   "sub.refresh": "刷新订阅",
   "sub.test": "测试延迟",
   "sub.rm": "删除订阅",

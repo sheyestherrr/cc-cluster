@@ -20,6 +20,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -259,6 +260,15 @@ func (s *Server) Handler(port int) http.Handler {
 			return nil, errors.New("间隔不能为负数")
 		}
 		return nil, c.eng.SubSetEvery(c.id, time.Duration(in.Minutes)*time.Minute)
+	})
+	api("POST /api/subs/{id}/enabled", false, func(c *call) (any, error) {
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := c.body(&in); err != nil {
+			return nil, err
+		}
+		return nil, c.eng.SubSetEnabled(c.id, in.Enabled)
 	})
 	api("POST /api/subs/{id}/test", true, s.subTest)
 	api("POST /api/subs/{id}/speed", true, s.subSpeed)
@@ -531,6 +541,11 @@ type subView struct {
 	Usable      int                  `json:"usable"`
 	// Local 表示内容是贴进来的（没有地址可拉取）；地址和内容本身不随现状返回。
 	Local bool `json:"local,omitempty"`
+	// Host 是远程订阅地址中的域名（不含路径与参数，令牌通常在其中），用于列表的“来源”一栏。
+	Host string `json:"host,omitempty"`
+	// Off 表示已停用；CreatedAt 是添加的时间，早于记录这一项的订阅没有。
+	Off       bool       `json:"off,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 	// Format 是 clash 或 links；Skipped 是分享链接里没能解析的行数。
 	Format  string `json:"format,omitempty"`
 	Skipped int    `json:"skipped,omitempty"`
@@ -723,7 +738,16 @@ func (s *Server) state(c *call) (any, error) {
 		return nil, err
 	}
 	for _, sub := range subs {
-		v := subView{ID: sub.ID, Note: sub.Note, Count: len(sub.Proxies), FetchedAt: sub.FetchedAt, Local: sub.Local(), Format: sub.Format, Skipped: sub.Skipped, EveryMin: sub.EveryMin, LastError: sub.LastError}
+		v := subView{ID: sub.ID, Note: sub.Note, Count: len(sub.Proxies), FetchedAt: sub.FetchedAt, Local: sub.Local(), Format: sub.Format, Skipped: sub.Skipped, EveryMin: sub.EveryMin, LastError: sub.LastError, Off: sub.Off}
+		if !sub.Local() {
+			if u, err := url.Parse(sub.URL); err == nil {
+				v.Host = u.Hostname()
+			}
+		}
+		if !sub.CreatedAt.IsZero() {
+			at := sub.CreatedAt
+			v.CreatedAt = &at
+		}
 		if !sub.CheckedAt.IsZero() {
 			at := sub.CheckedAt
 			v.CheckedAt = &at
@@ -917,6 +941,10 @@ func (s *Server) pool(c *call) (any, error) {
 	var lines []engine.NodeDelay
 	var owner []string
 	for _, sub := range subs {
+		// 停用的订阅不出现在节点池中。
+		if sub.Off {
+			continue
+		}
 		for _, d := range engine.SubDelays(sub) {
 			if !d.Info {
 				lines = append(lines, d)
@@ -940,13 +968,25 @@ func (s *Server) subAdd(c *call) (any, error) {
 		URL     string `json:"url"`
 		Content string `json:"content"`
 		Note    string `json:"note"`
+		// EveryMin 是添加时一并设置的自动刷新间隔（分钟），0 表示不自动刷新。
+		EveryMin int `json:"every_min"`
 	}
 	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	// 间隔先检查，不合法时不添加，避免订阅已添加而间隔没有设上。
+	every := time.Duration(in.EveryMin) * time.Minute
+	if err := engine.CheckSubEvery(every, in.URL == ""); err != nil {
 		return nil, err
 	}
 	sub, err := c.eng.SubAdd(c.ctx, in.ID, strings.TrimSpace(in.Note), engine.SubInput{URL: in.URL, Content: in.Content})
 	if err != nil {
 		return nil, err
+	}
+	if every > 0 {
+		if err := c.eng.SubSetEvery(sub.ID, every); err != nil {
+			return nil, err
+		}
 	}
 	return map[string]any{"id": sub.ID, "count": len(sub.Proxies), "skipped": sub.Skipped}, nil
 }

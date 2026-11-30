@@ -57,4 +57,18 @@ func TestSubShow(t *testing.T) {
 	if _, errOut, code := run("sub", "auto-test", "10m"); code == 0 || !strings.Contains(errOut, "30 分钟") {
 		t.Errorf("过短的间隔应报错: %d %s", code, errOut)
 	}
+
+	// 停用与启用：列表中标出已停用。
+	if out := must("sub", "disable", "mine"); !strings.Contains(out, "已停用订阅 mine") || !strings.Contains(out, "sub enable mine") {
+		t.Errorf("停用的输出不对: %q", out)
+	}
+	if out := must("sub", "list"); !strings.Contains(out, "已停用") {
+		t.Errorf("列表中应标出已停用: %q", out)
+	}
+	if out := must("sub", "enable", "mine"); !strings.Contains(out, "已启用订阅 mine") {
+		t.Errorf("启用的输出不对: %q", out)
+	}
+	if out := must("sub", "list"); strings.Contains(out, "已停用") {
+		t.Errorf("启用后不应再标出已停用: %q", out)
+	}
 }

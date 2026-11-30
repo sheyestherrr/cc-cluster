@@ -209,7 +209,7 @@ func (e *Engine) SubAdd(ctx context.Context, id, note string, in SubInput) (sub 
 	if _, err := e.st.Sub(id); err == nil {
 		return sub, fmt.Errorf("订阅 %s 已存在", id)
 	}
-	sub = model.Subscription{ID: id, Note: note}
+	sub = model.Subscription{ID: id, Note: note, CreatedAt: time.Now().UTC()}
 	if err := setSource(&sub, in); err != nil {
 		return sub, err
 	}
@@ -262,14 +262,39 @@ func (e *Engine) SubSetEvery(id string, every time.Duration) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := CheckSubEvery(every, sub.Local()); err != nil {
+		return err
+	}
+	sub.EveryMin = int(every / time.Minute)
+	return e.st.SaveSub(sub, false)
+}
+
+// CheckSubEvery 检查自动刷新的间隔：0 表示不自动刷新；本地订阅没有地址，只能为 0。
+func CheckSubEvery(every time.Duration, local bool) error {
 	switch {
 	case every == 0:
-	case sub.Local():
+	case local:
 		return errors.New("本地订阅没有可获取的地址，不支持自动刷新")
 	case every < MinSubEvery || every > MaxSubEvery:
 		return fmt.Errorf("自动刷新的间隔须在 %s 到 %d 天之间", everyText(MinSubEvery), int(MaxSubEvery.Hours()/24))
 	}
-	sub.EveryMin = int(every / time.Minute)
+	return nil
+}
+
+// SubSetEnabled 启用或停用订阅。停用的订阅不自动刷新、不参加定期测试，节点不出现在节点池中；
+// 仍可手动刷新与测试，已从它添加的节点不受影响。
+func (e *Engine) SubSetEnabled(id string, enabled bool) (err error) {
+	unlock, err := e.st.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	defer func() { e.record(map[bool]string{true: "sub.enable", false: "sub.disable"}[enabled], id, err, "") }()
+	sub, err := e.st.Sub(id)
+	if err != nil {
+		return err
+	}
+	sub.Off = !enabled
 	return e.st.SaveSub(sub, false)
 }
 
@@ -300,7 +325,7 @@ func (e *Engine) RefreshDueSubs(ctx context.Context) int {
 	done := 0
 	var failed []string
 	for _, sub := range subs {
-		if sub.Local() || sub.EveryMin <= 0 || ctx.Err() != nil {
+		if sub.Local() || sub.Off || sub.EveryMin <= 0 || ctx.Err() != nil {
 			continue
 		}
 		last := sub.CheckedAt

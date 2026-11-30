@@ -271,6 +271,33 @@ func TestLocalSubscriptionAPI(t *testing.T) {
 	if code, raw = call("GET", "/api/state", ""); code != http.StatusOK || !strings.Contains(raw, `"sub_test_every_min":0`) {
 		t.Errorf("状态中应反映定期测试已关闭: %d %s", code, raw)
 	}
+
+	// 添加时可一并设置自动刷新；本地订阅没有地址，不能设置，且不应因此留下添加了一半的订阅。
+	if code, raw = call("POST", "/api/subs", `{"id":"half","content":"socks5://u:pw@203.0.113.9:1080#JP","every_min":60}`); code != http.StatusBadRequest || !strings.Contains(raw, "本地订阅") {
+		t.Errorf("本地订阅设置自动刷新应报错: %d %s", code, raw)
+	}
+	if _, raw = call("GET", "/api/state", ""); strings.Contains(raw, `"id":"half"`) {
+		t.Errorf("设置失败时不应添加订阅: %s", raw)
+	}
+	// 现状里有添加时间；停用后带 off，节点池中不再有它的节点，启用后恢复。
+	if !strings.Contains(raw, `"created_at"`) || strings.Contains(raw, `"off":true`) {
+		t.Errorf("订阅应带添加时间且默认启用: %s", raw)
+	}
+	if code, raw = call("POST", "/api/subs/mine/enabled", `{"enabled":false}`); code != http.StatusOK {
+		t.Fatalf("停用订阅: %d %s", code, raw)
+	}
+	if _, raw = call("GET", "/api/state", ""); !strings.Contains(raw, `"off":true`) {
+		t.Errorf("停用后现状应带 off: %s", raw)
+	}
+	if code, raw = call("GET", "/api/pool", ""); code != http.StatusOK || strings.Contains(raw, `"sub":"mine"`) {
+		t.Errorf("停用的订阅不应出现在节点池中: %d %s", code, raw)
+	}
+	if code, raw = call("POST", "/api/subs/mine/enabled", `{"enabled":true}`); code != http.StatusOK {
+		t.Fatalf("启用订阅: %d %s", code, raw)
+	}
+	if _, raw = call("GET", "/api/pool", ""); strings.Count(raw, `"sub":"mine"`) != 2 {
+		t.Errorf("启用后节点池应恢复: %s", raw)
+	}
 }
 
 func TestAddGatewayWithBackups(t *testing.T) {

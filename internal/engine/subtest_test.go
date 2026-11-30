@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,7 @@ func TestTestDueSubPicksOldest(t *testing.T) {
 		{ID: "old", TestedAt: now.Add(-3 * time.Hour)},
 		{ID: "older", TestedAt: now.Add(-5 * time.Hour)},
 		{ID: "info", Proxies: []model.SubProxy{{Name: "剩余流量：10 GB", Proxy: frag}}},
+		{ID: "off", TestedAt: now.Add(-9 * time.Hour), Off: true},
 	} {
 		s.URL = "https://sub.invalid/" + s.ID
 		if len(s.Proxies) == 0 {
@@ -93,7 +95,7 @@ func TestTestDueSubPicksOldest(t *testing.T) {
 		picked = append(picked, id)
 	}
 	if strings.Join(picked, ",") != "older,old," {
-		t.Errorf("应先测上次测试最早的，只含提示项的和未到时间的不测，失败的不立即重试: %q", picked)
+		t.Errorf("应先测上次测试最早的，只含提示项的、已停用的和未到时间的不测，失败的不立即重试: %q", picked)
 	}
 	b, _ := os.ReadFile(filepath.Join(st.Dir(), "ops.jsonl"))
 	if n := strings.Count(string(b), `"op":"sub.test"`); n != 2 || !strings.Contains(string(b), "定期测试") {
@@ -104,6 +106,40 @@ func TestTestDueSubPicksOldest(t *testing.T) {
 	}
 	if id, err := e.TestDueSub(ctx, map[string]time.Time{}); id != "" || err != nil {
 		t.Errorf("关闭后不应测试: %q %v", id, err)
+	}
+}
+
+func TestSubSetEnabled(t *testing.T) {
+	e, st := newTestEngine(t, nil, nil)
+	frag := map[string]any{"type": "socks5", "server": "203.0.113.5", "port": 1080}
+	// 到了自动刷新的时间，取订阅失败：启用时会去刷新并记下失败，停用时不刷新。
+	old := fetchSubscription
+	t.Cleanup(func() { fetchSubscription = old })
+	fetchSubscription = func(context.Context, string) ([]byte, error) { return nil, errors.New("无法连接订阅服务器") }
+	s := model.Subscription{ID: "air", URL: "https://sub.invalid/x", EveryMin: 60, FetchedAt: time.Now().Add(-2 * time.Hour), Proxies: []model.SubProxy{{Name: "a", Proxy: frag}}}
+	if err := st.SaveSub(s, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SubSetEnabled("air", false); err != nil {
+		t.Fatal(err)
+	}
+	e.RefreshDueSubs(context.Background())
+	if got := must1(st.Sub("air")); !got.Off || !got.CheckedAt.IsZero() {
+		t.Errorf("停用的订阅不应自动刷新: off=%v checked=%v", got.Off, got.CheckedAt)
+	}
+	if err := e.SubSetEnabled("air", true); err != nil {
+		t.Fatal(err)
+	}
+	e.RefreshDueSubs(context.Background())
+	if got := must1(st.Sub("air")); got.Off || got.CheckedAt.IsZero() || got.LastError == "" {
+		t.Errorf("启用后应恢复自动刷新: off=%v checked=%v err=%q", got.Off, got.CheckedAt, got.LastError)
+	}
+	b, _ := os.ReadFile(filepath.Join(st.Dir(), "ops.jsonl"))
+	if !strings.Contains(string(b), `"op":"sub.disable"`) || !strings.Contains(string(b), `"op":"sub.enable"`) {
+		t.Errorf("启用与停用应写入操作记录: %s", b)
+	}
+	if err := e.SubSetEnabled("nope", true); err == nil {
+		t.Error("不存在的订阅应报错")
 	}
 }
 

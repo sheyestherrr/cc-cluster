@@ -180,7 +180,12 @@ type Subscription struct {
 	Note string `json:"note,omitempty"`
 	URL  string `json:"url"`
 	// Content 是本地订阅的原文。
-	Content   string    `json:"content,omitempty"`
+	Content string `json:"content,omitempty"`
+	// CreatedAt 是添加订阅的时间；早于这个字段的订阅为零值。
+	CreatedAt time.Time `json:"created_at"`
+	// Off 表示已停用：不自动刷新、不参加定期测试，节点不出现在节点池中；仍可手动刷新与测试。
+	// 已从它添加的节点不受影响。零值为启用，原有的订阅无需迁移。
+	Off       bool      `json:"off,omitempty"`
 	FetchedAt time.Time `json:"fetched_at"`
 	// EveryMin 是自动刷新的间隔（分钟），0 表示只手动刷新；只有远程订阅用得上。
 	// 自动刷新随持续检测一起做（cc-cluster web 运行期间，或 cc-cluster watch）。

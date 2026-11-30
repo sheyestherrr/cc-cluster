@@ -14,13 +14,36 @@ import (
 
 // cmdSub 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
 func (a *app) cmdSub(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|show|set|test|auto-test|report|refresh|rm", args)
+	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|show|set|enable|disable|test|auto-test|report|refresh|rm", args)
 	if err != nil {
 		return err
 	}
 	switch sub {
 	case "add":
 		return a.subAdd(ctx, rest)
+	case "enable", "disable":
+		enabled := sub == "enable"
+		usage := map[bool]string{
+			true:  "sub enable <订阅>    启用订阅：恢复自动刷新与定期测试，节点重新出现在节点池中",
+			false: "sub disable <订阅>   停用订阅：不自动刷新、不参加定期测试，节点不出现在节点池中；已添加的节点不受影响",
+		}[enabled]
+		id, err := parseWithID(a.newFlags("sub "+sub, usage), rest)
+		if err != nil {
+			return err
+		}
+		eng, _, err := a.open(ctx, false)
+		if err != nil {
+			return err
+		}
+		if err := eng.SubSetEnabled(id, enabled); err != nil {
+			return err
+		}
+		if enabled {
+			fmt.Fprintf(a.out, "已启用订阅 %s\n", id)
+		} else {
+			fmt.Fprintf(a.out, "已停用订阅 %s：不再自动刷新与定期测试，仍可手动刷新与测试；可执行 cc-cluster sub enable %s 恢复\n", id, id)
+		}
+		return nil
 	case "note":
 		return a.setNote(engine.KindSub, "sub", "订阅", rest)
 	case "show":
@@ -65,6 +88,9 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			status := "正常"
 			if s.LastError != "" {
 				status = fmt.Sprintf("%s 刷新失败：%s", s.CheckedAt.Local().Format("01-02 15:04"), s.LastError)
+			}
+			if s.Off {
+				status = "已停用；" + status
 			}
 			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.ID, source, len(s.Proxies), s.FetchedAt.Local().Format("2006-01-02 15:04:05"), every, status, orDash(s.Note))
 		}

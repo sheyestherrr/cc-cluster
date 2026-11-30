@@ -80,7 +80,8 @@ func (e *Engine) TestDueSub(ctx context.Context, tried map[string]time.Time) (st
 	now := time.Now()
 	pick, oldest := "", time.Time{}
 	for _, s := range subs {
-		if !hasLines(s) {
+		// 停用的订阅不参加定期测试。
+		if s.Off || !hasLines(s) {
 			continue
 		}
 		last := s.TestedAt
