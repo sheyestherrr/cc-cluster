@@ -72,9 +72,10 @@ cc-cluster sub test air --speed 5               # 测试全部节点的延迟后
 cc-cluster sub test air --name "香港 01"        # 只测试该节点的延迟与速度，可重复指定
 cc-cluster sub test air --landing home-jp --speed 5   # 经落地测试整条链路：选择中转时使用
 cc-cluster sub nodes air --landing home-jp      # 查看已保存的结果，按综合推荐排序
+cc-cluster node test --landing home-jp --speed  # 经落地测试已添加的中转，再测试延迟最低的 5 个的速度
 ```
 
-- **测试的对象是使用时的整条线路**：选择中转时经落地测试（节点 → 落地 → 测速地址），以订阅中的节点作为出口时测试节点自身。两种结果分别保存，订阅刷新后配置未变的节点保留结果。
+- **测试的对象是使用时的整条线路**：选择中转时经落地测试（节点 → 落地 → 测速地址），以订阅中的节点作为出口时测试节点自身。两种结果分别保存，订阅刷新后配置未变的节点保留结果。已添加的中转经落地的结果保存在中转节点上，落地或中转的配置变更后作废；`node test` 可用 `--transit` 只测指定的中转（可重复指定），`--gateway` 使用该网关的出口网络与连通性地址。网页的“新建网关”与“更换中转”对话框中可经落地同时测试已添加的中转与所选订阅中的节点。
 - **速度**：下载测速文件，按首字节之后的时间计算，不含握手。每个节点最多下载 50 MB、最长 10 秒，逐个进行；一次最多测试 10 个节点，不提供全部节点的速度测试。
 - **测速地址**：默认为 Cloudflare（`https://speed.cloudflare.com/__down?bytes=50000000`），返回错误或无法连接时改用 CacheFly（`https://cachefly.cachefly.net/50mb.test`）重测一次；`--speed-url` 指定其他地址，指定后不再改用其他地址。两者均无法访问时显示“测速地址无法访问”，与速度慢分开显示。
 - **综合推荐**：按估计耗时 = 4 × 延迟 + 1 MB ÷ 速度从小到大排序，最小者标为“推荐”；未测试速度的节点按延迟排在其后。4 个往返近似一次 TLS 连接加一次请求，1 MB 代表一次较大的响应：延迟相近时由速度决定，速度均足够时由延迟决定。`node add --sub` 未指定 `--name` 时选用推荐的中转，没有速度结果时选用延迟最低的。
@@ -163,7 +164,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | --- | --- |
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
 | `sub add\|list\|nodes\|note\|set\|test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`set` 修改来源与自动刷新，`report` 评估节点的出口 |
-| `node add\|list\|note\|resolve\|report\|rm` | 代理节点（中转 / 落地）；`report` 重新查询落地出口的第三方评估，无需先启动槽位 |
+| `node add\|list\|note\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
