@@ -92,6 +92,8 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
           className="modal-form"
           onSubmit={(e) => {
             e.preventDefault();
+            // React 的事件沿组件树冒泡，经 portal 打开在另一个弹窗之上的弹窗提交时，外层弹窗的表单也会收到。
+            e.stopPropagation();
             if (!busy) onSubmit();
           }}
         >
