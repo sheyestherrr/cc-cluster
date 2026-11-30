@@ -107,10 +107,10 @@ Four steps in the UI get you a working slot:
 
 1. **节点与网关 → 添加节点** (Nodes & gateways → Add node): register your landing node (a SOCKS5 or HTTP proxy). It is the slot's exit.
 2. **订阅管理 → 添加订阅** (Subscriptions → Add, optional): enter a subscription URL or paste share links, test latency and download speed, and register one node as the transit. Skip this if you do not want a transit hop.
-3. **节点与网关 → 新建网关** (New gateway): choose the transit from the previous step, or none.
-4. **槽位 → 新建槽位 → 启动** (Slots → New slot → Start): choose the gateway and the landing node. Starting probes the chain and the exit, and the slot is only wired up if that passes. The exit address shown on the card should be your landing node.
+3. **节点与网关 → 新建网关** (New gateway, optional): choose the transit from the previous step. Skip this if you do not want a transit hop: choose "不经中转" (no transit) when creating the slot and the gateway is created automatically.
+4. **槽位 → 新建槽位 → 启动** (Slots → New slot → Start): choose the exit (a landing node, or a subscription node) and the route (no transit, or through a gateway's transit). Starting probes the chain and the exit, and the slot is only wired up if that passes. The exit address shown on the card should be the exit you chose.
 
-If you have no landing node of your own, a new slot can use a subscription node as its exit directly.
+If you have no landing node of your own, a new slot can use a subscription node as its exit. That node belongs to the slot and is removed when the slot switches to another exit or is deleted; the exit can be changed later in either direction.
 
 ### 2. Work in the terminal
 
