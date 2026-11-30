@@ -2,7 +2,6 @@
 // 点开一个节点查看详情，可单独测试延迟或速度、评估出口，并添加为节点。
 // 版面取自 Resin（MIT）webui 的节点池页（筛选卡片、数据表、右侧的节点详情），内容是本项目的。
 import { Download, Eraser, Gauge, Loader2, Plus, RefreshCw, Rss, ShieldCheck } from "lucide-react";
-import type React from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Flag, regionName } from "@/components/Flag";
 import { Menu, type MenuEntry } from "@/components/Menu";
@@ -14,7 +13,7 @@ import { Input, Select } from "@/components/ui/input";
 import { useErrorToast } from "@/components/ui/toast";
 import { api, errorText, type Delay, type ExitEvaluation, type Pool, type State } from "@/lib/api";
 import { clockTime, plainName, relativeTime } from "@/lib/utils";
-import { DELAY_HINT, ExitDialog, ExitIPCell, RegionCell, RegisterDialog, SPEED_LIMIT, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
+import { DELAY_HINT, ExitDialog, ExitIPCell, OpItem, RegionCell, RegisterDialog, SPEED_LIMIT, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
 
 interface Props {
   state: State | null;
@@ -389,32 +388,20 @@ function NodeDetail({ d, testing, onTestDelay, onTestSpeed, onExit, onAdd, onOpe
           <h4>操作</h4>
         </div>
         <div className="platform-ops-list">
-          <Op title="测试延迟" hint="测试该节点的延迟，并取得出口 IP。">
+          <OpItem title="测试延迟" hint="测试该节点的延迟，并取得出口 IP。">
             <Button variant="outline" disabled={!!testing} onClick={onTestDelay}>{testing === "delay" ? "测试中…" : "测试延迟"}</Button>
-          </Op>
-          <Op title="测试速度" hint={`先测试延迟，再下载测速文件；${SPEED_LIMIT}。`}>
+          </OpItem>
+          <OpItem title="测试速度" hint={`先测试延迟，再下载测速文件；${SPEED_LIMIT}。`}>
             <Button variant="outline" disabled={!!testing} onClick={onTestSpeed}>{testing === "speed" ? "测试中…" : "测试速度"}</Button>
-          </Op>
-          <Op title="评估出口" hint="探测出口 IP 与时区，并查询第三方评估。">
+          </OpItem>
+          <OpItem title="评估出口" hint="探测出口 IP 与时区，并查询第三方评估。">
             <Button variant="outline" disabled={!!testing} onClick={onExit}>{testing === "exit" ? "评估中…" : d.exit ? "查看出口评估" : "评估出口"}</Button>
-          </Op>
-          <Op title="添加为节点" hint="添加为中转或落地，随订阅更新。">
+          </OpItem>
+          <OpItem title="添加为节点" hint="添加为中转或落地，随订阅更新。">
             <Button variant="outline" onClick={onAdd}>添加…</Button>
-          </Op>
+          </OpItem>
         </div>
       </section>
-    </div>
-  );
-}
-
-function Op({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
-  return (
-    <div className="platform-op-item">
-      <div className="platform-op-copy">
-        <h5>{title}</h5>
-        <p className="platform-op-hint">{hint}</p>
-      </div>
-      {children}
     </div>
   );
 }

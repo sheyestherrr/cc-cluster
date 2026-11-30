@@ -201,6 +201,12 @@ export interface Sub {
   usable: number;
   /** 本地订阅：内容是贴进来的，没有地址可拉取。 */
   local?: boolean;
+  /** 远程订阅地址中的域名（不含路径与参数）。 */
+  host?: string;
+  /** 已停用：不自动刷新、不参加定期测试，节点不出现在节点池中。 */
+  off?: boolean;
+  /** 添加的时间；早于记录这一项的订阅没有。 */
+  created_at?: string;
   format?: "clash" | "links";
   /** 分享链接里没能解析的行数。 */
   skipped?: number;
@@ -532,13 +538,14 @@ export const api = {
   setNote: (kind: NoteKind, target: string, note: string) => post(`${kind}/${id(target)}/note`, { note }),
 
   /** 添加订阅：source 里给 url 是远程订阅，给 content 是本地订阅（贴进来的分享链接、base64 订阅或 Clash 配置）。 */
-  addSub: (sub: string, source: SubSource, note = "") => post<{ id: string; count: number; skipped: number }>("subs", { id: sub, note, ...source }),
+  addSub: (sub: string, source: SubSource, note = "", everyMin = 0) => post<{ id: string; count: number; skipped: number }>("subs", { id: sub, note, every_min: everyMin, ...source }),
   /** 订阅的来源：远程订阅的地址或本地订阅的内容（含令牌或节点密码），只在修改来源时读取。 */
   subSource: (sub: string) => get<{ url: string; content: string }>(`subs/${id(sub)}/source`),
   /** 修改订阅的来源：给 url 改为（或更换）远程订阅，给 content 改为本地订阅并替换全部内容。 */
   setSubSource: (sub: string, source: SubSource) => post<RefreshResult>(`subs/${id(sub)}/source`, source),
   /** 设置远程订阅自动刷新的间隔（分钟）；0 表示不自动刷新。 */
   setSubEvery: (sub: string, minutes: number) => post(`subs/${id(sub)}/every`, { minutes }),
+  setSubEnabled: (sub: string, enabled: boolean) => post(`subs/${id(sub)}/enabled`, { enabled }),
   subNodes: (sub: string, landing = "") => get<Delay[]>(`subs/${id(sub)}/nodes${landing ? `?landing=${encodeURIComponent(landing)}` : ""}`),
   refreshSub: (sub: string) => post<RefreshResult>(`subs/${id(sub)}/refresh`),
   /** 测试延迟：names 不为空时只测这些节点。 */

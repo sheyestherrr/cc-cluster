@@ -1,34 +1,33 @@
-// 订阅：一格一张卡片，点开是这个订阅的详情页——状态，和它的节点表（筛选、测延迟、登记为节点）。
-// 版面与样式取自 Resin（MIT）webui 的订阅页与节点池页（卡片、筛选栏、数据表），内容是本项目的。
-import { Download, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, ShieldCheck, Trash2 } from "lucide-react";
+// 订阅：表格列出全部订阅，点开是这个订阅的详情页——状态，和它的节点表（筛选、测延迟、登记为节点）；
+// 来源、备注、自动刷新与启用在右侧的编辑面板中修改。
+// 版面与样式取自 Resin（MIT）webui 的订阅页与节点池页（筛选栏、数据表、右侧面板），内容是本项目的。
+import { Download, Eye, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useActions, type Notice } from "@/components/Actions";
 import { ExitCard, unstableTitle } from "@/components/ExitCard";
 import { Flag, RegionIcon, regionName } from "@/components/Flag";
-import { ERRORS, FORMAT, Field, FormGrid, NameInput } from "@/components/Form";
+import { ERRORS, FORMAT, Field, FormGrid, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
-import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
-import { ErrorBox, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
+import { NOTE_PLACEHOLDER } from "@/components/NoteDialog";
+import { ErrorBox, Page, PageHeader, Tabs, Tag, tabPanelProps } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { useErrorToast, useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type ExitEvaluation, type ExitProbe, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
-import { routeHash } from "@/lib/route";
-import { clockTime, plainName, rateText, relativeTime } from "@/lib/utils";
+import { clockTime, cn, plainName, rateText, relativeTime } from "@/lib/utils";
 
 interface Props {
   state: State | null;
   loadError: string | null;
   refresh: () => Promise<void>;
-  /** 打开着详情页的订阅（取自地址栏）；null 时显示卡片网格。 */
+  /** 打开着详情页的订阅（取自地址栏）；null 时显示订阅列表。 */
   open: string | null;
   setOpen: (id: string | null) => void;
 }
-
-type Editing = { mode: "add" } | { mode: "edit"; sub: Sub } | null;
 
 
 /** 自动刷新可选的间隔（分钟）。 */
@@ -65,32 +64,29 @@ function refreshNotice(id: string, d: RefreshResult): Notice | null {
 
 interface SubActions {
   reload: () => void;
+  /** 打开右侧的编辑面板。 */
   edit: () => void;
-  note: () => void;
   remove: () => void;
-  every: (minutes: number) => void;
+  enable: (enabled: boolean) => void;
 }
 
 function subMenu(s: Sub, a: SubActions): (MenuEntry | "sep")[] {
   return [
     { label: s.local ? "重新解析" : "立即刷新", icon: RefreshCw, onSelect: a.reload },
-    { label: "修改来源…", icon: FileText, onSelect: a.edit },
-    { label: "备注…", icon: Pencil, onSelect: a.note },
+    { label: "编辑…", icon: Pencil, onSelect: a.edit },
     "sep",
     { label: "删除…", icon: Trash2, danger: true, onSelect: a.remove },
   ];
 }
 
-/** 订阅的徽标。详情页头部只显示异常（problems）：类型与刷新间隔在旁边已有文字和下拉框。 */
-function SubBadges({ s, problems }: { s: Sub; problems?: boolean }) {
-  return (
-    <>
-      {!problems && <Badge variant={s.local ? "neutral" : "info"}>{s.local ? "本地" : "远程"}</Badge>}
-      {!problems && !!s.every_min && <Badge variant="neutral" title="在 cc-cluster web 或 cc-cluster watch 运行期间自动刷新">{everyText(s.every_min)}</Badge>}
-      {s.last_error && <Badge variant="danger" title={s.last_error}>刷新失败</Badge>}
-      {!problems && !!s.skipped && <Badge variant="warning" title="协议不受支持、格式有误，或使用了核心不支持的传输方式">{s.skipped} 行无法识别</Badge>}
-    </>
-  );
+const STOPPED_HINT = "停用后不自动刷新、不参加定期测试，节点不出现在节点池中；仍可手动刷新与测试，已添加的节点不受影响。";
+
+/** 订阅的状态：已停用、刷新失败（悬停看原因）、正常；本地订阅不刷新，没有刷新状态。 */
+function SubStatus({ s }: { s: Sub }) {
+  if (s.off) return <Badge variant="neutral" title={STOPPED_HINT}>已停用</Badge>;
+  if (s.last_error) return <Badge variant="danger" title={s.last_error}>刷新失败</Badge>;
+  if (s.local) return <span className="text-faint">—</span>;
+  return <Badge variant="success">正常</Badge>;
 }
 
 export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
@@ -98,8 +94,11 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
   const { busy: allBusy, run: runAction, notify, confirm } = useActions();
   const busy = (id: string): string | undefined => allBusy[`sub:${id}`];
   const run = <T,>(id: string, label: string, action: () => Promise<T>, done?: string | ((r: T) => string)) => runAction(`sub:${id}`, label, action, done);
-  const [editing, setEditing] = useState<Editing>(null);
-  const [noting, setNoting] = useState<NoteTarget | null>(null);
+  const [adding, setAdding] = useState(false);
+  // 打开着编辑面板的订阅；面板中的数据取自最新的现状。
+  const [editing, setEditing] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [show, setShow] = useState<"" | "on" | "off">("");
   const opened = useRef(open);
   opened.current = open;
 
@@ -111,21 +110,26 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
         return refreshText(s.id, r.data);
       }).then(() => notice && notify(notice));
     },
-    edit: () => setEditing({ mode: "edit", sub: s }),
-    note: () => setNoting({ kind: "subs", what: "订阅", id: s.id, note: s.note }),
-    // 删除成功后才离开详情页；失败时留在原处，原因显示在页面上。
+    edit: () => setEditing(s.id),
+    // 删除成功后关闭编辑面板、离开详情页；失败时留在原处。
     remove: () =>
       confirm({
         title: `删除订阅 ${s.id}？`,
         text: "已从该订阅添加的节点不受影响，但不再随订阅更新。",
         action: "删除",
-        onConfirm: () => void run(s.id, "删除中…", () => api.removeSub(s.id), `已删除订阅 ${s.id}`).then((ok) => ok && opened.current === s.id && setOpen(null)),
+        onConfirm: () =>
+          void run(s.id, "删除中…", () => api.removeSub(s.id), `已删除订阅 ${s.id}`).then((ok) => {
+            if (!ok) return;
+            setEditing((e) => (e === s.id ? null : e));
+            if (opened.current === s.id) setOpen(null);
+          }),
       }),
-    every: (minutes) => run(s.id, "保存中…", () => api.setSubEvery(s.id, minutes), minutes ? `订阅 ${s.id} 已设为${everyText(minutes)}自动刷新` : `订阅 ${s.id} 的自动刷新已关闭`),
+    enable: (enabled) => void run(s.id, "保存中…", () => api.setSubEnabled(s.id, enabled), enabled ? `已启用订阅 ${s.id}` : `已停用订阅 ${s.id}：不再自动刷新与定期测试`),
   });
 
   const subs = state?.subs ?? [];
   const current = open ? subs.find((s) => s.id === open) : undefined;
+  const editingSub = editing ? subs.find((s) => s.id === editing) : undefined;
 
   const alerts = (
     <>
@@ -135,24 +139,26 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
 
   const dialogs = (
     <>
-      <SourceDialog
-        editing={editing}
-        onClose={() => setEditing(null)}
-        onDone={async (id, text, notice) => {
-          setEditing(null);
+      <AddSubDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        onDone={async (id, text) => {
+          setAdding(false);
           setOpen(id);
           await refresh();
           toast(text);
-          if (notice) notify(notice);
         }}
       />
-      <NoteDialog
-        target={noting}
-        onClose={() => setNoting(null)}
-        onSaved={(text) => {
-          setNoting(null);
+      <SubEditPanel
+        sub={editingSub ?? null}
+        busy={editingSub ? busy(editingSub.id) : undefined}
+        a={editingSub ? actions(editingSub) : null}
+        onClose={() => setEditing(null)}
+        onSaved={async (text, notice) => {
+          setEditing(null);
+          await refresh();
           toast(text);
-          void refresh();
+          if (notice) notify(notice);
         }}
       />
     </>
@@ -167,16 +173,39 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
     );
   }
 
+  const needle = q.trim().toLowerCase();
+  const shown = subs.filter((s) => (!show || (show === "off") === !!s.off) && (!needle || [s.id, s.note, s.host].some((v) => v?.toLowerCase().includes(needle))));
+  const offCount = subs.filter((s) => s.off).length;
+
   return (
     <Page className="platform-page">
       <PageHeader
         title="订阅管理"
         subtitle="管理远程与本地订阅，从中选择节点。"
-        actions={<Button onClick={() => setEditing({ mode: "add" })}><Plus />添加订阅</Button>}
+        actions={<Button onClick={() => setAdding(true)}><Plus />添加订阅</Button>}
       />
       {alerts}
 
-      <Card className="platform-cards-container">
+      {!!subs.length && (
+        <Card className="filter-card platform-list-card platform-directory-card flex flex-col gap-3">
+          <div className="list-card-header !items-start flex-wrap">
+            <div className="min-w-0">
+              <h3>订阅列表</h3>
+              <p>共 {subs.length} 个订阅{offCount ? `，${offCount} 个已停用` : ""}。点击订阅查看其中的节点。</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input aria-label="搜索订阅" placeholder="搜索名称、备注或域名" value={q} onChange={(e) => setQ(e.target.value)} className="!w-auto min-w-[180px] max-w-[260px] flex-1" />
+            <Select aria-label="启用状态" value={show} onChange={(e) => setShow(e.target.value as typeof show)} className="!w-auto">
+              <option value="">全部</option>
+              <option value="on">已启用</option>
+              <option value="off">已停用</option>
+            </Select>
+          </div>
+        </Card>
+      )}
+
+      <Card className="platform-cards-container flex flex-col gap-3">
         {!state && !loadError && <p className="muted">加载中…</p>}
 
         {state && !subs.length && (
@@ -184,13 +213,31 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
             <Rss size={20} />
             <p className="text-[15px] font-semibold text-fg">暂无订阅</p>
             <p className="max-w-[480px] text-center text-[13px]">填写订阅地址，或直接粘贴 ss://、vmess://、vless://、trojan:// 等分享链接。</p>
-            <Button onClick={() => setEditing({ mode: "add" })}>添加订阅</Button>
+            <Button onClick={() => setAdding(true)}>添加订阅</Button>
           </div>
         )}
+        {!!subs.length && !shown.length && <div className="empty-box plain"><p>没有符合条件的订阅。</p></div>}
 
-        {!!subs.length && (
-          <div className="tile-grid">
-            {subs.map((s) => <SubTile key={s.id} s={s} busy={busy(s.id)} a={actions(s)} onOpen={() => setOpen(s.id)} />)}
+        {!!shown.length && (
+          <div className="data-table-wrap !mt-0 !max-h-none">
+            <table className="data-table compact !min-w-[1040px]">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>来源</th>
+                  <th>自动刷新</th>
+                  <th className="right">可用 / 全部</th>
+                  <th>状态</th>
+                  <th>上次检查</th>
+                  <th>上次更新</th>
+                  <th>启用</th>
+                  <th className="right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((s) => <SubRow key={s.id} s={s} busy={busy(s.id)} a={actions(s)} onOpen={() => setOpen(s.id)} />)}
+              </tbody>
+            </table>
           </div>
         )}
       </Card>
@@ -199,33 +246,33 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
   );
 }
 
-function SubTile({ s, busy, a, onOpen }: { s: Sub; busy?: string; a: SubActions; onOpen: () => void }) {
+/** 订阅列表的一行：整行可点击进入详情页，名称是按钮，供键盘操作；点击行内的按钮与开关不进入详情页。 */
+function SubRow({ s, busy, a, onOpen }: { s: Sub; busy?: string; a: SubActions; onOpen: () => void }) {
+  // 上次检查：最近一次尝试取订阅的时间；较早添加的订阅没有记录时用上次更新的时间。本地订阅不检查。
+  const checked = s.local ? undefined : (s.checked_at ?? s.fetched_at);
   return (
-    <div {...tileProps(onOpen)}>
-      <div className="tile-head">
-        <RegionIcon icon={s.local ? FileText : Rss} />
-        <div className="tile-title">
-          <TileTitle href={routeHash("subs", [s.id])} name={s.id} note={s.note} label={`订阅 ${s.id}，打开详情`} />
-          <p>{relativeTime(s.fetched_at)}更新</p>
-        </div>
-        <Menu items={subMenu(s, a)} disabled={!!busy} />
-      </div>
-
-      <div className="tile-figures">
-        <div className="tile-figure"><span>节点</span><strong className="num">{s.count}</strong></div>
-        <div className="tile-figure"><span>可用</span><strong className="num">{s.tested_at ? s.usable : "—"}</strong></div>
-        <div className="tile-figure"><span>上次测试</span><strong>{s.tested_at ? relativeTime(s.tested_at) : "未测试"}</strong></div>
-      </div>
-
-      <div className="platform-tile-foot">
-        <div className="platform-tile-facts min-w-0 flex-1"><SubBadges s={s} /></div>
-        {busy ? (
-          <Button variant="outline" size="sm" disabled><Loader2 className="spin" />{busy}</Button>
-        ) : (
-          <Button variant="outline" size="sm" onClick={a.reload}><RefreshCw />{s.local ? "重新解析" : "刷新"}</Button>
-        )}
-      </div>
-    </div>
+    <tr className={cn("clickable-row", s.off && "opacity-70")} onClick={(e) => !(e.target as HTMLElement).closest("button, a, label, input, [role=menu]") && onOpen()}>
+      <td>
+        <button type="button" className="cell-main block max-w-[240px] truncate text-left" title={`查看订阅 ${s.id} 的节点`} onClick={onOpen}>{s.id}</button>
+        {s.note && <span className="cell-sub block max-w-[240px] truncate" title={s.note}>{s.note}</span>}
+      </td>
+      <td>{s.local ? <span className="text-muted">本地订阅</span> : <span className="mono" title="订阅地址中的域名">{s.host || "—"}</span>}</td>
+      <td className="whitespace-nowrap">{s.local ? <span className="text-faint">—</span> : everyText(s.every_min) || "不自动刷新"}</td>
+      <td className="right mono whitespace-nowrap" title={s.tested_at ? `${clockTime(s.tested_at)} 测试` : "尚未测试延迟"}>{s.tested_at ? s.usable : "—"} / {s.count}</td>
+      <td><SubStatus s={s} /></td>
+      <td className="whitespace-nowrap text-muted" title={checked ? clockTime(checked) : undefined}>{checked ? relativeTime(checked) : "—"}</td>
+      <td className="whitespace-nowrap text-muted" title={clockTime(s.fetched_at)}>{relativeTime(s.fetched_at)}</td>
+      <td><Switch checked={!s.off} disabled={!!busy} label={s.off ? `启用订阅 ${s.id}` : `停用订阅 ${s.id}`} onCheckedChange={a.enable} /></td>
+      <td className="right">
+        <span className="inline-flex items-center gap-0.5">
+          {busy && <Loader2 className="spin mr-1 size-4 text-muted" aria-label={busy} />}
+          <Button variant="ghost" size="icon" title="查看节点" aria-label={`查看订阅 ${s.id} 的节点`} onClick={onOpen}><Eye /></Button>
+          <Button variant="ghost" size="icon" title="编辑" aria-label={`编辑订阅 ${s.id}`} onClick={a.edit}><Pencil /></Button>
+          <Button variant="ghost" size="icon" title={s.local ? "重新解析" : "立即刷新"} aria-label={`${s.local ? "重新解析" : "刷新"}订阅 ${s.id}`} disabled={!!busy} onClick={a.reload}><RefreshCw /></Button>
+          <Button variant="ghost" size="icon" title="删除" aria-label={`删除订阅 ${s.id}`} className="text-danger" disabled={!!busy} onClick={a.remove}><Trash2 /></Button>
+        </span>
+      </td>
+    </tr>
   );
 }
 
@@ -348,7 +395,6 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   const infos = nodes?.filter((d) => d.info).length ?? 0;
   const LIMIT = 150;
   const visible = showAll ? shown : shown.slice(0, LIMIT);
-  const everyOptions = EVERY.some(([m]) => m === (s.every_min ?? 0)) ? EVERY : [...EVERY, [s.every_min!, everyText(s.every_min)] as [number, string]];
   const format = s.format === "links" ? "分享链接" : s.format === "clash" ? "Clash 格式" : "";
 
   return (
@@ -365,7 +411,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
             ) : (
               <>
                 {!s.local && <Button variant="outline" onClick={a.reload}><RefreshCw />刷新</Button>}
-                <Button variant="outline" onClick={a.edit}><FileText />{s.local ? "添加或替换节点" : "更换地址"}</Button>
+                <Button variant="outline" onClick={a.edit}><Pencil />编辑</Button>
               </>
             )}
             <Menu items={subMenu(s, a)} disabled={!!busy} />
@@ -373,6 +419,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
         }
       />
       {alerts}
+      {s.off && <ErrorBox tone="warning" text={`订阅 ${s.id} 已停用：${STOPPED_HINT}`} />}
       {s.last_error && <ErrorBox text={`${relativeTime(s.checked_at)}刷新失败：${s.last_error}。以下为${relativeTime(s.fetched_at)}获取的节点。`} />}
 
       <Card className="platform-directory-card platform-detail-header-card">
@@ -381,11 +428,11 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
             <RegionIcon icon={s.local ? FileText : Rss} size="detail" />
             <div className="min-w-0">
               <h3 className="truncate">{s.count} 个节点</h3>
-              <p>{s.local ? "本地订阅" : "远程订阅"}{format && ` · ${format}`} · {relativeTime(s.fetched_at)}更新{s.skipped ? ` · ${s.skipped} 行无法识别` : ""}</p>
+              <p>{s.local ? "本地订阅" : `远程订阅（${s.host || "—"}）`}{format && ` · ${format}`} · {relativeTime(s.fetched_at)}更新{s.skipped ? ` · ${s.skipped} 行无法识别` : ""}</p>
             </div>
           </div>
           <div className="platform-detail-header-meta">
-            <div className="flex flex-wrap justify-end gap-1.5"><SubBadges s={s} problems /></div>
+            <div className="flex flex-wrap justify-end gap-1.5"><SubStatus s={s} /></div>
             <span>{s.tested_at ? `${s.usable} 个可用，${relativeTime(s.tested_at)}测试` : "尚未测试延迟"}</span>
           </div>
         </div>
@@ -395,16 +442,9 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
               已添加的节点：<span className="font-semibold text-fg">{used.length ? used.map((n) => `${n.id}（${n.region ? plainName(n.source!.name) : n.source!.name}）`).join("、") : "暂无"}</span>
             </div>
             {!s.local && (
-              <label className="flex shrink-0 items-center gap-2 text-[13px] text-muted">
-                自动刷新
-                <Select aria-label="自动刷新" className="field-sm !w-auto" value={s.every_min ?? 0} disabled={!!busy} onChange={(e) => a.every(Number(e.target.value))}>
-                  {everyOptions.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
-                </Select>
-              </label>
-            )}
-            {/* 生效条件写在页面上：开着自动刷新却没有刷新时，原因多半在这里。 */}
-            {!s.local && !!s.every_min && (
-              <p className="field-hint basis-full text-right">自动刷新仅在 cc-cluster web 或 cc-cluster watch 运行期间执行；已添加的节点随订阅更新，使用中的节点更新后，相关槽位重新核对出口。</p>
+              <span className="shrink-0 text-[13px] text-muted" title="在 cc-cluster web 或 cc-cluster watch 运行期间执行；在“编辑”中修改">
+                自动刷新：<span className="font-semibold text-fg">{everyText(s.every_min) || "不自动刷新"}</span>
+              </span>
             )}
           </div>
         </div>
@@ -741,48 +781,75 @@ hysteria2://…  socks5://用户:密码@地址:端口  http://地址:端口
 也可粘贴 base64 订阅的内容，或完整的 Clash 配置（含 proxies 列表）。`;
 
 /** 添加订阅，或修改一个订阅的来源。修改时先读取现有的地址或内容填入，可以直接编辑。 */
-function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose: () => void; onDone: (id: string, text: string, notice?: Notice | null) => void }) {
-  const sub = editing?.mode === "edit" ? editing.sub : null;
+/** 订阅的来源：订阅地址或粘贴的内容；添加订阅与编辑面板共用。current 为正在编辑的订阅。 */
+function SourceFields({ kind, setKind, url, setUrl, content, setContent, loading, current }: {
+  kind: "url" | "content";
+  setKind: (k: "url" | "content") => void;
+  url: string;
+  setUrl: (v: string) => void;
+  content: string;
+  setContent: (v: string) => void;
+  loading?: boolean;
+  current?: Sub;
+}) {
+  const panel = useId();
+  const [showUrl, setShowUrl] = useState(false);
+  return (
+    <div className="flex flex-col gap-3">
+      <Tabs label="来源" panel={panel} value={kind} onChange={setKind} items={[["url", "订阅地址"], ["content", "粘贴内容"]]} />
+      <div {...tabPanelProps(panel, kind)}>
+        {kind === "url" ? (
+          <Field label="订阅地址" hint={<>支持 Clash（Mihomo）格式与通用的 base64 订阅。由本机直接访问订阅服务器，不经过任何槽位的出口。{current?.local && " 保存后该订阅转为远程订阅，原有内容不再保留。"}</>}>
+            {/* 地址里通常带有令牌，默认遮住；需要核对或修改时可以显示。 */}
+            <span className="flex items-stretch gap-2">
+              <Input aria-label="订阅地址" type={showUrl ? "url" : "password"} autoComplete="off" spellCheck={false} disabled={loading} placeholder={loading ? "读取中…" : "https://…"} value={url} onChange={(e) => setUrl(e.target.value)} />
+              <Button variant="outline" aria-pressed={showUrl} onClick={() => setShowUrl((v) => !v)}>{showUrl ? "隐藏" : "显示"}</Button>
+            </span>
+          </Field>
+        ) : (
+          <Field label="订阅内容" hint={current && !current.local ? "保存后该订阅转为本地订阅，不再从原地址获取。" : undefined}>
+            <Textarea aria-label="订阅内容" rows={10} spellCheck={false} disabled={loading} placeholder={loading ? "读取中…" : CONTENT_PLACEHOLDER} value={content} onChange={(e) => setContent(e.target.value)} />
+          </Field>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 远程订阅自动刷新的间隔。不在预设中的间隔（命令行设置的）也列出。 */
+function EveryField({ value, onChange }: { value: number; onChange: (minutes: number) => void }) {
+  const options = EVERY.some(([m]) => m === value) ? EVERY : [...EVERY, [value, everyText(value)] as [number, string]];
+  return (
+    <Field label="自动刷新" hint="在 cc-cluster web 或 cc-cluster watch 运行期间执行。已添加的节点随订阅更新，使用中的节点更新后，相关槽位重新核对出口。">
+      <Select aria-label="自动刷新" value={value} onChange={(e) => onChange(Number(e.target.value))}>
+        {options.map(([m, label]) => <option key={m} value={m}>{label}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
+const SECRET_HINT = "订阅地址通常包含令牌，分享链接包含节点密码，两者仅保存在本机的数据目录中。";
+
+function AddSubDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (id: string, text: string) => void }) {
   const [id, setId] = useState("");
   const [note, setNote] = useState("");
   const [kind, setKind] = useState<"url" | "content">("url");
-  const panel = useId();
   const [url, setUrl] = useState("");
   const [content, setContent] = useState("");
-  const [showUrl, setShowUrl] = useState(false);
-  // 修改时正在读取现有的来源。
-  const [loading, setLoading] = useState(false);
+  const [every, setEvery] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const open = !!editing;
-  const key = sub?.id ?? "";
   useEffect(() => {
     if (!open) return;
     setId("");
     setNote("");
+    setKind("url");
     setUrl("");
-    setShowUrl(false);
     setContent("");
+    setEvery(0);
     setError("");
-    setKind(sub?.local ? "content" : "url");
-    if (!sub) return;
-    let live = true;
-    setLoading(true);
-    api
-      .subSource(sub.id)
-      .then((s) => {
-        if (!live) return;
-        setUrl(s.url);
-        setContent(s.content);
-      })
-      .catch((e) => live && setError(`读取现有来源失败：${errorText(e)}`))
-      .finally(() => live && setLoading(false));
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, key]);
+  }, [open]);
 
   const filled = kind === "url" ? !!url.trim() : !!content.trim();
   const save = async () => {
@@ -790,13 +857,8 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
     setError("");
     try {
       const source = kind === "url" ? { url: url.trim() } : { content };
-      if (sub) {
-        const r = await api.setSubSource(sub.id, source);
-        onDone(sub.id, refreshText(sub.id, r.data), refreshNotice(sub.id, r.data));
-      } else {
-        const r = await api.addSub(id.trim(), source, note.trim());
-        onDone(r.data.id, `已添加订阅 ${r.data.id}：${r.data.count} 个节点${skippedText(r.data.skipped)}。`);
-      }
+      const r = await api.addSub(id.trim(), source, note.trim(), kind === "url" ? every : 0);
+      onDone(r.data.id, `已添加订阅 ${r.data.id}：${r.data.count} 个节点${skippedText(r.data.skipped)}。`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -808,50 +870,185 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
     <Dialog
       open={open}
       onClose={onClose}
-      title={sub ? `修改订阅 ${sub.id} 的来源` : "添加订阅"}
+      title="添加订阅"
       error={error}
       busy={saving}
       form
       onSubmit={() => void save()}
-      description={sub ? "订阅地址通常包含令牌，分享链接包含节点密码，两者仅保存在本机的数据目录中。保存后按新的来源更新节点。" : "订阅地址通常包含令牌，分享链接包含节点密码，两者仅保存在本机的数据目录中。"}
+      description={SECRET_HINT}
       className="mid"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button type="submit" disabled={saving || loading || !filled || (!sub && !id.trim())}>{saving ? (sub ? "保存中…" : "添加中…") : sub ? "保存配置" : "添加"}</Button>
+          <Button type="submit" disabled={saving || !filled || !id.trim()}>{saving ? "添加中…" : "添加"}</Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        {!sub && (
-          <FormGrid>
-            <Field label="名称" hint={ID_HINT} error={ERRORS.id} required>
-              <NameInput aria-label="订阅名称" value={id} placeholder="例如 air" onChange={(e) => setId(e.target.value)} />
-            </Field>
-            <Field label="备注">
-              <Input aria-label="订阅备注" value={note} maxLength={NOTE_MAX} placeholder={NOTE_PLACEHOLDER} onChange={(e) => setNote(e.target.value)} />
-            </Field>
-          </FormGrid>
-        )}
-
-        <Tabs label="来源" panel={panel} value={kind} onChange={setKind} items={[["url", "订阅地址"], ["content", "粘贴内容"]]} />
-
-        <div {...tabPanelProps(panel, kind)}>
-        {kind === "url" ? (
-          <Field label="订阅地址" hint={<>支持 Clash（Mihomo）格式与通用的 base64 订阅。由本机直接访问订阅服务器，不经过任何槽位的出口。{sub?.local && " 保存后该订阅转为远程订阅，原有内容不再保留。"}</>}>
-            {/* 地址里通常带有令牌，默认遮住；需要核对或修改时可以显示。 */}
-            <span className="flex items-stretch gap-2">
-              <Input aria-label="订阅地址" type={showUrl ? "url" : "password"} autoComplete="off" spellCheck={false} disabled={loading} placeholder={loading ? "读取中…" : "https://…"} value={url} onChange={(e) => setUrl(e.target.value)} />
-              <Button variant="outline" aria-pressed={showUrl} onClick={() => setShowUrl((v) => !v)}>{showUrl ? "隐藏" : "显示"}</Button>
-            </span>
+        <FormGrid>
+          <Field label="名称" hint={ID_HINT} error={ERRORS.id} required>
+            <NameInput aria-label="订阅名称" value={id} placeholder="例如 air" onChange={(e) => setId(e.target.value)} />
           </Field>
-        ) : (
-          <Field label="订阅内容" hint={sub && !sub.local ? "保存后该订阅转为本地订阅，不再从原地址获取。" : undefined}>
-            <Textarea aria-label="订阅内容" rows={10} spellCheck={false} disabled={loading} placeholder={loading ? "读取中…" : CONTENT_PLACEHOLDER} value={content} onChange={(e) => setContent(e.target.value)} />
+          <Field label="备注">
+            <Input aria-label="订阅备注" value={note} maxLength={NOTE_MAX} placeholder={NOTE_PLACEHOLDER} onChange={(e) => setNote(e.target.value)} />
           </Field>
-        )}
-        </div>
+        </FormGrid>
+        <SourceFields kind={kind} setKind={setKind} url={url} setUrl={setUrl} content={content} setContent={setContent} />
+        {kind === "url" && <EveryField value={every} onChange={setEvery} />}
       </div>
     </Dialog>
+  );
+}
+
+/** 右侧的编辑面板：订阅的状态，配置（备注、启用、来源、自动刷新，一并保存），以及运维操作。 */
+function SubEditPanel({ sub, busy, a, onClose, onSaved }: { sub: Sub | null; busy?: string; a: SubActions | null; onClose: () => void; onSaved: (text: string, notice: Notice | null) => void }) {
+  const [note, setNote] = useState("");
+  const [enabled, setEnabled] = useState(true);
+  const [kind, setKind] = useState<"url" | "content">("url");
+  const [url, setUrl] = useState("");
+  const [content, setContent] = useState("");
+  const [every, setEvery] = useState(0);
+  // 打开时读到的来源：保存时据此判断来源是否修改过，未修改时不重新获取。
+  const [orig, setOrig] = useState<{ url: string; content: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  // 只在打开（或换成另一个订阅）时填入；同一订阅的现状刷新不覆盖正在编辑的内容。
+  const key = sub?.id ?? "";
+  useEffect(() => {
+    if (!sub) return;
+    setNote(sub.note ?? "");
+    setEnabled(!sub.off);
+    setKind(sub.local ? "content" : "url");
+    setEvery(sub.every_min ?? 0);
+    setUrl("");
+    setContent("");
+    setOrig(null);
+    setError("");
+    let live = true;
+    setLoading(true);
+    api
+      .subSource(sub.id)
+      .then((s) => {
+        if (!live) return;
+        setUrl(s.url);
+        setContent(s.content);
+        setOrig(s);
+      })
+      .catch((e) => live && setError(`读取现有来源失败：${errorText(e)}`))
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  const filled = kind === "url" ? !!url.trim() : !!content.trim();
+  // 依次保存修改过的项：备注、来源（修改后立即按新来源获取节点）、自动刷新、启用。
+  const save = async () => {
+    if (!sub) return;
+    setSaving(true);
+    setError("");
+    try {
+      let text = "";
+      let notice: Notice | null = null;
+      if (note.trim() !== (sub.note ?? "")) await api.setNote("subs", sub.id, note.trim());
+      const changed = !orig || (kind === "url" ? !!sub.local || url.trim() !== orig.url : !sub.local || content !== orig.content);
+      if (changed) {
+        const r = await api.setSubSource(sub.id, kind === "url" ? { url: url.trim() } : { content });
+        text = refreshText(sub.id, r.data);
+        notice = refreshNotice(sub.id, r.data);
+      }
+      const want = kind === "url" ? every : 0;
+      if (want !== (sub.every_min ?? 0)) await api.setSubEvery(sub.id, want);
+      if (enabled === !!sub.off) await api.setSubEnabled(sub.id, enabled);
+      onSaved(text || `已保存订阅 ${sub.id} 的配置`, notice);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const checked = sub && !sub.local ? (sub.checked_at ?? sub.fetched_at) : undefined;
+  return (
+    <Dialog
+      open={!!sub}
+      onClose={onClose}
+      title={sub ? `订阅 ${sub.id}` : ""}
+      className="drawer"
+      error={error}
+      busy={saving}
+      form
+      onSubmit={() => void save()}
+      description={`修改后点击“保存配置”。${SECRET_HINT}`}
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>取消</Button>
+          <Button type="submit" disabled={saving || loading || !filled}>{saving ? "保存中…" : "保存配置"}</Button>
+        </>
+      }
+    >
+      {sub && a && (
+        <div className="platform-drawer-layout !mt-0">
+          <section className="platform-drawer-section">
+            <div className="platform-drawer-section-head">
+              <h4>订阅状态</h4>
+            </div>
+            <div className="stats-grid !mt-0">
+              <div><span>状态</span><p><SubStatus s={sub} /></p></div>
+              <div><span>可用 / 全部</span><p className="mono">{sub.tested_at ? sub.usable : "—"} / {sub.count}</p></div>
+              <div><span>添加时间</span><p>{sub.created_at ? clockTime(sub.created_at) : "—"}</p></div>
+              <div><span>上次检查</span><p>{checked ? `${clockTime(checked)}（${relativeTime(checked)}）` : "—"}</p></div>
+              <div><span>上次更新</span><p>{clockTime(sub.fetched_at)}（{relativeTime(sub.fetched_at)}）</p></div>
+              <div><span>上次测试</span><p>{sub.tested_at ? `${clockTime(sub.tested_at)}（${relativeTime(sub.tested_at)}）` : "未测试"}</p></div>
+            </div>
+            {!sub.local && (sub.last_error ? <div className="callout callout-error">最近一次刷新失败：{sub.last_error}</div> : <p className="field-hint !mt-0">最近一次刷新成功。</p>)}
+          </section>
+
+          <section className="platform-drawer-section">
+            <div className="platform-drawer-section-head">
+              <h4>订阅配置</h4>
+            </div>
+            <div className="flex flex-col gap-4">
+              <Field label="备注">
+                <Input aria-label="订阅备注" value={note} maxLength={NOTE_MAX} placeholder={NOTE_PLACEHOLDER} onChange={(e) => setNote(e.target.value)} />
+              </Field>
+              <SwitchItem label="启用" hint={STOPPED_HINT} checked={enabled} onChange={setEnabled} />
+              <SourceFields kind={kind} setKind={setKind} url={url} setUrl={setUrl} content={content} setContent={setContent} loading={loading} current={sub} />
+              {kind === "url" && <EveryField value={every} onChange={setEvery} />}
+            </div>
+          </section>
+
+          <section className="platform-drawer-section platform-ops-section">
+            <div className="platform-drawer-section-head">
+              <h4>运维操作</h4>
+            </div>
+            <div className="platform-ops-list">
+              <OpItem title={sub.local ? "重新解析" : "立即刷新"} hint={sub.local ? "按保存的内容重新解析节点。" : "从订阅地址获取最新的节点。"}>
+                <Button variant="outline" disabled={!!busy} onClick={a.reload}>{busy ?? (sub.local ? "重新解析" : "立即刷新")}</Button>
+              </OpItem>
+              <OpItem title="删除订阅" hint="已从该订阅添加的节点不受影响，但不再随订阅更新。">
+                <Button variant="destructive" disabled={!!busy} onClick={a.remove}>删除…</Button>
+              </OpItem>
+            </div>
+          </section>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/** 右侧面板中的一项操作：标题、说明与按钮。节点池的详情面板也用它。 */
+export function OpItem({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
+  return (
+    <div className="platform-op-item">
+      <div className="platform-op-copy">
+        <h5>{title}</h5>
+        <p className="platform-op-hint">{hint}</p>
+      </div>
+      {children}
+    </div>
   );
 }
