@@ -1251,27 +1251,38 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("直出", func(t *testing.T) {
+	t.Run("订阅节点作出口", func(t *testing.T) {
 		e.t = t
 		// 不用落地：订阅里的节点直接当出口。测试里的“节点”是假中转，目标看到的来源是它在远端网络的地址。
-		// 直出的网关由管理器按默认值创建；这里先建好同名的，让它用测试的网络与探测地址。
+		// 不经中转时的网关由管理器按默认值创建；这里先建好同名的，让它用测试的网络与探测地址。
 		must(t, e.eng.AddGateway(model.Gateway{
 			ID: engine.DirectGatewayID, EgressNetwork: netEgress, Pool: "10.213.249.0/24",
 			DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: []string{"http://" + ipTarget + "/json"},
 			ConnectURLs: []string{"http://" + ipTarget + "/"},
 		}))
+		sub, err := e.st.Sub("s")
+		must(t, err)
+		sub.Proxies = append(sub.Proxies, model.SubProxy{Name: "第二个节点", Proxy: map[string]any{"type": "socks5", "server": ipTransit2Egress, "port": 1080}})
+		must(t, e.st.SaveSub(sub, false))
 		const seenDirect = `^OK SEEN 198\.51\.100\.2$`
+		const seenSecond = `^OK SEEN 198\.51\.100\.9$`
 		for _, id := range []string{"d1", "d2"} {
-			gw, exit, err := e.eng.PrepareDirect(e.ctx, id, "s", "能用的节点")
+			gw, exit, undo, err := e.eng.PrepareExit(id, "", &engine.SubRef{Sub: "s", Name: "能用的节点"}, "")
 			must(t, err)
-			if gw != engine.DirectGatewayID || exit != id+"-exit" {
-				t.Fatalf("直出的网关与出口节点: %s %s", gw, exit)
+			if gw != engine.DirectGatewayID || exit != engine.ExitNodeID(id) {
+				t.Fatalf("不经中转的网关与专用出口节点: %s %s", gw, exit)
 			}
-			_, _, err = e.eng.AddSlot(e.ctx, model.Slot{
+			_, warnings, err := e.eng.AddSlot(e.ctx, model.Slot{
 				ID: id, Gateway: gw, Landing: exit, Shell: "/bin/sh", UID: os.Getuid(), GID: os.Getgid(),
 				Mounts: []model.Mount{{Source: e.bin, Target: "/opt/e2e", ReadOnly: true}},
 			}, engine.SlotOptions{})
-			must(t, err)
+			if err != nil {
+				undo()
+				t.Fatal(err)
+			}
+			if id == "d2" && !strings.Contains(strings.Join(warnings, "\n"), "已是槽位 d1 的出口") {
+				t.Errorf("两个槽位选同一个订阅节点时应提醒出口地址相同: %v", warnings)
+			}
 			e.up(id, ipTransitRemote)
 		}
 		// 不带中转的网关接了两个槽，各自从自己固定的节点出去。
@@ -1279,11 +1290,48 @@ func TestEndToEnd(t *testing.T) {
 		e.expect("d2 从它的节点出去", seenDirect, e.w("d2", "get", ipTarget, "80"))
 		e.expect("A 不受影响", seenA, e.w("a", "get", ipTarget, "80"))
 		if n, err := e.st.Node("d1-exit"); err != nil || !n.Direct || n.Role != model.RoleLanding || n.Source == nil {
-			t.Errorf("直出的出口节点应标记为直出并记下来源: %+v %v", n, err)
+			t.Errorf("专用出口节点应带标记并记下来源: %+v %v", n, err)
 		}
-		if _, _, err := e.eng.PrepareDirect(e.ctx, "d3", "s", "没有这个节点"); err == nil {
-			t.Error("订阅里没有的节点不能直出")
+		if _, _, _, err := e.eng.PrepareExit("d3", "", &engine.SubRef{Sub: "s", Name: "没有这个节点"}, ""); err == nil {
+			t.Error("订阅里没有的节点不能作为出口")
 		}
+
+		set := func(ed engine.SlotEdit) {
+			t.Helper()
+			_, warnings, err := e.eng.SetSlot(e.ctx, "d1", ed)
+			must(t, err)
+			if w := strings.Join(warnings, "\n"); !strings.Contains(w, "出口已更换") || !strings.Contains(w, "已撤线") {
+				t.Errorf("更换出口应提醒出口改变与已撤线: %s", w)
+			}
+			e.expect("更换出口后 d1 只剩 lo", `^lo$`, e.wsh("d1", "ls /sys/class/net | tr '\\n' ' ' | sed 's/ $//'"))
+			e.expect("d2 不受影响", seenDirect, e.w("d2", "get", ipTarget, "80"))
+		}
+		// 换成订阅中的另一个节点：替换专用出口节点的片段，复测后从新节点出去。
+		set(engine.SlotEdit{ExitSub: &engine.SubRef{Sub: "s", Name: "第二个节点"}})
+		if n, err := e.st.Node("d1-exit"); err != nil || n.Source == nil || n.Source.Name != "第二个节点" {
+			t.Errorf("专用出口节点应换成新的订阅节点: %+v %v", n, err)
+		}
+		e.up("d1", ipTransit2Remote)
+		e.expect("d1 改由第二个节点出去", seenSecond, e.w("d1", "get", ipTarget, "80"))
+		// 改为经中转使用落地：删除专用出口节点。
+		lb, gwMain := "lb", "main"
+		set(engine.SlotEdit{Landing: &lb, Gateway: &gwMain})
+		if _, err := e.st.Node("d1-exit"); err == nil {
+			t.Error("改用落地后，专用出口节点应已删除")
+		}
+		e.up("d1", ipLandB)
+		e.expect("d1 改由落地出去", seenB, e.w("d1", "get", ipTarget, "80"))
+		// 再改回订阅节点且不经中转：重新登记专用出口节点，沿用不带中转的网关。
+		direct := ""
+		_, _, err = e.eng.SetSlot(e.ctx, "d1", engine.SlotEdit{ExitSub: &engine.SubRef{Sub: "s", Name: "能用的节点"}, Gateway: &direct})
+		must(t, err)
+		if sl, _ := e.st.Slot("d1"); sl.Gateway != engine.DirectGatewayID || sl.Landing != "d1-exit" {
+			t.Errorf("应回到不带中转的网关与专用出口节点: %+v", sl)
+		}
+		e.up("d1", ipTransitRemote)
+		e.expect("d1 回到原来的节点", seenDirect, e.w("d1", "get", ipTarget, "80"))
+		e.expect("A 仍不受影响", seenA, e.w("a", "get", ipTarget, "80"))
+
 		// 删除槽位时，它专用的出口节点一起删掉。
 		for _, id := range []string{"d1", "d2"} {
 			must(t, e.eng.SlotRemove(e.ctx, id, true))

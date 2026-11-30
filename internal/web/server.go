@@ -1073,9 +1073,9 @@ func (s *Server) slotAdd(c *call) (any, error) {
 		FakeDMI  bool     `json:"fake_dmi"`
 		FakeProc bool     `json:"fake_proc"`
 		Tmux     bool     `json:"tmux_bridge"`
-		// 直出时给出订阅和其中的节点名，网关与落地由服务端准备。
-		DirectSub  string `json:"direct_sub"`
-		DirectName string `json:"direct_name"`
+		// 出口为订阅中的节点时给出订阅和其中的节点名，不给 landing；gateway 为空表示不经中转。
+		ExitSub  string `json:"exit_sub"`
+		ExitName string `json:"exit_name"`
 	}
 	if err := c.body(&in); err != nil {
 		return nil, err
@@ -1099,33 +1099,35 @@ func (s *Server) slotAdd(c *call) (any, error) {
 		dir := filepath.Clean(m)
 		sl.Mounts = append(sl.Mounts, model.Mount{Source: dir, Target: dir})
 	}
-	// 直出：不用落地，把订阅里的一个节点登记成这个槽专用的出口，并放进不带中转的网关。
-	direct := in.DirectSub != ""
-	if direct {
-		gw, landing, err := c.eng.PrepareDirect(c.ctx, sl.ID, in.DirectSub, in.DirectName)
-		if err != nil {
-			return nil, err
-		}
-		sl.Gateway, sl.Landing = gw, landing
+	// 出口为订阅中的节点时登记为该槽位专用的出口节点；不经中转时使用（必要时创建）不带中转的网关。
+	var sub *engine.SubRef
+	if in.ExitSub != "" {
+		sub = &engine.SubRef{Sub: in.ExitSub, Name: in.ExitName}
 	}
-	_, warnings, err := c.eng.AddSlot(c.ctx, sl, engine.SlotOptions{Hostname: in.Hostname, User: in.User})
+	gw, landing, undo, err := c.eng.PrepareExit(sl.ID, in.Landing, sub, in.Gateway)
 	if err != nil {
-		if direct {
-			_ = c.eng.RemoveNode(sl.Landing)
-		}
 		return nil, err
 	}
-	if direct {
-		warnings = append(warnings, engine.DirectNotice)
+	sl.Gateway, sl.Landing = gw, landing
+	_, warnings, err := c.eng.AddSlot(c.ctx, sl, engine.SlotOptions{Hostname: in.Hostname, User: in.User})
+	if err != nil {
+		undo()
+		return nil, err
+	}
+	if sub != nil {
+		warnings = append(warnings, engine.SubExitNotice)
 	}
 	return map[string]any{"warnings": orEmpty(warnings)}, nil
 }
 
 // slotSet 修改已有槽位的配置。只处理请求里给出的字段；内存上限用和新建时相同的写法，空串表示不限。
+// gateway 为空串表示不经中转；exit_sub 与 exit_name 表示改用订阅中的节点作为出口。
 func (s *Server) slotSet(c *call) (any, error) {
 	var in struct {
 		Gateway  *string  `json:"gateway"`
 		Landing  *string  `json:"landing"`
+		ExitSub  *string  `json:"exit_sub"`
+		ExitName string   `json:"exit_name"`
 		TZ       *string  `json:"tz"`
 		Memory   *string  `json:"memory"`
 		CPUs     *float64 `json:"cpus"`
@@ -1136,6 +1138,9 @@ func (s *Server) slotSet(c *call) (any, error) {
 		return nil, err
 	}
 	ed := engine.SlotEdit{Gateway: in.Gateway, Landing: in.Landing, TZ: in.TZ, CPUs: in.CPUs, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc}
+	if in.ExitSub != nil {
+		ed.ExitSub = &engine.SubRef{Sub: *in.ExitSub, Name: in.ExitName}
+	}
 	if in.Memory != nil {
 		n, err := model.ParseBytes(*in.Memory)
 		if err != nil {

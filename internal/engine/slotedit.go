@@ -9,12 +9,16 @@ import (
 
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/netplan"
+	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
 
 // SlotEdit 是对已有槽位的修改；为 nil 的项保持不变。
 // 身份（machine-id、主机名、MAC、用户名）与 HOME 不在其中：它们随槽位保留，不能修改。
 type SlotEdit struct {
-	Landing     *string
+	// Landing 与 ExitSub 是出口，最多指定一个：已添加的落地，或订阅中的节点（登记为槽位专用的出口节点）。
+	Landing *string
+	ExitSub *SubRef
+	// Gateway 是线路；空串表示不经中转，使用不带中转的网关 DirectGatewayID（不存在时创建）。
 	Gateway     *string
 	Image       *string
 	TZ          *string
@@ -28,7 +32,7 @@ type SlotEdit struct {
 
 // Empty 报告是否没有任何修改。
 func (ed SlotEdit) Empty() bool {
-	return ed.Landing == nil && ed.Gateway == nil && ed.Image == nil && ed.TZ == nil && ed.Lang == nil &&
+	return ed.Landing == nil && ed.ExitSub == nil && ed.Gateway == nil && ed.Image == nil && ed.TZ == nil && ed.Lang == nil &&
 		ed.MemoryBytes == nil && ed.CPUs == nil && ed.PidsLimit == nil && ed.FakeDMI == nil && ed.FakeProc == nil
 }
 
@@ -36,7 +40,7 @@ func (ed SlotEdit) Empty() bool {
 // 只改配置：运行中的槽位变为“配置待应用”，重新启动（worker 的规格变了时重建）后生效。
 //
 // 更换网关时槽位在新网关的地址池里重新分配网段；它在原网关上的线随即撤掉（两个网关的地址互不相通）。
-// 直出的槽位的出口节点与网关由管理器创建，不能更换。
+// 出口改为订阅中的节点时，该节点登记为槽位专用的出口节点（已有时替换其片段）；改为落地时删除该节点。
 func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model.Slot, warnings []string, err error) {
 	unlock, err := e.st.Lock()
 	if err != nil {
@@ -53,19 +57,54 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 	if ed.Empty() {
 		return sl, nil, errors.New("未指定要修改的项")
 	}
+	if ed.Landing != nil && ed.ExitSub != nil {
+		return sl, nil, errors.New("落地与订阅中的节点只能指定一个")
+	}
 	old := sl
 	set := func(name string, differs bool) {
 		if differs {
 			changed = append(changed, name)
 		}
 	}
+	// exitNode 是要新建或替换的槽位专用出口节点，在撤线之后保存；newGW 是要创建的不带中转的网关。
+	var exitNode *model.Node
+	var newGW *model.Gateway
 	if ed.Landing != nil {
 		set("落地 "+*ed.Landing, sl.Landing != *ed.Landing)
 		sl.Landing = *ed.Landing
 	}
+	if ed.ExitSub != nil {
+		n, err := e.subExitNode(id, *ed.ExitSub)
+		if err != nil {
+			return out, nil, err
+		}
+		cur, cerr := e.st.Node(n.ID)
+		switch {
+		case cerr != nil && !errors.Is(cerr, store.ErrNotFound):
+			return out, nil, cerr
+		case cerr == nil && exitOwner(cur) != id:
+			return out, nil, fmt.Errorf("节点 %s 已存在且不是该槽位专用的出口节点，无法登记；请先删除该节点", n.ID)
+		case cerr == nil && sameJSON(cur.Proxy, n.Proxy) && cur.Source != nil && *cur.Source == *n.Source:
+		default:
+			exitNode = &n
+		}
+		set("出口 "+exitLabel(n), sl.Landing != n.ID || exitNode != nil)
+		sl.Landing = n.ID
+	}
 	if ed.Gateway != nil {
-		set("网关 "+*ed.Gateway, sl.Gateway != *ed.Gateway)
-		sl.Gateway = *ed.Gateway
+		gid := *ed.Gateway
+		if gid == "" {
+			g, create, err := e.directGateway()
+			if err != nil {
+				return out, nil, err
+			}
+			if create {
+				newGW = &g
+			}
+			gid = g.ID
+		}
+		set("网关 "+gid, sl.Gateway != gid)
+		sl.Gateway = gid
 	}
 	if ed.Image != nil {
 		set("镜像", sl.Image != *ed.Image)
@@ -103,26 +142,32 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 		return sl, []string{"各项与当前配置相同，未作改动"}, nil
 	}
 
-	exitChanged := sl.Landing != old.Landing || sl.Gateway != old.Gateway
-	if exitChanged {
-		if n, nerr := e.st.Node(old.Landing); nerr == nil && n.Direct {
-			return out, nil, fmt.Errorf("槽位 %s 为直出，出口节点与网关由管理器创建，不能更换；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建", id)
-		}
-	}
-	gw, err := e.st.Gateway(sl.Gateway)
-	if err != nil {
+	exitChanged := sl.Landing != old.Landing || sl.Gateway != old.Gateway || exitNode != nil
+	var gw model.Gateway
+	if newGW != nil {
+		gw = *newGW
+	} else if gw, err = e.st.Gateway(sl.Gateway); err != nil {
 		return out, nil, err
 	}
 	gw.Normalize()
-	landing, err := e.st.Node(sl.Landing)
-	if err != nil {
+	var landing model.Node
+	if exitNode != nil {
+		landing = *exitNode
+	} else if landing, err = e.st.Node(sl.Landing); err != nil {
 		return out, nil, err
 	}
 	if landing.Role != model.RoleLanding {
 		return out, nil, fmt.Errorf("节点 %s 的角色不是落地", landing.ID)
 	}
-	if landing.Direct && exitChanged {
-		return out, nil, fmt.Errorf("节点 %s 是直出槽位专用的出口，不能绑定到其他槽位", landing.ID)
+	if owner := exitOwner(landing); owner != "" && owner != id {
+		return out, nil, fmt.Errorf("节点 %s 是槽位 %s 专用的出口节点，不能用于其他槽位；需要多个槽位共用该出口时，请将订阅中的节点添加为落地后选用", landing.ID, owner)
+	}
+	// 原出口是该槽位专用的出口节点、现在不再使用时，保存后删除。
+	dropExit := ""
+	if sl.Landing != old.Landing {
+		if n, nerr := e.st.Node(old.Landing); nerr == nil && exitOwner(n) == id {
+			dropExit = n.ID
+		}
 	}
 	if exitChanged && gw.Transit == "" {
 		// 不带中转的网关直连落地：落地就是首跳，需要事先知道它的地址（与 AddSlot 相同）。
@@ -130,7 +175,9 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 			if err := resolveFirstHop(ctx, &landing); err != nil {
 				return out, nil, err
 			}
-			if err := e.st.SaveNode(landing, false); err != nil {
+			if exitNode != nil {
+				exitNode = &landing
+			} else if err := e.st.SaveNode(landing, false); err != nil {
 				return out, nil, err
 			}
 		}
@@ -140,13 +187,17 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 	if err != nil {
 		return out, nil, err
 	}
+	nodes, err := e.nodeMap()
+	if err != nil {
+		return out, nil, err
+	}
 	var used []netip.Prefix
 	var sharing []string
 	for _, o := range all {
 		if o.ID == sl.ID {
 			continue
 		}
-		if o.Landing == sl.Landing {
+		if n, ok := nodes[o.Landing]; ok && sameExit(n, landing) {
 			sharing = append(sharing, o.ID)
 		}
 		if o.Gateway == sl.Gateway {
@@ -189,12 +240,29 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 			return out, nil, err
 		}
 	}
+	if newGW != nil {
+		err := e.st.SaveGateway(*newGW, true)
+		e.record("gateway.add", newGW.ID, err, "")
+		if err != nil {
+			return out, nil, err
+		}
+	}
+	if exitNode != nil {
+		if err := e.st.SaveNode(*exitNode, false); err != nil {
+			return out, nil, err
+		}
+	}
 	if err := e.st.SaveSlot(sl, false); err != nil {
 		return out, nil, err
 	}
 	if exitChanged {
 		_ = e.st.ClearApplied(id)
 		_ = e.st.ClearWatch(id)
+	}
+	if dropExit != "" {
+		if err := e.st.DeleteNode(dropExit); err != nil {
+			warnings = append(warnings, fmt.Sprintf("未能删除原出口节点 %s：%v", dropExit, err))
+		}
 	}
 	if sl.Gateway != old.Gateway {
 		// 原网关在运行就把这个槽的来源规则去掉（与 SlotRemove 相同）。
@@ -204,11 +272,17 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 			}
 		}
 	}
-	if sl.Landing != old.Landing {
-		warnings = append(warnings, fmt.Sprintf("出口由落地 %s 更换为 %s：重新启动后，该槽位中账号的出口 IP 随之改变", old.Landing, sl.Landing))
+	if sl.Landing != old.Landing || exitNode != nil {
+		from := "落地 " + old.Landing
+		if n, ok := nodes[old.Landing]; ok {
+			from = exitLabel(n)
+		}
+		warnings = append(warnings, fmt.Sprintf("出口已更换，原为%s，现为%s；重新启动后，该槽位中账号的出口 IP 随之改变", from, exitLabel(landing)))
 		if len(sharing) > 0 {
-			warnings = append(warnings, fmt.Sprintf("落地 %s 已绑定槽位 %s，这些槽位的出口地址相同；同一落地最多同时为 %d 个槽位接线",
-				sl.Landing, strings.Join(sharing, "、"), model.MaxSlotsPerLanding))
+			warnings = append(warnings, e.sharingNotice(landing, sharing))
+		}
+		if landing.Direct {
+			warnings = append(warnings, SubExitNotice)
 		}
 	}
 	if exitChanged {

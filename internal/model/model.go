@@ -83,8 +83,9 @@ type Node struct {
 	Source *NodeSource `json:"source,omitempty"`
 	// ExpectExitIP 是落地的预期出口地址；填了就必须与实测一致。
 	ExpectExitIP string `json:"expect_exit_ip,omitempty"`
-	// Direct 表示这是“直出”的出口：订阅里的一个节点直接当出口用，后面没有专门的落地。
-	// 它是多人共用的出口；被固定给一个槽位，不会自动换成别的节点。
+	// Direct 表示这是槽位专用的出口节点（名称为 <槽位>-exit）：订阅中的节点被选作某个槽位的出口时
+	// 由管理器登记，该槽位更换为其他出口或被删除时一并删除，不能用于其他槽位。出口地址为多人共用；
+	// 节点被固定，不会自动换成订阅中的其他节点。JSON 字段名沿用早期“直出”的叫法。
 	Direct bool `json:"direct,omitempty"`
 	// TZ 与 Lang 是落地所在地区的时区和语言；绑定它的槽位没有自己指定时沿用，
 	// 让槽内的时区与出口地区一致。

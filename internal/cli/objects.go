@@ -426,7 +426,7 @@ func (a *app) gatewayAdd(args []string) error {
 	var dns, echo, connect, backups multi
 	fs.Var(&backups, "backup", "备用中转，可重复指定，按顺序使用：主用不可用时核心自动切换，恢复后切回；出口由落地决定，不随之改变")
 	fs.Var(&connect, "connect-url", "连通性检查使用的地址，可重复指定（默认为 Google 与 Cloudflare 的 204 地址）；出口探测前用于分段检查链路")
-	fs.StringVar(&g.Transit, "transit", "", "中转节点；未指定时不经中转，各槽位直连自己的落地（或直出节点）")
+	fs.StringVar(&g.Transit, "transit", "", "中转节点；未指定时不经中转，各槽位直连自己的出口")
 	fs.StringVar(&g.EgressNetwork, "egress-network", "", "出口所在的 Docker 网络（默认 <容器名前缀>-egress）；不存在时创建为普通 bridge 网络")
 	fs.StringVar(&g.Pool, "pool", model.DefaultPool, "为各槽位分配 /30 网段的私有地址池")
 	fs.Var(&dns, "dns", "核心使用的 DNS 服务器，可重复；主机部分必须是 IP（默认 "+model.DefaultDNS+"）")
@@ -581,9 +581,10 @@ func (a *app) cmdSlot(ctx context.Context, args []string) error {
 
 // slotSet 修改已有槽位的配置。
 func (a *app) slotSet(ctx context.Context, args []string) error {
-	fs := a.newFlags("slot set", "slot set <槽位> [--landing 节点] [--gateway 网关] [--image 镜像] [--memory 大小] [--cpus 核数] [参数]")
-	landing := fs.String("landing", "", "更换绑定的落地节点；槽位随即撤线，重新启动后出口 IP 改变")
-	gateway := fs.String("gateway", "", "更换所属网关；槽位随即撤线")
+	fs := a.newFlags("slot set", "slot set <槽位> [--landing 节点 | --sub 订阅:节点名] [--gateway 网关] [--image 镜像] [--memory 大小] [--cpus 核数] [参数]")
+	landing := fs.String("landing", "", "改用该落地节点作为出口；槽位随即撤线，重新启动后出口 IP 改变")
+	subExit := fs.String("sub", "", "改用订阅中的该节点作为出口（格式为 订阅:节点名），登记为该槽位专用的出口节点；槽位随即撤线")
+	gateway := fs.String("gateway", "", "更换所属网关（是否经中转）；空字符串表示不经中转，使用不带中转的网关 "+engine.DirectGatewayID+"（不存在时创建）；槽位随即撤线")
 	image := fs.String("image", "", "worker 镜像；空字符串表示使用集群的镜像设置")
 	tz := fs.String("tz", "", "时区，例如 Asia/Shanghai；空字符串表示沿用落地的设置")
 	lang := fs.String("lang", "", "LANG；空字符串表示沿用落地的设置")
@@ -606,6 +607,10 @@ func (a *app) slotSet(ctx context.Context, args []string) error {
 		switch f.Name {
 		case "landing":
 			ed.Landing = landing
+		case "sub":
+			if ed.ExitSub, perr = parseSubRef(*subExit); perr == nil && ed.ExitSub == nil {
+				perr = errors.New("--sub 的格式应为 订阅:节点名")
+			}
 		case "gateway":
 			ed.Gateway = gateway
 		case "image":
@@ -723,12 +728,13 @@ func (a *app) slotUnmount(args []string) error {
 }
 
 func (a *app) slotAdd(args []string) error {
-	fs := a.newFlags("slot add", "slot add <槽位> (--gateway 网关 --landing 节点 | --direct 订阅:节点名) [参数]")
+	fs := a.newFlags("slot add", "slot add <槽位> (--landing 节点 | --sub 订阅:节点名) [--gateway 网关] [参数]")
 	s := model.Slot{UID: os.Getuid(), GID: os.Getgid()}
 	var mounts, envs multi
-	direct := fs.String("direct", "", "直出：不使用落地，直接以订阅中的该节点作为出口（格式为 订阅:节点名）。出口地址为多人共用；节点固定，不自动更换")
-	fs.StringVar(&s.Gateway, "gateway", "", "所属网关")
-	fs.StringVar(&s.Landing, "landing", "", "绑定的落地节点")
+	subExit := fs.String("sub", "", "以订阅中的该节点作为出口（格式为 订阅:节点名），登记为该槽位专用的出口节点 <槽位>-exit。出口地址为多人共用；节点固定，不自动更换")
+	direct := fs.String("direct", "", "同 --sub（旧写法）")
+	fs.StringVar(&s.Gateway, "gateway", "", "所属网关，决定是否经中转；未指定时不经中转，使用不带中转的网关 "+engine.DirectGatewayID+"（不存在时创建）")
+	fs.StringVar(&s.Landing, "landing", "", "以该落地节点作为出口")
 	fs.StringVar(&s.Image, "image", "", "worker 镜像；默认使用集群的镜像设置")
 	fs.StringVar(&s.Shell, "shell", model.DefaultShell, "worker 内的登录 shell")
 	fs.Var(&mounts, "mount", "挂载，格式为 宿主目录[:容器路径[:ro]]，可重复指定；仅指定宿主目录时 worker 内使用相同路径，相对路径按当前目录解析")
@@ -751,10 +757,20 @@ func (a *app) slotAdd(args []string) error {
 		return err
 	}
 	s.ID, s.Note = id, strings.TrimSpace(s.Note)
-	if *direct != "" && (s.Gateway != "" || s.Landing != "") {
-		return errors.New("--direct 不能与 --gateway、--landing 同时使用：直出的网关与出口节点由管理器创建")
+	if *subExit != "" && *direct != "" {
+		return errors.New("--sub 与 --direct 只能使用一个（--direct 是 --sub 的旧写法）")
 	}
-	if *direct == "" && (s.Gateway == "" || s.Landing == "") {
+	if *direct != "" {
+		subExit = direct
+	}
+	sub, err := parseSubRef(*subExit)
+	if err != nil {
+		return err
+	}
+	if (sub == nil) == (s.Landing == "") {
+		if sub != nil {
+			return errors.New("--landing 与 --sub 只能使用一个")
+		}
 		fs.Usage()
 		return errUsage
 	}
@@ -793,24 +809,18 @@ func (a *app) slotAdd(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	if *direct != "" {
-		subID, name, ok := strings.Cut(*direct, ":")
-		if !ok || subID == "" || name == "" {
-			return errors.New("--direct 的格式应为 订阅:节点名；节点名可用 sub nodes <订阅> 查看（按综合推荐排序）")
-		}
-		if s.Gateway, s.Landing, err = eng.PrepareDirect(ctx, s.ID, subID, name); err != nil {
-			return err
-		}
-	}
-	out, warnings, err := eng.AddSlot(ctx, s, opt)
+	gw, landing, undo, err := eng.PrepareExit(s.ID, s.Landing, sub, s.Gateway)
 	if err != nil {
-		if *direct != "" {
-			_ = eng.RemoveNode(s.Landing)
-		}
 		return err
 	}
-	if *direct != "" {
-		warnings = append(warnings, engine.DirectNotice)
+	s.Gateway, s.Landing = gw, landing
+	out, warnings, err := eng.AddSlot(ctx, s, opt)
+	if err != nil {
+		undo()
+		return err
+	}
+	if sub != nil {
+		warnings = append(warnings, engine.SubExitNotice)
 	}
 	for _, w := range warnings {
 		fmt.Fprintf(a.errw, "提醒：%s\n", w)
@@ -824,6 +834,18 @@ func (a *app) slotAdd(args []string) error {
 
 // bridgeNotice 在开启桥接时给出：这是一条信任边界，要让用户每次都看到。
 const bridgeNotice = "提醒：已开启宿主 tmux 桥接。槽内经其执行的命令在宿主上运行，使用当前用户的权限与宿主网络，不受该槽位的网络限制，手动断网（hold）对其无效。"
+
+// parseSubRef 解析 --sub 的取值“订阅:节点名”；为空时返回 nil。
+func parseSubRef(s string) (*engine.SubRef, error) {
+	if s == "" {
+		return nil, nil
+	}
+	sub, name, ok := strings.Cut(s, ":")
+	if !ok || sub == "" || name == "" {
+		return nil, errors.New("--sub 的格式应为 订阅:节点名；节点名可用 sub nodes <订阅> 查看（按综合推荐排序）")
+	}
+	return &engine.SubRef{Sub: sub, Name: name}, nil
+}
 
 func (a *app) printSlots(ctx context.Context, eng *engine.Engine) error {
 	sts, err := eng.SlotStatuses(ctx)

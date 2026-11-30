@@ -488,46 +488,134 @@ func (e *Engine) SubRemove(id string) (err error) {
 	return e.st.DeleteSub(id)
 }
 
-// DirectGatewayID 是“直出”槽位默认共用的那个不带中转的网关。
+// DirectGatewayID 是“不经中转”时默认使用的不带中转的网关，由管理器在需要时创建。
 const DirectGatewayID = "direct"
 
-// DirectNotice 是登记直出槽位时给用户的提醒。
-const DirectNotice = "该槽位直接使用订阅中的节点作为出口：出口地址为多人共用；节点已固定，不会自动更换，节点不可用时槽位无网络；需要其他出口时请删除槽位（保留 HOME 与身份）后以相同名称重新创建"
+// SubExitNotice 是以订阅中的节点作为槽位出口时给使用者的提醒。
+const SubExitNotice = "该槽位的出口为订阅中的节点：出口地址为多人共用；节点已固定，不会自动更换，节点不可用时槽位无网络"
 
-// PrepareDirect 为“不用落地、直接用订阅里的一个节点当出口”的槽位做准备：把订阅 subID 里名为
-// name 的节点登记为该槽专用的出口节点（<槽位>-exit，标记为直出），并确保有一个不带中转的网关。
-// 返回网关与出口节点的 ID，调用方接着用它们登记槽位；登记失败时应把出口节点删掉。
-//
-// 直出的出口就是这个节点本身：它被固定下来，不会自动换成订阅里的别的节点。
-func (e *Engine) PrepareDirect(ctx context.Context, slotID, subID, name string) (gateway, landing string, err error) {
+// SubRef 指定订阅中的一个节点。
+type SubRef struct {
+	Sub  string
+	Name string
+}
+
+// ExitNodeID 是槽位专用出口节点的名称。以订阅中的节点作为槽位的出口时，管理器把该节点登记为
+// 这个名称的落地（标记为 Direct）；槽位更换为其他出口或被删除时，该节点一并删除。
+func ExitNodeID(slotID string) string { return slotID + "-exit" }
+
+// exitOwner 返回槽位专用出口节点所属的槽位；n 不是这类节点时返回空串。
+func exitOwner(n model.Node) string {
+	if !n.Direct {
+		return ""
+	}
+	return strings.TrimSuffix(n.ID, "-exit")
+}
+
+// exitLabel 是出口在提示中的写法：落地写名称，槽位专用的出口写所取自的订阅节点。
+func exitLabel(n model.Node) string {
+	if n.Direct && n.Source != nil {
+		return fmt.Sprintf("订阅 %s 的节点 %s", n.Source.Sub, n.Source.Name)
+	}
+	return "落地 " + n.ID
+}
+
+// sameExit 报告两个落地是否为同一个出口：同一个节点，或片段相同（例如两个槽位各自以订阅中的同一个节点作为出口）。
+func sameExit(a, b model.Node) bool {
+	return a.ID == b.ID || model.ProxyHash(a.Proxy) == model.ProxyHash(b.Proxy)
+}
+
+// sharingNotice 是出口与其他槽位相同时的提醒。
+func (e *Engine) sharingNotice(landing model.Node, slots []string) string {
+	return fmt.Sprintf("%s 已是槽位 %s 的出口，这些槽位的出口地址相同；同一出口最多同时为 %d 个槽位接线",
+		exitLabel(landing), strings.Join(slots, "、"), e.landingLimit())
+}
+
+// nodeMap 按名称读取全部节点。
+func (e *Engine) nodeMap() (map[string]model.Node, error) {
+	ns, err := e.st.Nodes()
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]model.Node, len(ns))
+	for _, n := range ns {
+		m[n.ID] = n
+	}
+	return m, nil
+}
+
+// PrepareExit 为新建槽位 slotID 准备出口与线路，返回网关与落地的名称，调用方接着用它们创建槽位。
+// landing 与 sub 指定其一：sub 不为空时把订阅中的该节点登记为槽位专用的出口节点（ExitNodeID）。
+// gateway 为空表示不经中转：使用不带中转的网关 DirectGatewayID，不存在时创建。
+// 创建槽位失败时调用 undo 删除这里登记的出口节点。
+func (e *Engine) PrepareExit(slotID, landing string, sub *SubRef, gateway string) (gw, land string, undo func(), err error) {
+	undo = func() {}
 	if err := model.ValidateID("槽位", slotID); err != nil {
-		return "", "", err
+		return "", "", undo, err
 	}
-	landing = slotID + "-exit"
-	if err := e.NodeFromSub(ctx, model.Node{ID: landing, Role: model.RoleLanding, Direct: true}, subID, name); err != nil {
-		return "", "", err
+	if (landing == "") == (sub == nil) {
+		return "", "", undo, errors.New("落地与订阅中的节点须指定其一")
 	}
-	defer func() {
+	unlock, err := e.st.Lock()
+	if err != nil {
+		return "", "", undo, err
+	}
+	defer unlock()
+	gw, land = gateway, landing
+	if gw == "" {
+		g, create, err := e.directGateway()
 		if err != nil {
-			_ = e.RemoveNode(landing)
+			return "", "", undo, err
 		}
-	}()
+		if create {
+			err := e.st.SaveGateway(g, true)
+			e.record("gateway.add", g.ID, err, "")
+			if err != nil {
+				return "", "", undo, err
+			}
+		}
+		gw = g.ID
+	}
+	if sub != nil {
+		n, err := e.subExitNode(slotID, *sub)
+		if err != nil {
+			return "", "", undo, err
+		}
+		err = e.st.SaveNode(n, true)
+		e.record("node.add", n.ID, err, exitLabel(n))
+		if err != nil {
+			return "", "", undo, err
+		}
+		land = n.ID
+		undo = func() { _ = e.RemoveNode(n.ID) }
+	}
+	return gw, land, undo, nil
+}
+
+// directGateway 返回不经中转时使用的网关：已有的 DirectGatewayID（或此前因重名创建的 direct-N）且不带中转时直接返回；
+// 否则生成一个新的（create 为 true，由调用方保存）。调用方须持有数据目录的锁。
+func (e *Engine) directGateway() (g model.Gateway, create bool, err error) {
 	gws, err := e.st.Gateways()
 	if err != nil {
-		return "", "", err
+		return g, false, err
 	}
 	used := map[string]bool{}
 	taken := map[string]bool{}
-	for _, g := range gws {
-		g.Normalize()
-		if g.ID == DirectGatewayID && g.Transit == "" {
-			return g.ID, landing, nil
-		}
-		used[g.Pool], taken[g.ID] = true, true
+	for i := range gws {
+		gws[i].Normalize()
+		used[gws[i].Pool], taken[gws[i].ID] = true, true
 	}
-	gateway = DirectGatewayID
-	for i := 2; taken[gateway]; i++ { // 这个名字被一个带中转的网关占了
-		gateway = fmt.Sprintf("%s-%d", DirectGatewayID, i)
+	id := DirectGatewayID
+	for i := 2; ; i++ {
+		if !taken[id] {
+			break
+		}
+		for _, g := range gws {
+			if g.ID == id && g.Transit == "" {
+				return g, false, nil
+			}
+		}
+		id = fmt.Sprintf("%s-%d", DirectGatewayID, i) // 该名称已被带中转的网关占用
 	}
 	pool := ""
 	for i := 249; i >= 200; i-- {
@@ -537,29 +625,46 @@ func (e *Engine) PrepareDirect(ctx context.Context, slotID, subID, name string) 
 		}
 	}
 	if pool == "" {
-		return "", "", errors.New("没有可分配给直出网关的空闲地址池；请先用 gateway add --pool 手动创建不带中转的网关")
+		return g, false, errors.New("没有可分配给不带中转的网关的空闲地址池；请先用 gateway add --pool 手动创建不带中转的网关")
 	}
-	if err := e.AddGateway(model.Gateway{ID: gateway, Pool: pool}); err != nil {
-		return "", "", err
-	}
-	return gateway, landing, nil
+	g = model.Gateway{ID: id, Pool: pool, EgressNetwork: e.DefaultEgressNetwork()}
+	g.Normalize()
+	return g, true, g.Validate()
 }
 
-// NodeFromSub 把订阅里名为 name 的节点登记为节点 n（n 的 ID、角色等已填好，片段由订阅提供）。
-func (e *Engine) NodeFromSub(ctx context.Context, n model.Node, subID, name string) error {
+// subExitNode 由订阅中的节点生成槽位 slotID 专用的出口节点（尚未保存）。
+func (e *Engine) subExitNode(slotID string, ref SubRef) (model.Node, error) {
+	n, err := e.nodeFromSub(model.Node{ID: ExitNodeID(slotID), Role: model.RoleLanding, Direct: true}, ref.Sub, ref.Name)
+	if err != nil {
+		return n, err
+	}
+	return n, n.Validate()
+}
+
+// nodeFromSub 用订阅 subID 中名为 name 的节点填好 n 的片段与来源（尚未保存）。
+func (e *Engine) nodeFromSub(n model.Node, subID, name string) (model.Node, error) {
 	sub, err := e.st.Sub(subID)
 	if err != nil {
-		return err
+		return n, err
 	}
 	p, ok := sub.Find(name)
 	if !ok {
-		return fmt.Errorf("订阅 %s 中没有名为 %q 的节点；可用 sub nodes %s 查看", subID, name, subID)
+		return n, fmt.Errorf("订阅 %s 中没有名为 %q 的节点；可用 sub nodes %s 查看", subID, name, subID)
 	}
 	if len(n.Proxy) != 0 {
-		return errors.New("取自订阅的节点不能另行指定片段")
+		return n, errors.New("取自订阅的节点不能另行指定片段")
 	}
 	n.Proxy = p.Proxy
 	n.Source = &model.NodeSource{Sub: subID, Name: name}
 	e.adoptExitProbe(&n, p)
+	return n, nil
+}
+
+// NodeFromSub 把订阅里名为 name 的节点登记为节点 n（n 的 ID、角色等已填好，片段由订阅提供）。
+func (e *Engine) NodeFromSub(ctx context.Context, n model.Node, subID, name string) error {
+	n, err := e.nodeFromSub(n, subID, name)
+	if err != nil {
+		return err
+	}
 	return e.AddNode(ctx, n)
 }

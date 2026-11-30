@@ -353,6 +353,9 @@ func (e *Engine) AddSlot(ctx context.Context, sl model.Slot, opt SlotOptions) (o
 	if landing.Role != model.RoleLanding {
 		return sl, nil, fmt.Errorf("节点 %s 的角色不是落地", landing.ID)
 	}
+	if owner := exitOwner(landing); owner != "" && owner != sl.ID {
+		return sl, nil, fmt.Errorf("节点 %s 是槽位 %s 专用的出口节点，不能用于其他槽位；需要多个槽位共用该出口时，请将订阅中的节点添加为落地后选用", landing.ID, owner)
+	}
 	if gw.Transit == "" {
 		// 专用网关直连落地：落地就是首跳，同样需要事先知道它的地址。
 		if _, err := landing.FirstHopIP(); err != nil {
@@ -369,13 +372,17 @@ func (e *Engine) AddSlot(ctx context.Context, sl model.Slot, opt SlotOptions) (o
 	if err != nil {
 		return sl, nil, err
 	}
+	nodes, err := e.nodeMap()
+	if err != nil {
+		return sl, nil, err
+	}
 	var used []netip.Prefix
 	var sharing []string
 	for _, o := range all {
 		if o.ID == sl.ID {
 			return sl, nil, fmt.Errorf("槽位 %s 已存在", sl.ID)
 		}
-		if o.Landing == sl.Landing {
+		if n, ok := nodes[o.Landing]; ok && sameExit(n, landing) {
 			sharing = append(sharing, o.ID)
 		}
 		if o.Gateway != sl.Gateway {
@@ -386,8 +393,7 @@ func (e *Engine) AddSlot(ctx context.Context, sl model.Slot, opt SlotOptions) (o
 		}
 	}
 	if len(sharing) > 0 {
-		warnings = append(warnings, fmt.Sprintf("落地 %s 已绑定槽位 %s，这些槽位的出口地址相同；同一落地最多同时为 %d 个槽位接线",
-			sl.Landing, strings.Join(sharing, "、"), model.MaxSlotsPerLanding))
+		warnings = append(warnings, e.sharingNotice(landing, sharing))
 	}
 	pool, err := netip.ParsePrefix(gw.Pool)
 	if err != nil {
@@ -1041,16 +1047,27 @@ func firstNonEmpty(vs ...string) string {
 	return ""
 }
 
-// checkLandingLoad 限制同一个落地同时接线的槽位数。哪个槽位用哪个落地由用户配置，
-// 登记多少个都可以；这里只看当前已经接着线的。
+// checkLandingLoad 限制同一个出口同时接线的槽位数。哪个槽位用哪个出口由用户配置，
+// 登记多少个都可以；这里只看当前已经接着线的。片段相同的落地算同一个出口（见 sameExit）。
 func (e *Engine) checkLandingLoad(ctx context.Context, slot model.Slot) error {
 	all, err := e.st.Slots()
 	if err != nil {
 		return err
 	}
+	landing, err := e.st.Node(slot.Landing)
+	if err != nil {
+		return err
+	}
+	nodes, err := e.nodeMap()
+	if err != nil {
+		return err
+	}
 	var using []string
 	for _, o := range all {
-		if o.ID == slot.ID || o.Landing != slot.Landing {
+		if o.ID == slot.ID {
+			continue
+		}
+		if n, ok := nodes[o.Landing]; !ok || !sameExit(n, landing) {
 			continue
 		}
 		st, err := e.slotStatus(ctx, o)
@@ -1062,8 +1079,8 @@ func (e *Engine) checkLandingLoad(ctx context.Context, slot model.Slot) error {
 		}
 	}
 	if len(using) >= e.landingLimit() {
-		return fmt.Errorf("落地 %s 已有 %d 个槽位接线（%s），同一落地最多同时为 %d 个槽位接线；请先停止其中一个（slot stop），或为槽位 %s 更换落地",
-			slot.Landing, len(using), strings.Join(using, "、"), e.landingLimit(), slot.ID)
+		return fmt.Errorf("%s 已有 %d 个槽位接线（%s），同一出口最多同时为 %d 个槽位接线；请先停止其中一个（slot stop），或为槽位 %s 更换出口",
+			exitLabel(landing), len(using), strings.Join(using, "、"), e.landingLimit(), slot.ID)
 	}
 	return nil
 }
@@ -1330,8 +1347,8 @@ func (e *Engine) SlotRemove(ctx context.Context, id string, purge bool) (err err
 	if err := e.st.DeleteSlot(id, purge); err != nil {
 		return err
 	}
-	// 直出槽位专用的出口节点随槽位一起删掉（它只为这个槽登记，见 PrepareDirect）。
-	if n, nerr := e.st.Node(slot.Landing); nerr == nil && n.Direct && n.ID == id+"-exit" {
+	// 槽位专用的出口节点随槽位一起删除（它只为这个槽位登记，见 PrepareExit）。
+	if n, nerr := e.st.Node(slot.Landing); nerr == nil && exitOwner(n) == id {
 		if err := e.st.DeleteNode(n.ID); err != nil {
 			e.logf("提醒：未能删除槽位 %s 的出口节点 %s：%v", id, n.ID, err)
 		}
