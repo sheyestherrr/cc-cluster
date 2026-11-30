@@ -2,7 +2,7 @@
 //
 // 服务端：
 //
-//	fakenet socks5 <端口> [域名一律解析到的地址]   假中转 / 假落地：最小 SOCKS5，无认证，仅 CONNECT
+//	fakenet socks5 <端口> [域名一律解析到的地址]   假中转 / 假落地：最小 SOCKS5，接受任意用户名口令，仅 CONNECT
 //	fakenet target <应答地址>                     假目标：80/8080 回报看到的来源地址，8081 流式输出，53 是 TCP DNS
 //
 // 客户端（输出一行 "OK …" 或 "ERR …"，供测试断言）：
@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -133,10 +134,32 @@ func socks5(port, resolveAll string) {
 		if _, err := io.ReadFull(c, hdr); err != nil {
 			return
 		}
-		if _, err := io.ReadFull(c, make([]byte, hdr[1])); err != nil {
+		methods := make([]byte, hdr[1])
+		if _, err := io.ReadFull(c, methods); err != nil {
 			return
 		}
-		_, _ = c.Write([]byte{5, 0})
+		// 带凭据的节点只提供用户名口令认证：接受任意凭据，用来测试修改节点的口令。
+		if !slices.Contains(methods, 0) && slices.Contains(methods, 2) {
+			_, _ = c.Write([]byte{5, 2})
+			// VER ULEN UNAME PLEN PASSWD
+			ver := make([]byte, 2)
+			if _, err := io.ReadFull(c, ver); err != nil {
+				return
+			}
+			if _, err := io.ReadFull(c, make([]byte, ver[1])); err != nil {
+				return
+			}
+			plen := make([]byte, 1)
+			if _, err := io.ReadFull(c, plen); err != nil {
+				return
+			}
+			if _, err := io.ReadFull(c, make([]byte, plen[0])); err != nil {
+				return
+			}
+			_, _ = c.Write([]byte{1, 0})
+		} else {
+			_, _ = c.Write([]byte{5, 0})
+		}
 		req := make([]byte, 4)
 		if _, err := io.ReadFull(c, req); err != nil {
 			return

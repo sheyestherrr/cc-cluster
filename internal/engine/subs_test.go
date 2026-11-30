@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
@@ -25,8 +26,12 @@ func newTestEngine(t *testing.T, yaml *string, addrs map[string][]string) (*Engi
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldFetch, oldLookup := fetchSubscription, lookupIPv4
-	t.Cleanup(func() { fetchSubscription, lookupIPv4 = oldFetch, oldLookup })
+	oldFetch, oldLookup, oldDial := fetchSubscription, lookupIPv4, dialDocker
+	t.Cleanup(func() { fetchSubscription, lookupIPv4, dialDocker = oldFetch, oldLookup, oldDial })
+	// 单元测试不连接本机的 Docker，结果不随机器上有没有 Docker 而变。
+	dialDocker = func(ctx context.Context) (*dockerapi.Client, error) {
+		return nil, errors.New("单元测试不连接 Docker")
+	}
 	fetchSubscription = func(ctx context.Context, url string) ([]byte, error) {
 		if yaml == nil {
 			return nil, errors.New("不应拉取订阅")

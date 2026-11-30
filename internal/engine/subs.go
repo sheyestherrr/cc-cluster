@@ -340,6 +340,8 @@ type RefreshResult struct {
 	Updated []string // 片段有变化、已更新的节点 ID
 	Renamed []string // 订阅里只是改了名、已跟着改过来的节点 ID
 	Missing []string // 订阅里已经找不到的节点 ID；它们保持原样
+	// Relink 是已更新的节点正在使用时，对槽位与网关的处理结果。
+	Relink
 }
 
 func (res RefreshResult) detail() string {
@@ -347,11 +349,20 @@ func (res RefreshResult) detail() string {
 	if len(res.Renamed) > 0 {
 		detail += fmt.Sprintf("，%d 个已改名", len(res.Renamed))
 	}
+	if n := len(res.Disconnected); n > 0 {
+		detail += fmt.Sprintf("，%d 个槽位撤线", n)
+	}
+	if n := len(res.Reloaded); n > 0 {
+		detail += fmt.Sprintf("，%d 个网关重新应用配置", n)
+	}
+	if n := len(res.Rechecked); n > 0 {
+		detail += fmt.Sprintf("，%d 个槽位重新核对（%d 个未通过）", n, len(res.Failed))
+	}
 	return detail
 }
 
 // SubRefresh 重新取一次订阅（远程订阅重新拉取，本地订阅重新解析），并更新取自它的节点。
-// 网关上已经生效的配置不会自动改变：之后执行 gateway up 或 slot up 才应用。
+// 已更新的节点正在使用时，处理与修改节点的连接相同（见 reload）。
 func (e *Engine) SubRefresh(ctx context.Context, id string) (res RefreshResult, err error) {
 	unlock, err := e.st.Lock()
 	if err != nil {
@@ -395,6 +406,7 @@ func (e *Engine) SubSet(ctx context.Context, id string, in SubInput) (res Refres
 //
 // 节点先按名称对上订阅里的条目；名称不在了，但有一项的配置与它完全相同，就认为只是改了名。
 // 配置没变的条目保留上一次的延迟、速度与出口预评估，经落地的结果同样按配置保留。
+// 配置变了的已登记节点正在使用时，与修改节点的连接相同：落地见 relinkLanding，中转见 relinkTransit。
 func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res RefreshResult, err error) {
 	id := sub.ID
 	type result struct {
@@ -451,6 +463,7 @@ func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res Refre
 		if sameJSON(p.Proxy, n.Proxy) {
 			continue
 		}
+		old := n
 		n.Proxy = p.Proxy
 		if n.ConnectAuto {
 			n.ConnectIPv4 = ""
@@ -461,8 +474,22 @@ func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res Refre
 		if err := n.Validate(); err != nil {
 			return res, err
 		}
-		if err := e.st.SaveNode(n, false); err != nil {
-			return res, err
+		// 与修改节点的连接相同（见 SetNode）：落地先给使用它的槽位撤线再保存，原本就绪的槽位出口不变才恢复；
+		// 中转保存后重新应用使用它的网关。订阅的内容由提供方决定，不另外验证能否接通落地。
+		save := func() error { return e.st.SaveNode(n, false) }
+		var r Relink
+		var rerr error
+		if n.Role == model.RoleLanding {
+			r, rerr = e.relinkLanding(ctx, n.ID, save)
+			if rerr == nil && r.exitUnknown(n.Server() != old.Server()) && staleExit(&n) {
+				rerr = save()
+			}
+		} else {
+			r, rerr = e.relinkTransit(ctx, n, false, save)
+		}
+		res.Relink.add(r)
+		if rerr != nil {
+			return res, rerr
 		}
 		res.Updated = append(res.Updated, n.ID)
 	}

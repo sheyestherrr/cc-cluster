@@ -268,6 +268,23 @@ func (e *Engine) record(op, target string, err error, detail string) {
 	_ = e.st.AppendOp(o)
 }
 
+// dialDocker 连接本机的 Docker；测试中替换。
+var dialDocker = func(ctx context.Context) (*dockerapi.Client, error) { return dockerapi.New(ctx, "") }
+
+// requireDocker 在打开引擎时没有连接 Docker 的情况下连接它。只在部分情况下需要 Docker 的操作用它，
+// 例如修改节点：节点正在使用时才要为槽位撤线。why 说明需要 Docker 的原因。
+func (e *Engine) requireDocker(ctx context.Context, why string) error {
+	if e.dk != nil {
+		return nil
+	}
+	dk, err := dialDocker(ctx)
+	if err != nil {
+		return fmt.Errorf("%s需要连接 Docker：%w", why, err)
+	}
+	e.dk = dk
+	return nil
+}
+
 // inspect 读取容器；不存在时 ok 为 false。
 func (e *Engine) inspect(ctx context.Context, name string) (c dockerapi.Container, ok bool, err error) {
 	c, err = e.dk.ContainerInspect(ctx, name)

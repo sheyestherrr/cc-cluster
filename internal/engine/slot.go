@@ -149,9 +149,13 @@ func (e *Engine) transitChainFailures(ctx context.Context, g model.Gateway, tran
 	return ids, nil
 }
 
-// verifyTransitChains 核对网关 g 的每个中转都能接通它上面各槽位所用的落地；
+// chainCheckHint 说明怎样跳过“中转能接通落地”这项验证。
+const chainCheckHint = "可跳过此项验证（命令行加 --skip-check，网页中开启“跳过落地连通性验证”）"
+
+// verifyTransitChains 核对 transits 中的每个中转都能接通网关 g 上各槽位所用的落地；
 // 有接不通的就返回错误并指明是哪一对。网关还没有槽位时无从验证，留到槽位启动时。
-func (e *Engine) verifyTransitChains(ctx context.Context, g model.Gateway) error {
+// action 是验证不通过时没有执行的操作（“更换”“修改”），advice 是接不通时的处理办法。
+func (e *Engine) verifyTransitChains(ctx context.Context, g model.Gateway, transits []model.Node, action, advice string) error {
 	slots, err := e.st.Slots()
 	if err != nil {
 		return err
@@ -171,15 +175,6 @@ func (e *Engine) verifyTransitChains(ctx context.Context, g model.Gateway) error
 		e.logf("网关 %s 暂无槽位，中转到落地的连通性将在槽位启动时验证", g.ID)
 		return nil
 	}
-	var transits []model.Node
-	for _, id := range g.Transits() {
-		n, err := e.st.Node(id)
-		if err != nil {
-			return err
-		}
-		transits = append(transits, n)
-	}
-	const hint = "可跳过此项验证（命令行加 --skip-check，网页中开启“跳过落地连通性验证”）"
 	var problems []string
 	for _, lid := range landings {
 		landing, err := e.st.Node(lid)
@@ -189,15 +184,14 @@ func (e *Engine) verifyTransitChains(ctx context.Context, g model.Gateway) error
 		e.logf("正在验证 %d 个中转到落地 %s 的连通性", len(transits), lid)
 		bad, err := e.transitChainFailures(ctx, g, transits, landing)
 		if err != nil {
-			return fmt.Errorf("验证中转到落地 %s 的连通性时出错，未更换：%w；确认无影响时%s", lid, err, hint)
+			return fmt.Errorf("验证中转到落地 %s 的连通性时出错，未%s：%w；确认无影响时%s", lid, action, err, chainCheckHint)
 		}
 		if len(bad) > 0 {
 			problems = append(problems, fmt.Sprintf("%s 无法连通落地 %s（槽位 %s 使用中）", strings.Join(bad, "、"), lid, strings.Join(users[lid], "、")))
 		}
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("未更换：中转 %s。请更换为可连通落地的中转（取自订阅的节点可用 sub test <订阅> --landing <落地> 测试整条链路）；落地仅暂时无法连接、确认无影响时%s",
-			strings.Join(problems, "；"), hint)
+		return fmt.Errorf("未%s：中转 %s。%s；落地仅暂时无法连接、确认无影响时%s", action, strings.Join(problems, "；"), advice, chainCheckHint)
 	}
 	return nil
 }
@@ -270,7 +264,15 @@ func (e *Engine) SetGatewayTransits(ctx context.Context, id string, transits []s
 		return res, err
 	}
 	if !opt.SkipChainCheck {
-		if err := e.verifyTransitChains(ctx, g); err != nil {
+		var nodes []model.Node
+		for _, tid := range g.Transits() {
+			n, err := e.st.Node(tid)
+			if err != nil {
+				return res, err
+			}
+			nodes = append(nodes, n)
+		}
+		if err := e.verifyTransitChains(ctx, g, nodes, "更换", "请更换为可连通落地的中转（取自订阅的节点可用 sub test <订阅> --landing <落地> 测试整条链路）"); err != nil {
 			return res, err
 		}
 	}
@@ -455,6 +457,8 @@ type UpOptions struct {
 	Recreate bool
 	// skipBackupCheck 不验证候选中转能否接通落地（刚换完中转、已经验证过时）。
 	skipBackupCheck bool
+	// sameExit 不为空时，链路出口必须仍是这个地址，否则不接线（节点的连接改变后重新核对时）。
+	sameExit string
 }
 
 // UpResult 是 SlotUp 的结果。
@@ -549,6 +553,9 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 	chainIP, echoURL := exit.IP, exit.URL
 	if landing.ExpectExitIP != "" && chainIP != landing.ExpectExitIP {
 		return res, fmt.Errorf("槽位 %s 的链路出口为 %s，与落地 %s 指定的 %s 不符，未接线", id, chainIP, landing.ID, landing.ExpectExitIP)
+	}
+	if opt.sameExit != "" && chainIP != opt.sameExit {
+		return res, &exitMovedError{id: id, from: opt.sameExit, to: chainIP}
 	}
 	switch {
 	case wantTZ && exit.TZ != "":

@@ -1035,6 +1035,77 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("修改节点", func(t *testing.T) {
+		e.t = t
+		socks := func(server, password string) map[string]any {
+			p := map[string]any{"type": "socks5", "server": server, "port": 1080}
+			if password != "" {
+				p["username"], p["password"] = "u", password
+			}
+			return p
+		}
+		set := func(id string, ed engine.NodeEdit) engine.Relink {
+			t.Helper()
+			res, err := e.eng.SetNode(e.ctx, id, ed)
+			must(t, err)
+			return res.Relink
+		}
+		ptr := func(v string) *string { return &v }
+		onlyLo := func(slot string) {
+			t.Helper()
+			e.expect(slot+" 只剩 lo", `^lo$`, e.wsh(slot, "ls /sys/class/net | tr '\\n' ' ' | sed 's/ $//'"))
+		}
+		ready := func(slot, seen string) {
+			t.Helper()
+			if got := e.state(slot); got != engine.StateReady {
+				t.Errorf("槽位 %s 应为 ready，得到 %s", slot, got)
+			}
+			e.expect(slot+" 在线", seen, e.w(slot, "get", ipTarget, "80"))
+		}
+
+		// 落地换口令：先撤线再保存，随后重新接线；出口未变，B 恢复，A 不受影响。
+		r := set("lb", engine.NodeEdit{Proxy: socks(ipLandB, "new")})
+		if len(r.Disconnected) != 1 || len(r.Rechecked) != 1 || len(r.Failed) != 0 {
+			t.Errorf("换口令后的处理结果: %+v", r)
+		}
+		ready("b", seenB)
+		e.expect("A 不受影响", seenA, e.w("a", "get", ipTarget, "80"))
+
+		// 落地换成出口不同的服务器：重新核对发现出口变了，保持撤线，也不会被自动恢复。
+		r = set("lb", engine.NodeEdit{Proxy: socks(ipLandA, "new"), ExpectExitIP: ptr("")})
+		if why := r.Failed["b"]; !strings.Contains(why, "出口由 "+ipLandB+" 变为 "+ipLandA) {
+			t.Errorf("出口改变时应保持撤线并说明: %+v", r)
+		}
+		onlyLo("b")
+		e.expect("A 仍不受影响", seenA, e.w("a", "get", ipTarget, "80"))
+		if list, _ := e.eng.Restorable(e.ctx); len(list) != 0 {
+			t.Errorf("出口改变的槽位不应被自动恢复: %v", list)
+		}
+		// 改回：B 没有就绪，只撤线（本来就没有线）不重新核对；重新启动后恢复。
+		r = set("lb", engine.NodeEdit{Proxy: socks(ipLandB, ""), ExpectExitIP: ptr(ipLandB)})
+		if len(r.Rechecked) != 0 {
+			t.Errorf("未就绪的槽位不应重新核对: %+v", r)
+		}
+		e.up("b", ipLandB)
+
+		// 中转换口令：先验证能接通各落地，保存后在线重载网关，A、B 重新核对后仍就绪。
+		r = set("transit", engine.NodeEdit{Proxy: socks("transit.test", "new")})
+		if len(r.Reloaded) != 1 || len(r.Rechecked) != 2 || len(r.Failed) != 0 {
+			t.Errorf("中转换口令后的处理结果: %+v", r)
+		}
+		ready("a", seenA)
+		ready("b", seenB)
+		// 新的连接接不通落地：不修改。
+		if _, err := e.eng.SetNode(e.ctx, "transit", engine.NodeEdit{Proxy: socks("203.0.113.99", "")}); err == nil || !strings.Contains(err.Error(), "未修改") {
+			t.Errorf("接不通落地的中转连接不应保存: %v", err)
+		}
+		if n, _ := e.st.Node("transit"); n.Server() != "transit.test" || n.ConnectIPv4 != ipTransitEgress {
+			t.Errorf("验证不通过时中转应保持原样: %+v", n)
+		}
+		set("transit", engine.NodeEdit{Proxy: socks("transit.test", "")})
+		ready("a", seenA)
+	})
+
 	t.Run("在项目目录里进入槽位", func(t *testing.T) {
 		e.t = t
 		// 项目放在单独的 work 目录下：数据目录的上级不允许挂进槽位。
@@ -1314,6 +1385,24 @@ func TestEndToEnd(t *testing.T) {
 		}
 		if _, _, _, err := e.eng.PrepareExit("d3", "", &engine.SubRef{Sub: "s", Name: "没有这个节点"}, ""); err == nil {
 			t.Error("订阅里没有的节点不能作为出口")
+		}
+		// 订阅的内容变了（这里只给节点加上凭据，出口不变）：使用它的两个槽位先撤线，更新后重新核对，出口未变而恢复。
+		content := fmt.Sprintf(`proxies:
+  - {name: "剩余流量：1 GB", type: socks5, server: %[1]s, port: 1080}
+  - {name: "不通的节点", type: socks5, server: 203.0.113.99, port: 1080}
+  - {name: "能用的节点", type: socks5, server: %[1]s, port: 1080, username: u, password: p}
+  - {name: "第二个节点", type: socks5, server: %[2]s, port: 1080}
+`, ipTransitEgress, ipTransit2Egress)
+		res, err := e.eng.SubSet(e.ctx, "s", engine.SubInput{Content: content})
+		must(t, err)
+		if len(res.Updated) != 2 || len(res.Rechecked) != 2 || len(res.Failed) != 0 {
+			t.Errorf("订阅更新后的处理结果: %+v", res)
+		}
+		for _, id := range []string{"d1", "d2"} {
+			if got := e.state(id); got != engine.StateReady {
+				t.Errorf("订阅更新后 %s 应为 ready，得到 %s", id, got)
+			}
+			e.expect(id+" 仍从它的节点出去", seenDirect, e.w(id, "get", ipTarget, "80"))
 		}
 
 		set := func(ed engine.SlotEdit) {
