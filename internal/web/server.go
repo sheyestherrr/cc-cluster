@@ -846,9 +846,10 @@ type delayView struct {
 	Speed       *model.LineSpeed `json:"speed,omitempty"`
 	EstimateMS  int              `json:"estimate_ms,omitempty"`
 	Recommended bool             `json:"recommended,omitempty"`
-	// Exit 是节点自身最近一次出口预评估探测到的出口。
-	Exit *model.ExitProbe `json:"exit,omitempty"`
-	Info bool             `json:"info,omitempty"`
+	// Exit 是节点自身最近一次出口预评估探测到的出口；LastExit 是最近一次测试延迟时取得的出口。
+	Exit     *model.ExitProbe `json:"exit,omitempty"`
+	LastExit *model.ExitProbe `json:"last_exit,omitempty"`
+	Info     bool             `json:"info,omitempty"`
 	// Region 是从名称里认出的国家或地区代码；Nodes 是配置与它相同的已登记节点。
 	Region string   `json:"region,omitempty"`
 	Nodes  []string `json:"nodes,omitempty"`
@@ -869,7 +870,7 @@ func (c *call) delays(in []engine.NodeDelay) ([]delayView, error) {
 	for i, d := range in {
 		out[i] = delayView{
 			Name: d.Name, Type: d.Type, Server: d.Server, DelayMS: d.DelayMS, Speed: d.Speed, EstimateMS: d.EstimateMS, Recommended: d.Recommended,
-			Exit: d.Exit, Info: d.Info, Region: d.Region, Nodes: registered[d.Hash],
+			Exit: d.Exit, LastExit: d.LastExit, Info: d.Info, Region: d.Region, Nodes: registered[d.Hash],
 		}
 	}
 	return out, nil

@@ -95,10 +95,10 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			test += " --landing " + landing.ID
 		}
 		w := a.table()
-		fmt.Fprintln(w, "序号\t名称\t类型\t服务器\t延迟\t速度")
+		fmt.Fprintln(w, "序号\t名称\t类型\t出口 IP\t延迟\t速度")
 		now := time.Now()
 		for i, d := range lines {
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", i+1, nameText(d), d.Type, d.Server, d.DelayText(), speedText(d, now))
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", i+1, nameText(d), d.Type, exitIPText(d), d.DelayText(), speedText(d, now))
 		}
 		if err := w.Flush(); err != nil {
 			return err
@@ -164,7 +164,7 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			delays = kept
 		}
 		w := a.table()
-		fmt.Fprintln(w, "延迟\t速度\t名称\t类型\t服务器")
+		fmt.Fprintln(w, "延迟\t速度\t名称\t类型\t出口 IP")
 		ok, now := 0, time.Now()
 		var failed []engine.NodeDelay
 		for _, d := range delays {
@@ -174,7 +174,7 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			if d.Speed != nil && d.Speed.BPS == 0 && d.Speed.At.After(start) {
 				failed = append(failed, d)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.DelayText(), speedText(d, now), nameText(d), d.Type, d.Server)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.DelayText(), speedText(d, now), nameText(d), d.Type, exitIPText(d))
 		}
 		if err := w.Flush(); err != nil {
 			return err
@@ -392,6 +392,14 @@ func nameText(d engine.NodeDelay) string {
 		return d.Name + "（推荐）"
 	}
 	return d.Name
+}
+
+// exitIPText 是节点最近取得的出口 IP（测试延迟或出口预评估时取得）；没有时为 -。
+func exitIPText(d engine.NodeDelay) string {
+	if x := d.LatestExit(); x != nil {
+		return x.IP
+	}
+	return "-"
 }
 
 // speedText 是速度；超过 24 小时的注明“结果较旧”。

@@ -15,7 +15,7 @@ import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type ExitEvaluation, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type ExitEvaluation, type ExitProbe, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
 import { routeHash } from "@/lib/route";
 import { clockTime, plainName, rateText, relativeTime } from "@/lib/utils";
 
@@ -331,7 +331,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
         (!hideInfo || !d.info) &&
         (!region || (region === "?" ? !regionOf(d) : regionOf(d) === region)) &&
         (!type || d.type === type) &&
-        (!q || d.name.toLowerCase().includes(q) || d.server.toLowerCase().includes(q) || (d.nodes ?? []).some((n) => n.includes(q))),
+        (!q || d.name.toLowerCase().includes(q) || d.server.toLowerCase().includes(q) || (latestExit(d)?.ip ?? "").includes(q) || (d.nodes ?? []).some((n) => n.includes(q))),
     );
     if (sort === "name") list.sort((x, y) => x.name.localeCompare(y.name, "zh-CN"));
     if (sort === "delay") list.sort((x, y) => delayKey(x) - delayKey(y));
@@ -435,7 +435,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
         </div>
 
         <div className="toolbar">
-          <Input aria-label="搜索节点" placeholder="搜索名称或服务器" title="按节点名称、服务器或已添加的节点名搜索" value={query} onChange={(e) => setQuery(e.target.value)} className="!w-auto min-w-[200px] max-w-[320px] flex-1" />
+          <Input aria-label="搜索节点" placeholder="搜索名称、服务器或出口 IP" title="按节点名称、服务器、出口 IP 或已添加的节点名搜索" value={query} onChange={(e) => setQuery(e.target.value)} className="!w-auto min-w-[200px] max-w-[320px] flex-1" />
           <Select aria-label="地区" value={region} onChange={(e) => setRegion(e.target.value)} className="!w-auto">
             <option value="">全部地区</option>
             {regions.filter(([code]) => code).map(([code, n]) => <option key={code} value={code}>{regionName(code)}（{n}）</option>)}
@@ -475,7 +475,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                   <th>节点</th>
                   <th>地区</th>
                   <th>协议</th>
-                  <th>服务器</th>
+                  <th>出口 IP</th>
                   <th>已添加为</th>
                   <th className="right">延迟</th>
                   <th className="right">速度</th>
@@ -493,23 +493,9 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                         {d.info && <Tag title="订阅中的提示信息，不是可用的线路">提示项</Tag>}
                       </span>
                     </td>
-                    <td>
-                      {d.exit?.country ? (
-                        <span className="flex items-center gap-1.5 whitespace-nowrap" title={`出口预评估：${d.exit.ip}${d.exit.tz ? ` · ${d.exit.tz}` : ""} · ${relativeTime(d.exit.at)}评估`}>
-                          <Flag code={d.exit.country} />
-                          {regionName(d.exit.country)}
-                          <span className="text-[11px] text-muted">出口</span>
-                          {d.exit.seen?.length ? <Tag tone="danger" title={unstableTitle(d.exit)}>地址不固定</Tag> : null}
-                        </span>
-                      ) : d.region ? (
-                        <span className="flex items-center gap-1.5 whitespace-nowrap" title="根据名称识别，不代表实际出口">
-                          <Flag code={d.region} />
-                          {regionName(d.region)}
-                        </span>
-                      ) : <span className="text-faint">—</span>}
-                    </td>
+                    <td><RegionCell d={d} /></td>
                     <td className="mono whitespace-nowrap">{d.type}</td>
-                    <td className="mono cell-sub break-all">{d.server}</td>
+                    <ExitIPCell d={d} />
                     <td>
                       {d.nodes?.length
                         ? <span className="flex flex-wrap gap-1">{d.nodes.map((n) => <Tag key={n} tone="env" title={`已添加为节点 ${n}`}>{n}</Tag>)}</span>
@@ -587,9 +573,51 @@ function ExitDialog({ open, busy, onEvaluate, onClose }: { open: { name: string;
   );
 }
 
-/** 节点所在的国家或地区：做过出口预评估的按出口，否则按名称识别。 */
+/** 节点最近取得的出口：测试延迟时取得的与出口预评估中较新的一个。 */
+function latestExit(d: Delay): ExitProbe | undefined {
+  if (!d.last_exit || (d.exit && d.exit.at > d.last_exit.at)) return d.exit;
+  return d.last_exit;
+}
+
+/** 节点所在的国家或地区：取得过出口的按出口，否则按名称识别。 */
 function regionOf(d: Delay): string {
-  return d.exit?.country || d.region || "";
+  return latestExit(d)?.country || d.region || "";
+}
+
+/** 出口的来历：出口预评估还是测试延迟时取得，以及时间。 */
+function exitTitle(d: Delay, x: ExitProbe): string {
+  return `出口 ${x.ip}${x.tz ? ` · ${x.tz}` : ""} · ${relativeTime(x.at)}${x === d.exit ? "评估" : "测试"}`;
+}
+
+/** “地区”一栏：取得过出口的按出口所在地，否则按名称识别。 */
+function RegionCell({ d }: { d: Delay }) {
+  const x = latestExit(d);
+  if (x?.country) {
+    return (
+      <span className="flex items-center gap-1.5 whitespace-nowrap" title={exitTitle(d, x)}>
+        <Flag code={x.country} />
+        {regionName(x.country)}
+        <span className="text-[11px] text-muted">出口</span>
+        {d.exit?.seen?.length ? <Tag tone="danger" title={unstableTitle(d.exit)}>地址不固定</Tag> : null}
+      </span>
+    );
+  }
+  if (d.region) {
+    return (
+      <span className="flex items-center gap-1.5 whitespace-nowrap" title="根据名称识别，不代表实际出口">
+        <Flag code={d.region} />
+        {regionName(d.region)}
+      </span>
+    );
+  }
+  return <span className="text-faint">—</span>;
+}
+
+/** “出口 IP”一栏：测试延迟或评估出口时取得的出口；服务器地址不一定是出口，放在提示中。 */
+function ExitIPCell({ d }: { d: Delay }) {
+  const x = latestExit(d);
+  const title = [x ? exitTitle(d, x) : "测试延迟后显示", `服务器 ${d.server}`].join("\n");
+  return <td className="mono cell-sub break-all" title={title}>{x ? x.ip : <span className="text-faint">—</span>}</td>;
 }
 
 /** 统计各个取值出现的次数，按次数从多到少排。 */

@@ -28,6 +28,16 @@ const DefaultDelayTimeout = 5 * time.Second
 // DefaultChainDelayTimeout 是接上落地测整条链路时的时限。
 const DefaultChainDelayTimeout = 8 * time.Second
 
+// DefaultExitURL 是测试延迟时经测通的节点取出口的地址：应答只有几百字节，给出出口 IP（IPv4 或 IPv6）
+// 与国家代码。经落地测试时不取，那时的出口是落地的。
+const DefaultExitURL = "https://www.cloudflare.com/cdn-cgi/trace"
+
+// exitFetchParallel 是同时经多少个节点取出口；exitFetchTimeout 是每次请求的时限。
+const (
+	exitFetchParallel = 32
+	exitFetchTimeout  = 8 * time.Second
+)
+
 // 测速度的取值（2026-11-30 定）。慢的线路按时间截止；快而延迟高的链式线路，TCP 提速要两秒以上，
 // 下载量太小会明显低估。Cloudflare 的接口单次最多 99,999,999 字节，再大返回 403。
 const (
@@ -64,6 +74,8 @@ type DelayOptions struct {
 	Landing string
 	// Hosts 把域名固定到给出的地址（已登记节点的首跳地址），与网关里的做法一致。
 	Hosts map[string]string
+	// ExitURL 是测试订阅节点自身时，经测通的节点取出口的地址；为空时用 DefaultExitURL。
+	ExitURL string
 }
 
 // SpeedOptions 是测速度的选项。测速度前先在同一个容器里测这些节点的延迟。
@@ -93,6 +105,8 @@ type NodeDelay struct {
 	Recommended bool
 	// Exit 是节点自身最近一次出口预评估探测到的出口；经落地的结果里为空（出口由落地决定）。
 	Exit *model.ExitProbe
+	// LastExit 是节点自身最近一次测试延迟时取得的出口（IP 与国家）；经落地的结果里为空。
+	LastExit *model.ExitProbe
 	// Info 表示名称像订阅里的提示项（剩余流量、到期时间等），自动挑选时跳过。
 	Info bool
 	// Region 是从名称里认出的国家或地区（两位大写代码），认不出或是提示项时为空。
@@ -103,6 +117,14 @@ type NodeDelay struct {
 
 // Usable 报告该节点是否测通。
 func (d NodeDelay) Usable() bool { return d.DelayMS > 0 }
+
+// LatestExit 返回最近取得的出口：测试延迟时取得的与出口预评估中较新的一个；都没有时为空。
+func (d NodeDelay) LatestExit() *model.ExitProbe {
+	if d.LastExit == nil || (d.Exit != nil && d.Exit.At.After(d.LastExit.At)) {
+		return d.Exit
+	}
+	return d.LastExit
+}
 
 // DelayText 返回延迟的显示文本。
 func (d NodeDelay) DelayText() string {
@@ -174,7 +196,7 @@ func viaResult(sub model.Subscription, landing model.Node) model.ViaResult {
 	return v
 }
 
-// subLines 列出订阅里的节点与 result 给出的结果；withExit 为 true 时带上节点自身的出口预评估。
+// subLines 列出订阅里的节点与 result 给出的结果；withExit 为 true 时带上节点自身的出口预评估与测试时取得的出口。
 func subLines(sub model.Subscription, withExit bool, result func(p model.SubProxy, hash string) (int, *model.LineSpeed)) []NodeDelay {
 	res := make([]NodeDelay, len(sub.Proxies))
 	for i, p := range sub.Proxies {
@@ -187,7 +209,7 @@ func subLines(sub model.Subscription, withExit bool, result func(p model.SubProx
 		}
 		res[i].DelayMS, res[i].Speed = result(p, hash)
 		if withExit {
-			res[i].Exit = p.Exit
+			res[i].Exit, res[i].LastExit = p.Exit, p.LastExit
 		}
 		if !res[i].Info {
 			res[i].Region = model.RegionFromName(p.Name)
@@ -313,21 +335,48 @@ func (e *Engine) SubTest(ctx context.Context, id string, opt DelayOptions) (res 
 		fragments[i] = p.Proxy
 	}
 	var via map[string]any
+	var delays []int
+	var exits []*model.ExitProbe
 	if landing != nil {
 		via = landing.Proxy
 		e.logf("正在测试订阅 %s 的 %d 个节点经落地 %s 的整条链路", id, len(fragments), landing.ID)
+		delays, err = e.measureDelays(ctx, fragments, via, opt)
 	} else {
 		e.logf("正在测试订阅 %s 的 %d 个节点的延迟", id, len(fragments))
+		delays, exits, err = e.delaysAndExits(ctx, fragments, func(i int) bool { return subscription.IsInfoName(sub.Proxies[i].Name) }, opt)
 	}
-	delays, err := e.measureDelays(ctx, fragments, via, opt)
 	if err != nil {
 		return nil, err
 	}
 	ups := make([]lineUpdate, len(sub.Proxies))
 	for i, p := range sub.Proxies {
 		ups[i] = lineUpdate{name: p.Name, proxy: p.Proxy, delay: delays[i]}
+		if exits != nil {
+			ups[i].exit = exits[i]
+		}
 	}
 	return e.saveLines(id, landing, ups, true)
+}
+
+// delaysAndExits 在同一个测试容器里测全部节点的延迟，再经测通的节点各取一次出口（skip 为真的跳过，例如提示项）。
+// 出口取不到不算失败：对应的项为空。
+func (e *Engine) delaysAndExits(ctx context.Context, proxies []map[string]any, skip func(i int) bool, opt DelayOptions) ([]int, []*model.ExitProbe, error) {
+	p, stop, err := e.startProbe(ctx, proxies, nil, opt, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer stop()
+	delays, err := p.delays(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var lines []int
+	for i, d := range delays {
+		if d > 0 && !skip(i) {
+			lines = append(lines, i)
+		}
+	}
+	return delays, p.exits(ctx, lines, opt.ExitURL), nil
 }
 
 // SubSpeedTest 测订阅里节点的下载速度，结果随订阅保存并返回（排序同 SubDelays）。
@@ -424,6 +473,17 @@ func (e *Engine) SubSpeedTest(ctx context.Context, id string, opt SpeedOptions) 
 			pick = pick[:top]
 		}
 	}
+	// 测节点自身时顺带经测通的节点取出口；经落地时出口是落地的，不取。
+	var exits []*model.ExitProbe
+	if landing == nil {
+		var lines []int
+		for k, i := range idx {
+			if delays[k] > 0 && (len(opt.Names) > 0 || !subscription.IsInfoName(sub.Proxies[i].Name)) {
+				lines = append(lines, k)
+			}
+		}
+		exits = p.exits(ctx, lines, opt.ExitURL)
+	}
 	speeds := make([]*model.LineSpeed, len(idx))
 	for n, k := range pick {
 		e.logf("正在测试节点 %s 的速度（%d/%d）", sub.Proxies[idx[k]].Name, n+1, len(pick))
@@ -440,6 +500,9 @@ func (e *Engine) SubSpeedTest(ctx context.Context, id string, opt SpeedOptions) 
 	ups := make([]lineUpdate, len(idx))
 	for k, i := range idx {
 		ups[k] = lineUpdate{name: sub.Proxies[i].Name, proxy: sub.Proxies[i].Proxy, delay: delays[k], speed: speeds[k]}
+		if exits != nil {
+			ups[k].exit = exits[k]
+		}
 	}
 	return e.saveLines(id, landing, ups, len(opt.Names) == 0)
 }
@@ -451,6 +514,8 @@ type lineUpdate struct {
 	delay int
 	// speed 在这次没有测速度时为空，保留以前的结果。
 	speed *model.LineSpeed
+	// exit 是这次取得的出口；没有取到（不可用、经落地测试或接口无应答）时为空，保留以前的结果。
+	exit *model.ExitProbe
 }
 
 // saveLines 把测试结果写回订阅并返回新的结果（排序同 SubDelays）。landing 不为空时写到该落地名下。
@@ -479,6 +544,9 @@ func (e *Engine) saveLines(id string, landing *model.Node, ups []lineUpdate, ful
 					cur.Proxies[i].DelayMS = u.delay
 					if u.speed != nil {
 						cur.Proxies[i].Speed = u.speed
+					}
+					if u.exit != nil {
+						cur.Proxies[i].LastExit = u.exit
 					}
 					break
 				}
@@ -784,6 +852,57 @@ func (p *probe) delays(ctx context.Context) ([]int, error) {
 		return nil, fmt.Errorf("发起延迟测试：%w", err)
 	}
 	return parseDelays(out, p.names)
+}
+
+// exitSep 分隔各条线路取出口的应答。
+const exitSep = "\n@@cc-exit "
+
+// exits 经 lines 中的各条线路（需要启动时带入口）访问 target（为空时用 DefaultExitURL）各取一次出口，
+// 结果与线路一一对应，取不到的为空。同时进行至多 exitFetchParallel 个请求；整体失败只记一条提醒。
+func (p *probe) exits(ctx context.Context, lines []int, target string) []*model.ExitProbe {
+	out := make([]*model.ExitProbe, len(p.names))
+	if len(lines) == 0 {
+		return out
+	}
+	if target == "" {
+		target = DefaultExitURL
+	}
+	// 地址放在 shell 的单引号里传给 curl。
+	if err := checkURL(target, "出口地址"); err != nil || strings.ContainsAny(target, "'\\") {
+		p.e.logf("提醒：出口地址 %q 无效，未取出口", target)
+		return out
+	}
+	set := make([]string, len(lines))
+	for k, i := range lines {
+		set[k] = strconv.Itoa(i)
+	}
+	script := fmt.Sprintf(`set -- %s
+d=$(mktemp -d) && cd "$d" || exit 1
+n=0
+for i in "$@"; do
+  curl -s -m %d --max-filesize 65536 -o "$i" -x "socks5h://127.0.0.1:$((%d + i))" '%s' &
+  n=$((n + 1)); [ $((n %% %d)) -eq 0 ] && wait
+done
+wait
+for i in "$@"; do printf '%s%%s\n' "$i"; cat "$i" 2>/dev/null; done
+cd / && rm -rf "$d"`, strings.Join(set, " "), int(exitFetchTimeout.Seconds()), mihomo.SpeedPortBase, target, exitFetchParallel, exitSep)
+	res, err := p.e.sh(ctx, p.id, script)
+	if err != nil {
+		p.e.logf("提醒：未能经节点取出口：%v", err)
+		return out
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	for _, part := range strings.Split(res, exitSep)[1:] {
+		num, body, _ := strings.Cut(part, "\n")
+		i, err := strconv.Atoi(num)
+		if err != nil || i < 0 || i >= len(out) {
+			continue
+		}
+		if info, ok := parseExit(body); ok {
+			out[i] = &model.ExitProbe{IP: info.IP, TZ: info.TZ, Country: info.Country, Org: info.Org, At: at}
+		}
+	}
+	return out
 }
 
 // download 经第 i 条线路的入口下载测速文件。参数直接传给 curl，不经过 shell。

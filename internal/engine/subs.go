@@ -406,19 +406,14 @@ func (e *Engine) SubSet(ctx context.Context, id string, in SubInput) (res Refres
 // reload 按 sub 上的来源取一次节点、保存，并更新取自它的已登记节点。
 //
 // 节点先按名称对上订阅里的条目；名称不在了，但有一项的配置与它完全相同，就认为只是改了名。
-// 配置没变的条目保留上一次的延迟、速度与出口预评估，经落地的结果同样按配置保留。
+// 配置没变的条目保留上一次的延迟、速度、出口预评估与测试时取得的出口，经落地的结果同样按配置保留。
 // 配置变了的已登记节点正在使用时，与修改节点的连接相同：落地见 relinkLanding，中转见 relinkTransit。
 func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res RefreshResult, err error) {
 	id := sub.ID
-	type result struct {
-		delay int
-		speed *model.LineSpeed
-		exit  *model.ExitProbe
-	}
-	prev := map[string]result{}
+	prev := map[string]model.SubProxy{}
 	for _, p := range sub.Proxies {
-		if p.DelayMS != 0 || p.Speed != nil || p.Exit != nil {
-			prev[model.ProxyHash(p.Proxy)] = result{p.DelayMS, p.Speed, p.Exit}
+		if p.DelayMS != 0 || p.Speed != nil || p.Exit != nil || p.LastExit != nil {
+			prev[model.ProxyHash(p.Proxy)] = p
 		}
 	}
 	if err := e.pull(ctx, sub); err != nil {
@@ -428,7 +423,7 @@ func (e *Engine) reload(ctx context.Context, sub *model.Subscription) (res Refre
 	for i, p := range sub.Proxies {
 		h := model.ProxyHash(p.Proxy)
 		r := prev[h]
-		sub.Proxies[i].DelayMS, sub.Proxies[i].Speed, sub.Proxies[i].Exit = r.delay, r.speed, r.exit
+		sub.Proxies[i].DelayMS, sub.Proxies[i].Speed, sub.Proxies[i].Exit, sub.Proxies[i].LastExit = r.DelayMS, r.Speed, r.Exit, r.LastExit
 		if _, dup := byHash[h]; !dup {
 			byHash[h] = p.Name
 		}

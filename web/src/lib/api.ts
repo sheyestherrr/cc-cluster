@@ -282,6 +282,8 @@ export interface Delay {
   recommended?: boolean;
   /** 节点自身最近一次出口预评估探测到的出口。 */
   exit?: ExitProbe;
+  /** 最近一次测试延迟时经该节点取得的出口（IP 与国家）。 */
+  last_exit?: ExitProbe;
   info?: boolean;
   /** 从名称里认出的国家或地区代码。 */
   region?: string;

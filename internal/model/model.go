@@ -211,6 +211,8 @@ type SubProxy struct {
 	Speed *LineSpeed `json:"speed,omitempty"`
 	// Exit 是最近一次出口预评估探测到的出口；第三方评估按出口 IP 另行保存。没评估过时为空。
 	Exit *ExitProbe `json:"exit,omitempty"`
+	// LastExit 是最近一次测试延迟时经该节点取得的出口（IP 与国家，没有时区等）；没取到过时为空。
+	LastExit *ExitProbe `json:"last_exit,omitempty"`
 }
 
 // ExitProbe 是经一个节点探测到的出口：出口 IP 与探测地址给出的时区、国家和运营商。

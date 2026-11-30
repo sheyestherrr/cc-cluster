@@ -1203,7 +1203,7 @@ func TestEndToEnd(t *testing.T) {
 			{Name: "能用的节点", Proxy: socks5(ipTransitEgress)},
 		}}, true))
 		delays, err := e.eng.SubTest(e.ctx, "s", engine.DelayOptions{
-			URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress,
+			URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress, ExitURL: "http://" + ipTarget + "/json",
 		})
 		must(t, err)
 		byName := map[string]engine.NodeDelay{}
@@ -1213,14 +1213,21 @@ func TestEndToEnd(t *testing.T) {
 		if d := byName["能用的节点"]; !d.Usable() {
 			t.Errorf("经假中转能到目标，应测通: %+v", d)
 		}
+		// 测通的节点顺带取出口：目标看到的是假中转在远端网络的地址，不是节点的服务器地址。提示项与不通的节点不取。
+		if d := byName["能用的节点"]; d.LastExit == nil || d.LastExit.IP != ipTransitRemote || d.LastExit.Country != "DE" {
+			t.Errorf("测通的节点应取得出口: %+v", d.LastExit)
+		}
+		if byName["剩余流量：1 GB"].LastExit != nil || byName["不通的节点"].LastExit != nil {
+			t.Errorf("提示项与不通的节点不应取出口: %+v", delays)
+		}
 		if d := byName["不通的节点"]; d.DelayMS != model.DelayFailed || delays[len(delays)-1].Name != "不通的节点" {
 			t.Errorf("连不上的节点应记为不通并排在最后: %+v", delays)
 		}
 		if best, ok := engine.Fastest(delays); !ok || best.Name != "能用的节点" {
 			t.Errorf("自动挑选应跳过提示项，选中能用的节点: %+v %v", best, ok)
 		}
-		if s, err := e.st.Sub("s"); err != nil || s.TestedAt.IsZero() || s.Proxies[2].DelayMS <= 0 || s.Proxies[1].DelayMS != model.DelayFailed {
-			t.Errorf("测速结果应记在订阅上: %+v %v", s.Proxies, err)
+		if s, err := e.st.Sub("s"); err != nil || s.TestedAt.IsZero() || s.Proxies[2].DelayMS <= 0 || s.Proxies[1].DelayMS != model.DelayFailed || s.Proxies[2].LastExit == nil {
+			t.Errorf("测速结果与出口应记在订阅上: %+v %v", s.Proxies, err)
 		}
 		// 接上落地测整条链路：落地连得上的测通，连不上的全部不通。
 		chain, err := e.eng.SubTest(e.ctx, "s", engine.DelayOptions{
