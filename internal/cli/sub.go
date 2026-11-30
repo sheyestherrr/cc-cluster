@@ -205,6 +205,9 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			fmt.Fprintf(a.out, "（%s）", strings.Join(facts, "，"))
 		}
 		fmt.Fprintln(a.out)
+		if len(pr.Seen) > 0 {
+			fmt.Fprintf(a.out, "提醒：%s\n", engine.UnstableExitNotice(pr))
+		}
 		if ev.Report != nil {
 			fmt.Fprintf(a.out, "出口评估（%s，%s 检测）：%s\n", strings.Join(ev.Report.Sources, "、"), ev.Report.CheckedAt.Local().Format("01-02 15:04"), engine.ExitReportSummary(*ev.Report))
 		} else {

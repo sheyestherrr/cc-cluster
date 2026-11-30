@@ -94,3 +94,32 @@ func TestEvaluateExitChecksInput(t *testing.T) {
 		t.Error("订阅不存在时应报错")
 	}
 }
+
+func TestUnstableExit(t *testing.T) {
+	if got := otherAddrs("192.0.2.1", []string{"192.0.2.1", "192.0.2.7", "192.0.2.1", "192.0.2.7", "192.0.2.9"}); strings.Join(got, ",") != "192.0.2.7,192.0.2.9" {
+		t.Errorf("其他地址按出现顺序、去掉重复: %v", got)
+	}
+	if got := otherAddrs("192.0.2.1", []string{"192.0.2.1", "192.0.2.1"}); got != nil {
+		t.Errorf("地址固定时没有其他地址: %v", got)
+	}
+	notice := UnstableExitNotice(model.ExitProbe{IP: "192.0.2.1", Seen: []string{"192.0.2.7"}})
+	if !strings.Contains(notice, "出口地址不固定（先后探测到 192.0.2.1、192.0.2.7）") {
+		t.Errorf("提醒应列出先后探测到的地址: %s", notice)
+	}
+
+	// 链路自身的出口也在变化：报告出口地址不固定，列出链路与 worker 侧探测到的全部地址。
+	err := exitMismatch("s1", "192.0.2.5", []string{"192.0.2.1", "192.0.2.1", "192.0.2.7"})
+	if err == nil || !strings.Contains(err.Error(), "槽位 s1 的出口地址不固定（先后探测到 192.0.2.1、192.0.2.7、192.0.2.5），已撤线") ||
+		!strings.Contains(err.Error(), "请为槽位 s1 更换出口") {
+		t.Errorf("出口地址不固定: %v", err)
+	}
+	// 链路的出口固定，只有 worker 侧不同：仍按出口不符报告（多半是规则映射的问题）。
+	err = exitMismatch("s1", "192.0.2.5", []string{"192.0.2.1", "192.0.2.1", "192.0.2.1"})
+	if err == nil || err.Error() != "槽位 s1 的 worker 实际出口为 192.0.2.5，与链路出口 192.0.2.1 不符，已撤线" {
+		t.Errorf("出口不符: %v", err)
+	}
+	// 复测都失败时只有接线前的结果。
+	if err = exitMismatch("s1", "192.0.2.5", []string{"192.0.2.1"}); err == nil || !strings.Contains(err.Error(), "不符") {
+		t.Errorf("复测失败时按出口不符报告: %v", err)
+	}
+}

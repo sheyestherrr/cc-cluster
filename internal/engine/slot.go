@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -601,7 +602,14 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 		if err != nil {
 			return res, fmt.Errorf("在槽位 %s 的 worker 侧探测出口失败，已撤线：%w", id, err)
 		}
-		return res, fmt.Errorf("槽位 %s 的 worker 实际出口为 %s，与链路出口 %s 不符，已撤线", id, workerIP, chainIP)
+		// 再经网关的探测入口测两次链路（撤线不影响该入口）：链路自身的出口也在变化时，问题在出口本身，不在规则映射。
+		seen := []string{chainIP}
+		for range 2 {
+			if again, err := e.probeChain(ctx, rt, link, []string{echoURL}, false); err == nil {
+				seen = append(seen, again.IP)
+			}
+		}
+		return res, exitMismatch(id, workerIP, seen)
 	}
 
 	res.ExitIP = workerIP
@@ -942,6 +950,28 @@ func (e *Engine) unplumb(ctx context.Context, rt *gatewayRuntime, link netplan.L
 }
 
 // ---- 出口探测 ----
+
+// exitMismatch 是 worker 侧探测到的出口与链路出口不同时的错误。seen 是链路先后探测到的出口，第一个是接线前的结果。
+// 链路自身先后得到不同的地址时，出口的地址不固定（例如每次连接换一个出口地址的节点），不是规则映射的问题。
+func exitMismatch(id, workerIP string, seen []string) error {
+	if len(otherAddrs(seen[0], seen)) > 0 {
+		all := append([]string{seen[0]}, otherAddrs(seen[0], append(seen, workerIP))...)
+		return fmt.Errorf("槽位 %s 的出口地址不固定（先后探测到 %s），已撤线；这样的出口无法保证槽内账号的出口 IP 一致，请为槽位 %s 更换出口",
+			id, strings.Join(all, "、"), id)
+	}
+	return fmt.Errorf("槽位 %s 的 worker 实际出口为 %s，与链路出口 %s 不符，已撤线", id, workerIP, seen[0])
+}
+
+// otherAddrs 按出现顺序返回 ips 中与 first 不同的地址，去掉重复。
+func otherAddrs(first string, ips []string) []string {
+	var out []string
+	for _, ip := range ips {
+		if ip != first && !slices.Contains(out, ip) {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
 
 var ipv4Re = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}`)
 

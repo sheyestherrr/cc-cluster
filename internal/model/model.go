@@ -220,8 +220,10 @@ type ExitProbe struct {
 	Country string `json:"country,omitempty"`
 	Org     string `json:"org,omitempty"`
 	// Via 是探测时经过的中转节点 ID；本机直连时为空。
-	Via string    `json:"via,omitempty"`
-	At  time.Time `json:"at"`
+	Via string `json:"via,omitempty"`
+	// Seen 是评估时复测得到的其他出口地址；不为空表示出口地址不固定，不适合作为槽位的出口。
+	Seen []string  `json:"seen,omitempty"`
+	At   time.Time `json:"at"`
 }
 
 // LineSpeed 是经一条线路下载测速文件测得的速度。

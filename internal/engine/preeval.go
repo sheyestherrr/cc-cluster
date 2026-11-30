@@ -74,6 +74,14 @@ func (e *Engine) evaluateExit(ctx context.Context, candidate map[string]any, tra
 	if transit != nil {
 		ev.Probe.Via = transit.ID
 	}
+	// 用同一个探测地址再测两次：有的节点每次连接换一个出口地址，这样的出口不适合作为槽位的出口。
+	seen := []string{info.IP}
+	for range 2 {
+		if again, err := e.probeExit(ctx, p.id, port, []string{info.URL}, false); err == nil {
+			seen = append(seen, again.IP)
+		}
+	}
+	ev.Probe.Seen = otherAddrs(info.IP, seen)
 	cached, has := e.cachedExitReport(info.IP)
 	if has && len(cached.Sources) >= 2 {
 		ev.Report = &cached
@@ -91,6 +99,11 @@ func (e *Engine) evaluateExit(ctx context.Context, candidate map[string]any, tra
 		ev.Report = &r
 	}
 	return ev, nil
+}
+
+// UnstableExitNotice 说明评估时探测到的出口地址不固定。
+func UnstableExitNotice(p model.ExitProbe) string {
+	return fmt.Sprintf("出口地址不固定（先后探测到 %s），不适合作为槽位的出口", strings.Join(append([]string{p.IP}, p.Seen...), "、"))
 }
 
 // EvaluateSubExit 对订阅中名为 name 的节点做出口预评估（本机经一次性容器直连该节点）。

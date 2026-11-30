@@ -262,6 +262,9 @@ func (e *Engine) preEvaluateLanding(ctx context.Context, landing *model.Node, ga
 	if landing.ExpectExitIP != "" && ev.Probe.IP != landing.ExpectExitIP {
 		e.logf("提醒：探测到的出口为 %s，与落地 %s 指定的 %s 不符", ev.Probe.IP, landing.ID, landing.ExpectExitIP)
 	}
+	if len(ev.Probe.Seen) > 0 {
+		e.logf("提醒：%s", UnstableExitNotice(ev.Probe))
+	}
 	changed := false
 	if (landing.TZ == "" || landing.TZFallback) && ev.Probe.TZ != "" {
 		landing.TZ, landing.TZAuto, landing.TZFallback = ev.Probe.TZ, true, false
