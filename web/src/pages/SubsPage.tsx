@@ -694,6 +694,7 @@ export function RegisterDialog({ sub, node, onClose, onDone }: { sub: string; no
       open={!!node}
       onClose={onClose}
       title="添加为节点"
+      error={error}
       busy={saving}
       form
       onSubmit={() => void add()}
@@ -727,7 +728,6 @@ export function RegisterDialog({ sub, node, onClose, onDone }: { sub: string; no
             </Field>
           )}
         </FormGrid>
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );
@@ -808,6 +808,7 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
       open={open}
       onClose={onClose}
       title={sub ? `修改订阅 ${sub.id} 的来源` : "添加订阅"}
+      error={error}
       busy={saving}
       form
       onSubmit={() => void save()}
@@ -849,7 +850,6 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
           </Field>
         )}
         </div>
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

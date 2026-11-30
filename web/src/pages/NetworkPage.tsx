@@ -554,6 +554,7 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
       open={open}
       onClose={onClose}
       title={`更换 ${g.id} 的中转`}
+      error={error}
       busy={saving}
       form
       description="排在首位的为主用，其余为备用：主用不可用时核心自动切换到下一个，恢复后切回。更换中转不改变出口，出口由各槽位的落地决定。网关运行时立即生效，并重新核对已接线槽位的出口。"
@@ -571,7 +572,6 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
         <p className="field-hint !mt-0">更换时逐个验证该网关各槽位的落地能否连通，任一失败则不更换。</p>
         <SwitchItem label="跳过落地连通性验证" hint="仅在落地暂时无法连接时使用。" checked={skipCheck} onChange={setSkipCheck} />
         <SubTransitAdder state={state} active={open} refresh={onChanged} onAdded={(id) => setPicked([...picked, id])} t={t} />
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );
@@ -794,6 +794,7 @@ function AddGatewayDialog({ open, state, refresh, onClose, onCreated }: { open: 
       open={open}
       onClose={onClose}
       title="新建网关"
+      error={error}
       busy={saving}
       form
       onSubmit={() => void save()}
@@ -826,7 +827,6 @@ function AddGatewayDialog({ open, state, refresh, onClose, onCreated }: { open: 
           <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} lines={t.lines} landing={t.landing} />
         </FormSection>
         <SubTransitAdder state={state} active={open} refresh={refresh} onAdded={(id) => setPicked([...picked, id])} t={t} />
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

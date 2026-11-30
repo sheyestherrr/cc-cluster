@@ -1,6 +1,5 @@
 // 备注的显示与编辑：槽位、网关、节点、订阅共用。本项目自己写的。
 import { useEffect, useState } from "react";
-import { ErrorBox } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -40,6 +39,7 @@ export function NoteDialog({ target, onClose, onSaved }: { target: NoteTarget | 
       open={!!target}
       onClose={onClose}
       title={`${target?.what ?? ""} ${target?.id ?? ""} 的备注`}
+      error={error}
       busy={saving}
       form
       onSubmit={() => void save()}
@@ -60,7 +60,6 @@ export function NoteDialog({ target, onClose, onSaved }: { target: NoteTarget | 
           placeholder="留空则清除备注"
           onChange={(e) => setNote(e.target.value)}
         />
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

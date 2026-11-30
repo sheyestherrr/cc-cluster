@@ -104,6 +104,7 @@ export function EditNodeDialog({ node, state, onClose, onSaved }: { node: NodeIn
       open={open}
       onClose={onClose}
       title={`修改节点 ${node.id}`}
+      error={error}
       busy={saving}
       form
       onSubmit={() => void save()}
@@ -150,7 +151,6 @@ export function EditNodeDialog({ node, state, onClose, onSaved }: { node: NodeIn
 
         {relink && !landing && gateways.length > 0 && <SwitchItem label="跳过落地连通性验证" hint="仅在落地暂时无法连接时使用。" checked={skipCheck} onChange={setSkipCheck} />}
         {effects.length > 0 && <ErrorBox tone="warning" text={effects.join("\n")} />}
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

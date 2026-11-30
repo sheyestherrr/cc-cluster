@@ -704,6 +704,7 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
       onClose={onClose}
       title="新建槽位"
       busy={saving}
+      error={error}
       form
       onSubmit={() => void save()}
       description="创建后点击“启动”：先探测链路与出口，通过后才为槽位接线。"
@@ -759,8 +760,6 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
             <SwitchItem wide label="宿主 tmux 桥接" hint={slot.tmux_bridge ? "槽内的 Claude 可操作宿主上该槽位专用的 tmux；其中的命令使用宿主的权限与网络，不受该槽位的网络限制" : "默认关闭：槽内无法访问宿主"} checked={slot.tmux_bridge} onChange={(tmux_bridge) => setSlot({ ...slot, tmux_bridge })} />
           </FormGrid>
         </FormSection>
-
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

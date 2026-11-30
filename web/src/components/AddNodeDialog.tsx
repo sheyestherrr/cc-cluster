@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput } from "@/components/Form";
 import { NOTE_PLACEHOLDER } from "@/components/NoteDialog";
-import { ErrorBox } from "@/components/PageHeader";
 import { SubNodePicker, type SubPick } from "@/components/SubNodePicker";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -156,6 +155,7 @@ export function AddNodeDialog({ open, state, role, onClose, onCreated }: { open:
       open={open}
       onClose={onClose}
       title={role ? `添加${roleText[role]}` : "添加节点"}
+      error={error}
       busy={saving}
       form
       onSubmit={() => void save()}
@@ -202,8 +202,6 @@ export function AddNodeDialog({ open, state, role, onClose, onCreated }: { open:
             </FormGrid>
           </FormSection>
         )}
-
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

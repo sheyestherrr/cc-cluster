@@ -1082,6 +1082,14 @@ dialog.modal-card::backdrop {
   display: contents;
 }
 
+/* 操作失败的原因：在正文与页脚之间，不随正文滚动；过长时自身滚动，不挤掉正文。 */
+.modal-error {
+  flex: 0 0 auto;
+  margin-top: 12px;
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
 .field-required {
   color: var(--danger);
 }

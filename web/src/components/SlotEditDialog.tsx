@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import { ExitPicker, choiceOf, choiceReady, exitChanges, type ExitChoice } from "@/components/ExitPicker";
 import { ERRORS, FORMAT, Field, FormGrid, SwitchItem } from "@/components/Form";
-import { ErrorBox } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -75,6 +74,7 @@ export function SlotEditDialog({ slot, mode, state, refresh, onClose, onSaved }:
         open
         onClose={onClose}
         title={`更换槽位 ${slot.id} 的出口`}
+        error={error}
         description="无需先停止或断网。保存后该槽位自动撤线，槽内暂无网络；执行“重新探测并接线”，通过出口核对后恢复。"
         className="mid"
         busy={saving}
@@ -96,7 +96,6 @@ export function SlotEditDialog({ slot, mode, state, refresh, onClose, onSaved }:
               </div>
             )}
           </FormGrid>
-          {error && <ErrorBox text={error} />}
         </div>
       </Dialog>
     );
@@ -107,6 +106,7 @@ export function SlotEditDialog({ slot, mode, state, refresh, onClose, onSaved }:
       open
       onClose={onClose}
       title={`修改槽位 ${slot.id} 的配置`}
+      error={error}
       description="修改只写入配置，重新接线后生效；提示 worker 与配置不一致时，执行“重建 worker 并接线”。HOME、身份与名称不变。更换出口与线路请使用“更换出口”。"
       className="mid"
       busy={saving}
@@ -133,7 +133,6 @@ export function SlotEditDialog({ slot, mode, state, refresh, onClose, onSaved }:
           <SwitchItem label="覆盖机型信息" hint={form.fake_dmi ? "使用该槽位自己的机型信息覆盖 DMI" : "屏蔽 DMI 信息"} checked={form.fake_dmi} onChange={(fake_dmi) => setForm({ ...form, fake_dmi })} />
           <SwitchItem label="按限额显示 CPU 与内存" hint={form.fake_proc ? "/proc/cpuinfo 与 meminfo 按上述限额显示（需填写 CPU 或内存）" : "显示宿主的 CPU 与内存"} checked={form.fake_proc} onChange={(fake_proc) => setForm({ ...form, fake_proc })} />
         </FormGrid>
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );

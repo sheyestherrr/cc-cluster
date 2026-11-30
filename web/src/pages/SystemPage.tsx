@@ -223,6 +223,7 @@ export function SystemPage({ state, loadError, refresh }: Props) {
         open={!!images}
         onClose={() => setImages(null)}
         title="更换镜像"
+        error={imagesError}
         busy={saving}
         form
         onSubmit={() => void saveImages()}
@@ -243,7 +244,6 @@ export function SystemPage({ state, loadError, refresh }: Props) {
             <Input aria-label="worker 镜像" spellCheck={false} value={images?.worker ?? ""} onChange={(e) => images && setImages({ ...images, worker: e.target.value })} />
           </Field>
         </FormGrid>
-        {imagesError && <div className="mt-3"><ErrorBox text={imagesError} /></div>}
       </Dialog>
 
       <Card className="panel">

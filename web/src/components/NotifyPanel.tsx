@@ -86,6 +86,7 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
       open={open}
       onClose={onClose}
       title={editing ? `修改通知渠道 ${editing.id}` : "添加通知渠道"}
+      error={error}
       description="通知由本机直接发出，不经过任何槽位的出口。地址与密钥仅保存在本机的数据目录中，保存后不再显示。"
       className="mid"
       busy={saving}
@@ -137,7 +138,6 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
           )}
           <SwitchItem wide label="通知内容包含出口 IP" hint={form.with_ip ? "出口变更的通知中给出变更前后的地址" : "通知中不包含出口 IP"} checked={form.with_ip} onChange={(with_ip) => setForm({ ...form, with_ip })} />
         </FormGrid>
-        {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );
