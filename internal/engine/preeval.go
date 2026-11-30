@@ -61,9 +61,9 @@ func (e *Engine) evaluateExit(ctx context.Context, candidate map[string]any, tra
 	}
 	if delays[0] <= 0 {
 		if transit != nil {
-			return ExitEvaluation{}, fmt.Errorf("经中转 %s 无法连通该节点（延迟测试不可用）", transit.ID)
+			return ExitEvaluation{}, fmt.Errorf("经中转 %s 无法连通该节点（延迟测试不可用）%s", transit.ID, hostHint(*transit))
 		}
-		return ExitEvaluation{}, fmt.Errorf("该节点不可用（延迟测试不可用）")
+		return ExitEvaluation{}, fmt.Errorf("该节点不可用（延迟测试不可用）%s", hostHint(model.Node{Proxy: candidate}))
 	}
 	port := mihomo.SpeedPortBase
 	info, err := e.probeExit(ctx, p.id, port, urls, true)

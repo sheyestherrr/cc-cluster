@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"sort"
 	"strconv"
@@ -638,7 +639,8 @@ func (e *Engine) startProbe(ctx context.Context, proxies []map[string]any, via m
 	if err := e.ensureEgressNetwork(ctx, network); err != nil {
 		return nil, nil, err
 	}
-	config, names, err := mihomo.RenderLineProbe(proxies, via, opt.Hosts, listen)
+	proxies, hosts := e.probeOnHost(ctx, network, proxies, opt.Hosts)
+	config, names, err := mihomo.RenderLineProbe(proxies, via, hosts, listen)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -706,6 +708,47 @@ func (e *Engine) startProbe(ctx context.Context, proxies []map[string]any, via m
 		return nil, nil, fmt.Errorf("测试所用的核心未就绪：%w", err)
 	}
 	return &probe{e: e, id: id, names: names, target: target, timeout: timeout}, stop, nil
+}
+
+// probeOnHost 把服务器为本机回环地址的首跳片段改连宿主在出口网络上的地址，hosts 中指向回环地址的
+// 一并改（做法同网关，见 mihomo.Input.HostAddr）；经落地测试时落地由首跳连接，不在此列。
+// 取不到宿主地址时（例如 Docker Desktop）记一条提醒并保持原样，这些节点测试结果为不可用。
+// 不修改传入的片段。
+func (e *Engine) probeOnHost(ctx context.Context, network string, proxies []map[string]any, hosts map[string]string) ([]map[string]any, map[string]string) {
+	local := func(s any) bool {
+		str, _ := s.(string)
+		return model.IsLoopbackHost(str)
+	}
+	need := false
+	for _, p := range proxies {
+		need = need || local(p["server"])
+	}
+	for _, v := range hosts {
+		need = need || local(v)
+	}
+	if !need {
+		return proxies, hosts
+	}
+	host, err := e.hostAddr(ctx, network)
+	if err != nil {
+		e.logf("提醒：%v", err)
+		return proxies, hosts
+	}
+	out := make([]map[string]any, len(proxies))
+	for i, p := range proxies {
+		out[i] = p
+		if local(p["server"]) {
+			out[i] = maps.Clone(p)
+			out[i]["server"] = host.String()
+		}
+	}
+	h := maps.Clone(hosts)
+	for k, v := range h {
+		if local(v) {
+			h[k] = host.String()
+		}
+	}
+	return out, h
 }
 
 // delayParallel 是逐条测延迟时同时进行的请求数。

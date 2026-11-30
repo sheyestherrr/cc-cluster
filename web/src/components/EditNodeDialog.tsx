@@ -141,8 +141,8 @@ export function EditNodeDialog({ node, state, onClose, onSaved }: { node: NodeIn
               <Field label="时区" error={ERRORS.tz} hint={node.tz_auto ? "当前为按出口自动设置的值；留空则下次启动槽位时重新探测。" : "留空则首次启动槽位时按出口所在地设置。"}>
                 <Input aria-label="时区" {...FORMAT.tz} placeholder="例如 America/Los_Angeles" value={tz} onChange={(e) => setTz(e.target.value)} />
               </Field>
-              <Field label="预期出口" error={ERRORS.ipv4} hint="填写后必须与实测出口一致，否则不为槽位接线。">
-                <Input aria-label="预期出口" className="mono" {...FORMAT.ipv4} placeholder="出口 IPv4" value={expect} onChange={(e) => setExpect(e.target.value)} />
+              <Field label="预期出口" error={ERRORS.exitIP} hint="填写后必须与实测出口一致，否则不为槽位接线。">
+                <Input aria-label="预期出口" className="mono" {...FORMAT.exitIP} placeholder="出口 IPv4 或 IPv6" value={expect} onChange={(e) => setExpect(e.target.value)} />
               </Field>
             </FormGrid>
           </FormSection>

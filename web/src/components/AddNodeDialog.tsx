@@ -196,8 +196,8 @@ export function AddNodeDialog({ open, state, role, onClose, onCreated }: { open:
               <Field label="时区" error={ERRORS.tz} hint="留空则首次启动槽位时按出口所在地设置。">
                 <Input aria-label="时区" {...FORMAT.tz} placeholder="例如 America/Los_Angeles" value={node.tz} onChange={(e) => setNode({ ...node, tz: e.target.value })} />
               </Field>
-              <Field label="预期出口" error={ERRORS.ipv4} hint="填写后必须与实测出口一致，否则不为槽位接线。">
-                <Input aria-label="预期出口" className="mono" {...FORMAT.ipv4} placeholder="出口 IPv4" value={node.expect_exit_ip} onChange={(e) => setNode({ ...node, expect_exit_ip: e.target.value })} />
+              <Field label="预期出口" error={ERRORS.exitIP} hint="填写后必须与实测出口一致，否则不为槽位接线。">
+                <Input aria-label="预期出口" className="mono" {...FORMAT.exitIP} placeholder="出口 IPv4 或 IPv6" value={node.expect_exit_ip} onChange={(e) => setNode({ ...node, expect_exit_ip: e.target.value })} />
               </Field>
             </FormGrid>
           </FormSection>

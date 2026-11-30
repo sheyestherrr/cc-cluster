@@ -1181,7 +1181,7 @@ func TestEndToEnd(t *testing.T) {
 		if _, err := e.dk.ContainerInspect(e.ctx, e.eng.WorkerContainer("b")); !dockerapi.IsNotFound(err) {
 			t.Errorf("worker 容器应已删除: %v", err)
 		}
-		cfg, err := e.eng.Render("main", true)
+		cfg, err := e.eng.Render(e.ctx, "main", true)
 		must(t, err)
 		if strings.Contains(string(cfg), "land-lb") {
 			t.Error("删除槽位后，网关配置里不应再有它的落地")
@@ -1403,6 +1403,57 @@ func TestEndToEnd(t *testing.T) {
 				t.Errorf("订阅更新后 %s 应为 ready，得到 %s", id, got)
 			}
 			e.expect(id+" 仍从它的节点出去", seenDirect, e.w(id, "get", ipTarget, "80"))
+		}
+
+		// 节点与 cc-cluster 在同一台机器上，服务器写作 127.0.0.1：网关与测试容器改经宿主在出口网络上的地址连接。
+		// 这里由测试进程在该地址上监听，转给假中转，模拟宿主上监听所有地址的代理。
+		nw, err := e.dk.NetworkInspect(e.ctx, netEgress)
+		must(t, err)
+		relay, err := net.Listen("tcp4", net.JoinHostPort(nw.IPAM.Config[0].Gateway, "0"))
+		must(t, err)
+		defer relay.Close()
+		go func() {
+			for {
+				c, err := relay.Accept()
+				if err != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					u, err := net.DialTimeout("tcp4", net.JoinHostPort(ipTransitEgress, "1080"), 5*time.Second)
+					if err != nil {
+						return
+					}
+					defer u.Close()
+					go func() { _, _ = io.Copy(u, c); _ = u.(*net.TCPConn).CloseWrite() }()
+					_, _ = io.Copy(c, u)
+				}()
+			}
+		}()
+		local := strings.Replace(content, fmt.Sprintf("server: %s, port: 1080, username", ipTransitEgress),
+			fmt.Sprintf("server: 127.0.0.1, port: %d, username", relay.Addr().(*net.TCPAddr).Port), 1)
+		res, err = e.eng.SubSet(e.ctx, "s", engine.SubInput{Content: local})
+		must(t, err)
+		if len(res.Updated) != 2 || len(res.Rechecked) != 2 || len(res.Failed) != 0 {
+			t.Errorf("节点改为本机地址后的处理结果: %+v", res)
+		}
+		for _, id := range []string{"d1", "d2"} {
+			e.expect(id+" 经宿主地址连接本机节点", seenDirect, e.w(id, "get", ipTarget, "80"))
+		}
+		delays, err := e.eng.SubTest(e.ctx, "s", engine.DelayOptions{URL: "http://" + ipTarget + "/", Timeout: 4 * time.Second, Network: netEgress})
+		must(t, err)
+		for _, d := range delays {
+			if d.Name == "能用的节点" && !d.Usable() {
+				t.Errorf("测试容器也应经宿主地址连接本机节点: %+v", d)
+			}
+		}
+		// 出口为 IPv6：模拟的探测服务固定答 2001:db8::7，照常采用。
+		ev, err := e.eng.EvaluateSubExit(e.ctx, "s", "能用的节点", engine.ExitOptions{
+			Network: netEgress, EchoURLs: []string{"http://" + ipTarget + "/json6"}, DelayURL: "http://" + ipTarget + "/",
+		})
+		must(t, err)
+		if ev.Probe.IP != "2001:db8::7" || ev.Probe.Country != "DE" {
+			t.Errorf("IPv6 出口应照常探测: %+v", ev.Probe)
 		}
 
 		set := func(ed engine.SlotEdit) {

@@ -38,7 +38,7 @@ func TestSetNote(t *testing.T) {
 
 	digest := func() string {
 		t.Helper()
-		p, err := eng.plan("solo")
+		p, err := eng.plan(ctx, "solo")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -134,7 +134,7 @@ func TestSlotDigestCountsOnlyWhatAffectsTheSlot(t *testing.T) {
 	}
 	digests := func() (cur, legacy string) {
 		t.Helper()
-		p, err := eng.plan("g")
+		p, err := eng.plan(ctx, "g")
 		if err != nil {
 			t.Fatal(err)
 		}

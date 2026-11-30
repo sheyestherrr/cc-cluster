@@ -461,11 +461,12 @@ func (a *app) cmdRender(args []string) error {
 	if err != nil {
 		return err
 	}
-	eng, _, err := a.open(context.Background(), false)
+	ctx := context.Background()
+	eng, _, err := a.open(ctx, false)
 	if err != nil {
 		return err
 	}
-	b, err := eng.Render(id, !*show)
+	b, err := eng.Render(ctx, id, !*show)
 	if err != nil {
 		return err
 	}

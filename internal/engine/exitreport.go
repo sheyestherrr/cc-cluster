@@ -93,7 +93,8 @@ func (e *Engine) updateExitReport(ctx context.Context, container string, port in
 // queryExitReport 经容器 container 回环地址上端口 port 的入口查询出口 ip 的第三方评估。
 // full 为 false 时（启动槽位时顺带查询）只查 ip.net.coffee、等得短：汇总接口每次都要十几秒。
 func (e *Engine) queryExitReport(ctx context.Context, container string, port int, ip string, full bool) (model.ExitReport, error) {
-	// ip 来自 parseExitIP，只可能是点分十进制的 IPv4。汇总接口与另一个同时发出；ip.net.coffee 失败时再试一次。
+	// ip 来自 parseExitIP，是 IPv4 或 IPv6 的规范写法，只含十六进制数字、点与冒号，可以直接写进单引号。
+	// 汇总接口与另一个同时发出；ip.net.coffee 失败时再试一次。
 	// 末尾一段是两个 curl 的退出码，查不到时用来说明原因。
 	wait := exitReportQuickWait
 	if full {
@@ -199,7 +200,7 @@ func (e *Engine) RefreshExitReport(ctx context.Context, nodeID string) (rep *mod
 		if sl.Landing != nodeID {
 			continue
 		}
-		p, err := e.plan(sl.Gateway)
+		p, err := e.plan(ctx, sl.Gateway)
 		if err != nil {
 			last = err
 			continue
@@ -259,7 +260,7 @@ func (e *Engine) preEvaluateLanding(ctx context.Context, landing *model.Node, ga
 	if err != nil {
 		return nil, err
 	}
-	if landing.ExpectExitIP != "" && ev.Probe.IP != landing.ExpectExitIP {
+	if landing.ExpectExitIP != "" && !model.SameIP(ev.Probe.IP, landing.ExpectExitIP) {
 		e.logf("提醒：探测到的出口为 %s，与落地 %s 指定的 %s 不符", ev.Probe.IP, landing.ID, landing.ExpectExitIP)
 	}
 	if len(ev.Probe.Seen) > 0 {

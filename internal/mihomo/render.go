@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strings"
 
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/netplan"
@@ -50,6 +51,54 @@ type Input struct {
 	Transit  *model.Node  // 为 nil 表示单跳
 	Backups  []model.Node // 候选中转，按顺序；Transit 为 nil 时必须为空
 	Bindings []Binding
+	// HostAddr 是宿主在出口网络上的地址。服务器为本机回环地址的首跳节点（见 model.Node.OnHost）
+	// 经它连接：容器中的回环地址是容器自己。没有这样的节点时可以为空，见 NeedsHost。
+	HostAddr netip.Addr
+}
+
+// NeedsHost 报告是否有首跳节点的服务器是本机回环地址，即生成配置是否需要 HostAddr。
+// 经中转的落地由中转连接，它的回环地址指中转自己，不算在内。
+func (in Input) NeedsHost() bool {
+	if in.Transit != nil {
+		if in.Transit.OnHost() {
+			return true
+		}
+		for _, b := range in.Backups {
+			if b.OnHost() {
+				return true
+			}
+		}
+		return false
+	}
+	for _, b := range in.Bindings {
+		if b.Landing.OnHost() {
+			return true
+		}
+	}
+	return false
+}
+
+// firstHop 返回节点作首跳时网关直连的地址，并把服务器的写法对应到这个地址：域名写进 hosts，
+// 服务器是本机回环地址时改连宿主（IP 与 localhost 直接替换；其他域名仍经 hosts，保留 TLS 的服务器名）。
+func firstHop(n model.Node, host netip.Addr, entry map[string]any, hosts map[string]string) (netip.Addr, error) {
+	hop, err := n.FirstHopIP()
+	if err != nil {
+		return hop, err
+	}
+	if n.OnHost() {
+		if !host.IsValid() {
+			return hop, fmt.Errorf("节点 %s 的服务器 %s 是本机回环地址，缺少宿主在出口网络上的地址", n.ID, n.Server())
+		}
+		hop = host
+		if !n.ServerIsDomain() || strings.EqualFold(strings.TrimSuffix(n.Server(), "."), "localhost") {
+			entry["server"] = hop.String()
+			return hop, nil
+		}
+	}
+	if n.ServerIsDomain() {
+		hosts[n.Server()] = hop.String()
+	}
+	return hop, nil
 }
 
 // Output 是生成结果。
@@ -102,20 +151,18 @@ func Render(in Input) (Output, error) {
 			if n.Role != model.RoleTransit {
 				return Output{}, fmt.Errorf("节点 %s 的角色不是中转", n.ID)
 			}
-			hop, err := n.FirstHopIP()
-			if err != nil {
-				return Output{}, err
-			}
-			hops[hop] = true
-			if n.ServerIsDomain() {
-				hosts[n.Server()] = hop.String()
-			}
 			name := TransitName
 			if len(all) > 1 {
 				name = TransitMemberName(i)
 				members = append(members, name)
 			}
-			proxies = append(proxies, proxyEntry(n, name, ""))
+			entry := proxyEntry(n, name, "")
+			hop, err := firstHop(n, in.HostAddr, entry, hosts)
+			if err != nil {
+				return Output{}, err
+			}
+			hops[hop] = true
+			proxies = append(proxies, entry)
 		}
 		if len(all) > 1 {
 			groups = append(groups, map[string]any{
@@ -145,18 +192,18 @@ func Render(in Input) (Output, error) {
 			dialer := ""
 			if in.Transit != nil {
 				dialer = TransitName
+			}
+			entry := proxyEntry(b.Landing, name, dialer)
+			if in.Transit != nil {
 				if b.Landing.ConnectIPv4 != "" && b.Landing.ServerIsDomain() {
 					hosts[b.Landing.Server()] = b.Landing.ConnectIPv4
 				}
 			} else {
-				hop, err := b.Landing.FirstHopIP()
+				hop, err := firstHop(b.Landing, in.HostAddr, entry, hosts)
 				if err != nil {
 					return Output{}, err
 				}
 				hops[hop] = true
-				if b.Landing.ServerIsDomain() {
-					hosts[b.Landing.Server()] = hop.String()
-				}
 				// 没有中转时，核心自己的解析（映射答不了的 TXT、SRV 等）只有在全网关只有一个出口时
 				// 才经它发出；有几个出口时不指定：让一个槽的查询从另一个槽的出口出去是不对的，
 				// 那时这些查询失败（主路由表里没有通往 DNS 服务器的路由），不影响按域名访问。
@@ -166,7 +213,7 @@ func Render(in Input) (Output, error) {
 					dnsVia = ""
 				}
 			}
-			proxies = append(proxies, proxyEntry(b.Landing, name, dialer))
+			proxies = append(proxies, entry)
 		}
 		listeners = append(listeners, map[string]any{
 			"name":   fmt.Sprintf("probe-%d", b.Link.Index),

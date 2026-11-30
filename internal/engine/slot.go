@@ -551,7 +551,7 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 		return res, fmt.Errorf("槽位 %s 的链路可连通，但出口探测失败，未接线：%w", id, err)
 	}
 	chainIP, echoURL := exit.IP, exit.URL
-	if landing.ExpectExitIP != "" && chainIP != landing.ExpectExitIP {
+	if landing.ExpectExitIP != "" && !model.SameIP(chainIP, landing.ExpectExitIP) {
 		return res, fmt.Errorf("槽位 %s 的链路出口为 %s，与落地 %s 指定的 %s 不符，未接线", id, chainIP, landing.ID, landing.ExpectExitIP)
 	}
 	if opt.sameExit != "" && chainIP != opt.sameExit {
@@ -1001,16 +1001,38 @@ func otherAddrs(first string, ips []string) []string {
 	return out
 }
 
-var ipv4Re = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}`)
+var (
+	ipv4Re = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}`)
+	// 前后不能紧挨字母、数字、点或冒号，免得把 CSS 的 a::before、时间 12:34:56 之类的片段当成地址。
+	ipv6Re = regexp.MustCompile(`(?:^|[^0-9A-Za-z:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4})(?:$|[^0-9A-Za-z:.])`)
+)
 
-// parseExitIP 从探测地址的应答里取第一个 IPv4 地址。
+// parseExitIP 从探测地址的应答里取出口地址：整段就是一个地址时直接采用，否则取第一个 IPv4 地址，
+// 没有时取第一个全局单播的 IPv6 地址。返回规范写法（IPv6 省略零、小写），以便按字符串比较。
 func parseExitIP(body string) (string, bool) {
+	if ip, ok := exitAddr(strings.TrimSpace(body)); ok {
+		return ip, true
+	}
 	for _, m := range ipv4Re.FindAllString(body, -1) {
 		if a, err := netip.ParseAddr(m); err == nil && a.Is4() {
 			return a.String(), true
 		}
 	}
+	for _, m := range ipv6Re.FindAllStringSubmatch(body, -1) {
+		if a, err := netip.ParseAddr(m[1]); err == nil && a.Zone() == "" && a.IsGlobalUnicast() {
+			return a.String(), true
+		}
+	}
 	return "", false
+}
+
+// exitAddr 把一个地址写成规范形式；不带区域标识，也不是全零地址。
+func exitAddr(s string) (string, bool) {
+	a, err := netip.ParseAddr(s)
+	if err != nil || a.Zone() != "" || a.IsUnspecified() {
+		return "", false
+	}
+	return a.Unmap().String(), true
 }
 
 // exitInfo 是一次出口探测的结果。除 IP 外的各项只有探测地址返回 JSON（如 ipinfo.io）时才有。
@@ -1023,7 +1045,7 @@ type exitInfo struct {
 	plain   bool   // 应答是纯文本，只有 IP
 }
 
-// parseExit 解析探测地址的应答：JSON（带 ip 字段，可带时区等）或者含有 IPv4 地址的纯文本。
+// parseExit 解析探测地址的应答：JSON（带 ip 字段，可带时区等）或者含有 IP 地址（IPv4 或 IPv6）的纯文本。
 // JSON 的字段名按几家常见的写法都认：时区可以是字符串，也可以是带 id 的对象；
 // 国家优先取两个字母的代码；运营商可以在 org、organization 或 connection 里。
 func parseExit(body string) (exitInfo, bool) {
@@ -1183,13 +1205,13 @@ func (e *Engine) checkChain(ctx context.Context, rt *gatewayRuntime, p *gatewayP
 		}
 	}
 	if p.transit == nil {
-		return fmt.Errorf("经落地 %s 无法访问 %s：落地无法连接，或其协议、账号配置有误", landing.ID, strings.Join(urls, "、"))
+		return fmt.Errorf("经落地 %s 无法访问 %s：落地无法连接，或其协议、账号配置有误%s", landing.ID, strings.Join(urls, "、"), hostHint(landing))
 	}
 	if _, terr := e.proxyDelay(ctx, rt, mihomo.TransitName, urls); terr != nil {
 		if len(p.gw.Backups) > 0 {
 			return fmt.Errorf("中转不可用：经主用 %s 和备用 %s 均无法访问 %s；请更换中转（gateway set-transit）", p.transit.ID, strings.Join(p.gw.Backups, "、"), strings.Join(urls, "、"))
 		}
-		return fmt.Errorf("中转 %s 不可用（经其无法访问 %s）；请更换中转，取自订阅的可用 sub test 查找可用节点", p.transit.ID, strings.Join(urls, "、"))
+		return fmt.Errorf("中转 %s 不可用（经其无法访问 %s）；请更换中转，取自订阅的可用 sub test 查找可用节点%s", p.transit.ID, strings.Join(urls, "、"), hostHint(*p.transit))
 	}
 	hint := "请更换中转"
 	if p.transit.Source != nil {
@@ -1207,7 +1229,7 @@ func (e *Engine) probeChain(ctx context.Context, rt *gatewayRuntime, link netpla
 // probeExit 经容器 container 回环地址上端口 port 的入口访问探测地址，返回出口信息。
 // 网关（各槽位的探测入口）与测试用的一次性容器（各线路的测速入口）都是这种入口。
 //
-// needTZ 为 false 时取第一个给出 IPv4 的结果。为 true 时（槽位和落地都还没有时区）
+// needTZ 为 false 时取第一个给出出口地址的结果。为 true 时（槽位和落地都还没有时区）
 // 继续往后找一个带时区的；找不到就用第一个结果，那时只有 IP。纯文本的后备地址排在最后，
 // 轮到它们就不再往下试：它们都不带时区。
 func (e *Engine) probeExit(ctx context.Context, container string, port int, urls []string, needTZ bool) (exitInfo, error) {
@@ -1222,7 +1244,7 @@ func (e *Engine) probeExit(ctx context.Context, container string, port int, urls
 			}
 			info, ok := parseExit(out)
 			if !ok {
-				last = fmt.Errorf("%s 的响应中没有 IPv4 地址", u)
+				last = fmt.Errorf("%s 的响应中没有 IP 地址", u)
 				continue
 			}
 			info.URL = u
@@ -1268,7 +1290,7 @@ func (e *Engine) probeFromWorker(ctx context.Context, image, worker string, urls
 		if info, ok := parseExit(out); ok {
 			return info.IP, nil
 		}
-		last = fmt.Errorf("%s 的响应中没有 IPv4 地址", u)
+		last = fmt.Errorf("%s 的响应中没有 IP 地址", u)
 	}
 	return "", last
 }

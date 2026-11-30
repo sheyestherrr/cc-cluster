@@ -39,7 +39,8 @@ type gatewayRuntime struct {
 }
 
 // plan 读取一个网关及其全部槽位的期望配置并生成核心配置。
-func (e *Engine) plan(gwID string) (*gatewayPlan, error) {
+// 有首跳节点的服务器是本机回环地址时，需要连接 Docker 读取出口网络的网关地址（见 hostAddr）。
+func (e *Engine) plan(ctx context.Context, gwID string) (*gatewayPlan, error) {
 	gw, err := e.st.Gateway(gwID)
 	if err != nil {
 		return nil, err
@@ -97,6 +98,11 @@ func (e *Engine) plan(gwID string) (*gatewayPlan, error) {
 		p.landings[sl.ID] = landing
 		in.Bindings = append(in.Bindings, mihomo.Binding{SlotID: sl.ID, Link: link, Landing: landing})
 	}
+	if in.NeedsHost() {
+		if in.HostAddr, err = e.hostAddr(ctx, gw.EgressNetwork); err != nil {
+			return nil, err
+		}
+	}
 	p.out, err = mihomo.Render(in)
 	if err != nil {
 		return nil, err
@@ -104,9 +110,43 @@ func (e *Engine) plan(gwID string) (*gatewayPlan, error) {
 	return p, nil
 }
 
+// hostAddr 返回宿主在出口网络上的地址，即该网络的网关地址。容器中的回环地址是容器自己，
+// 服务器为本机回环地址的节点经这个地址连接；宿主上的代理须监听所有地址或这个地址。
+// 出口网络尚未创建时先创建。
+func (e *Engine) hostAddr(ctx context.Context, network string) (netip.Addr, error) {
+	const hint = "；请将节点的服务器改为宿主的局域网或公网地址"
+	if err := e.requireDocker(ctx, "连接服务器为本机回环地址的节点"); err != nil {
+		return netip.Addr{}, err
+	}
+	if info, err := e.dk.Info(ctx); err == nil && strings.Contains(info.OperatingSystem, "Docker Desktop") {
+		return netip.Addr{}, errors.New("服务器为本机回环地址的节点无法在 Docker Desktop 中使用：出口网络的网关是 Docker 的虚拟机，而不是宿主" + hint)
+	}
+	if err := e.ensureEgressNetwork(ctx, network); err != nil {
+		return netip.Addr{}, err
+	}
+	nw, err := e.dk.NetworkInspect(ctx, network)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, c := range nw.IPAM.Config {
+		if a, err := netip.ParseAddr(c.Gateway); err == nil && a.Is4() {
+			return a, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("出口网络 %s 没有 IPv4 网关地址，无法连接服务器为本机回环地址的节点%s", network, hint)
+}
+
+// hostHint 说明经宿主地址连接本机节点的前提，附在节点不可用的报错后面；节点不在本机时为空。
+func hostHint(n model.Node) string {
+	if !n.OnHost() {
+		return ""
+	}
+	return "。该节点的服务器是本机回环地址，经宿主在出口网络上的地址连接：请确认代理监听所有地址（0.0.0.0），且宿主的防火墙允许来自 Docker 网络的连接"
+}
+
 // Render 返回一个网关的核心配置；redact 为 true 时隐藏节点凭据。
-func (e *Engine) Render(gwID string, redact bool) ([]byte, error) {
-	p, err := e.plan(gwID)
+func (e *Engine) Render(ctx context.Context, gwID string, redact bool) ([]byte, error) {
+	p, err := e.plan(ctx, gwID)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +217,7 @@ func (e *Engine) gatewayUp(ctx context.Context, id string) (*gatewayPlan, *gatew
 			}
 		}
 	}
-	p, err := e.plan(id)
+	p, err := e.plan(ctx, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -558,7 +598,7 @@ func (e *Engine) GatewayStatuses(ctx context.Context) ([]GatewayStatus, error) {
 	for _, gw := range gws {
 		gw.Normalize()
 		s := GatewayStatus{Gateway: gw, Container: "absent"}
-		p, perr := e.plan(gw.ID)
+		p, perr := e.plan(ctx, gw.ID)
 		if perr == nil {
 			for _, sl := range p.slots {
 				s.Slots = append(s.Slots, sl.ID)

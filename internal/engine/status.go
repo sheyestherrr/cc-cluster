@@ -118,7 +118,7 @@ func (e *Engine) readSlotStatus(ctx context.Context, sl model.Slot) (SlotStatus,
 	}
 
 	s.State = StateOffline
-	p, err := e.plan(sl.Gateway)
+	p, err := e.plan(ctx, sl.Gateway)
 	if err != nil {
 		return s, nil // 期望配置本身有问题时，只报告容器层面的状态
 	}

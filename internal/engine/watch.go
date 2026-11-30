@@ -81,7 +81,7 @@ func (e *Engine) watchSlot(ctx context.Context, sl model.Slot, rounds int) (w mo
 		}
 		return w, false, ev, nil
 	}
-	p, err := e.plan(sl.Gateway)
+	p, err := e.plan(ctx, sl.Gateway)
 	if err != nil {
 		return w, false, nil, err
 	}

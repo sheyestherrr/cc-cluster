@@ -119,6 +119,39 @@ func TestFirstHopIP(t *testing.T) {
 	if _, err := n.FirstHopIP(); err == nil {
 		t.Fatal("IPv6 首跳应被拒绝")
 	}
+	// 本机回环地址：首跳记为 127.0.0.1，实际连接时由网关换成宿主地址。
+	for _, s := range []string{"127.0.0.1", "127.0.0.2", "::1", "localhost", "LocalHost.", "a.localhost"} {
+		n.Proxy["server"] = s
+		if a, err := n.FirstHopIP(); err != nil || a.String() != "127.0.0.1" || !n.OnHost() {
+			t.Errorf("%s 应视为本机: %v %v %v", s, a, err, n.OnHost())
+		}
+	}
+	for _, s := range []string{"198.51.100.3", "localhost.example.com", "2001:db8::1"} {
+		if IsLoopbackHost(s) {
+			t.Errorf("%s 不是本机", s)
+		}
+	}
+	n.Proxy["server"] = "vps.example.com"
+	if n.ConnectIPv4 = "127.0.0.1"; !n.OnHost() {
+		t.Error("首跳地址是回环地址时也视为本机")
+	}
+}
+
+func TestExitIPForms(t *testing.T) {
+	n := validNode()
+	for _, ip := range []string{"198.51.100.3", "2001:db8::1", "2001:DB8:0::1"} {
+		if n.ExpectExitIP = ip; n.Validate() != nil {
+			t.Errorf("预期出口 %s 应可接受: %v", ip, n.Validate())
+		}
+	}
+	for _, ip := range []string{"fe80::1%eth0", "example.com", "198.51.100.300"} {
+		if n.ExpectExitIP = ip; n.Validate() == nil {
+			t.Errorf("预期出口 %s 应被拒绝", ip)
+		}
+	}
+	if !SameIP("2001:DB8:0::1", "2001:db8::1") || !SameIP("::ffff:198.51.100.3", "198.51.100.3") || SameIP("2001:db8::1", "2001:db8::2") {
+		t.Error("SameIP 应按地址比较")
+	}
 }
 
 func TestGatewayValidate(t *testing.T) {

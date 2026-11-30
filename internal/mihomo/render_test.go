@@ -264,6 +264,73 @@ func TestRenderDedicatedGateway(t *testing.T) {
 	}
 }
 
+func TestRenderLoopbackFirstHop(t *testing.T) {
+	host := netip.MustParseAddr("172.23.0.1")
+	g := gateway()
+	g.Transit = ""
+	byName := func(cfg map[string]any, name string) map[string]any {
+		for _, p := range cfg["proxies"].([]any) {
+			if p.(map[string]any)["name"] == name {
+				return p.(map[string]any)
+			}
+		}
+		t.Fatalf("配置中没有 %s", name)
+		return nil
+	}
+	// 不经中转的落地：127.0.0.1 与 localhost 改连宿主地址；解析到回环地址的域名经 hosts 指向宿主，保留 TLS 的服务器名。
+	named := landing("lc", "vps.example.com")
+	named.ConnectIPv4 = "127.0.0.1"
+	in := Input{Gateway: g, HostAddr: host, Bindings: []Binding{
+		{SlotID: "a", Link: link(t, 0), Landing: landing("la", "127.0.0.1")},
+		{SlotID: "b", Link: link(t, 1), Landing: landing("lb", "localhost")},
+		{SlotID: "c", Link: link(t, 2), Landing: named},
+		{SlotID: "d", Link: link(t, 3), Landing: landing("ld", "198.51.100.30")},
+	}}
+	if !in.NeedsHost() {
+		t.Fatal("有服务器为回环地址的首跳，应需要宿主地址")
+	}
+	out, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := decode(t, out.Config)
+	for _, n := range []string{"land-la", "land-lb"} {
+		if s := byName(cfg, n)["server"]; s != "172.23.0.1" {
+			t.Errorf("%s 应改连宿主地址: %v", n, s)
+		}
+	}
+	if s := byName(cfg, "land-lc")["server"]; s != "vps.example.com" || cfg["hosts"].(map[string]any)["vps.example.com"] != "172.23.0.1" {
+		t.Errorf("域名应保留，经 hosts 指向宿主地址: %v %v", s, cfg["hosts"])
+	}
+	if fmt.Sprint(out.FirstHops) != "[172.23.0.1 198.51.100.30]" {
+		t.Errorf("首跳应为宿主地址与另一个落地: %v", out.FirstHops)
+	}
+	in.HostAddr = netip.Addr{}
+	if _, err := Render(in); err == nil || !strings.Contains(err.Error(), "本机回环地址") {
+		t.Errorf("缺少宿主地址时应报错: %v", err)
+	}
+
+	// 经中转时落地由中转连接，它的回环地址指中转自己，保持原样；中转是本机的节点时改连宿主地址。
+	transit := model.Node{ID: "hk", Role: model.RoleTransit, Proxy: map[string]any{"type": "socks5", "server": "::1", "port": float64(1080)}}
+	in = Input{Gateway: gateway(), Bindings: []Binding{{SlotID: "a", Link: link(t, 0), Landing: landing("la", "127.0.0.1")}}}
+	remote := model.Node{ID: "sg", Role: model.RoleTransit, Proxy: map[string]any{"type": "socks5", "server": "203.0.113.11", "port": float64(1080)}}
+	if in.Transit = &remote; in.NeedsHost() {
+		t.Error("只有经中转的落地是回环地址时不需要宿主地址")
+	}
+	in.Transit, in.HostAddr = &transit, host
+	out, err = Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = decode(t, out.Config)
+	if byName(cfg, TransitName)["server"] != "172.23.0.1" || byName(cfg, "land-la")["server"] != "127.0.0.1" {
+		t.Errorf("中转应改连宿主地址，落地保持原样: %v", cfg["proxies"])
+	}
+	if fmt.Sprint(out.FirstHops) != "[172.23.0.1]" {
+		t.Errorf("首跳应为宿主地址: %v", out.FirstHops)
+	}
+}
+
 func TestRenderEmptyGateway(t *testing.T) {
 	g := gateway()
 	g.Transit = ""

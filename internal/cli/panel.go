@@ -491,7 +491,7 @@ func (a *app) askRole(n *model.Node, defLanding bool) error {
 	n.Role = model.RoleTransit
 	if i == 1 {
 		n.Role = model.RoleLanding
-		if n.ExpectExitIP, err = a.ask("预期的出口 IPv4（填写后必须与实测出口一致；留空则不检查）", ""); err != nil {
+		if n.ExpectExitIP, err = a.ask("预期的出口 IPv4 或 IPv6（填写后必须与实测出口一致；留空则不检查）", ""); err != nil {
 			return err
 		}
 		if n.TZ, err = a.ask("出口所在地区的时区，例如 Asia/Tokyo（留空则首次启动槽位时按出口所在地设置）", ""); err != nil {

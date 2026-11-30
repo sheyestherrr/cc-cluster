@@ -130,6 +130,13 @@ func TestParseExitIP(t *testing.T) {
 		"999.1.1.1 then 192.0.2.5": "192.0.2.5",
 		"<html>no address</html>":  "",
 		"":                         "",
+		// IPv6 出口：写成规范形式；IPv4 映射的地址按 IPv4。
+		"2001:DB8:0:0::7\n":                 "2001:db8::7",
+		`{"ip":"2001:db8::7"}`:              "2001:db8::7",
+		"::ffff:198.51.100.3":               "198.51.100.3",
+		"your address: 2001:db8::8 (v6)":    "2001:db8::8",
+		"a::before at 12:34:56, fe80::1 ok": "",
+		"::":                                "",
 	}
 	for body, want := range cases {
 		got, ok := parseExitIP(body)
@@ -161,6 +168,10 @@ func TestParseExit(t *testing.T) {
 	info, ok = parseExit("fl=123f45\nh=www.cloudflare.com\nip=203.0.113.77\nts=1763632812.345\nuag=curl/8.5.0\ncolo=LHR\nloc=GB\ntls=TLSv1.3\n")
 	if !ok || info.IP != "203.0.113.77" || info.Country != "GB" || info.TZ != "" || !info.plain {
 		t.Errorf("trace 应答没有解析对: %+v %v", info, ok)
+	}
+	info, ok = parseExit("fl=123f45\nh=www.cloudflare.com\nip=2001:db8:0::77\nts=1763632812.345\nloc=DE\n")
+	if !ok || info.IP != "2001:db8::77" || info.Country != "DE" {
+		t.Errorf("IPv6 出口的 trace 应答没有解析对: %+v %v", info, ok)
 	}
 	for _, body := range []string{`{"error": "rate limited"}`, `{"ip": "not-an-ip"}`, `{broken`, "", `{"success":false,"message":"limit"}`} {
 		if info, ok = parseExit(body); ok {

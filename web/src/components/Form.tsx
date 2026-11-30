@@ -44,7 +44,7 @@ export const ERRORS = {
   tz: "时区格式有误，应为 Asia/Tokyo 这样的名称。",
   memory: "内存上限格式有误，应为数字加单位 k、m 或 g，例如 8g。",
   cidr: "地址池格式有误，应为 IPv4 网段，例如 10.213.250.0/24。",
-  ipv4: "预期出口格式有误，应为 IPv4 地址，例如 198.51.100.20。",
+  exitIP: "预期出口格式有误，应为 IPv4 或 IPv6 地址，例如 198.51.100.20、2001:db8::20。",
   server: "请填写服务器地址。",
   port: "请填写 1–65535 之间的端口。",
 } as const;
@@ -65,7 +65,7 @@ export const FORMAT = {
   tz: { pattern: "[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+){0,2}", title: "时区名称，例如 Asia/Tokyo" },
   memory: { pattern: "[0-9]+(\\.[0-9]+)?[kKmMgG]?", title: "数字加单位 k、m 或 g，例如 8g" },
   cidr: { pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}/[0-9]{1,2}", title: "IPv4 网段，例如 10.213.250.0/24" },
-  ipv4: { pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}", title: "IPv4 地址，例如 198.51.100.20" },
+  exitIP: { pattern: "[0-9]{1,3}(\\.[0-9]{1,3}){3}|[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*", title: "IPv4 或 IPv6 地址，例如 198.51.100.20、2001:db8::20" },
 } as const;
 
 export function SwitchItem({ label, hint, checked, onChange, wide, disabled }: { label: string; hint?: React.ReactNode; checked: boolean; onChange: (v: boolean) => void; wide?: boolean; disabled?: boolean }) {

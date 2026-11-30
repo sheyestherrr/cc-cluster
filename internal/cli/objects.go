@@ -197,7 +197,7 @@ func (a *app) nodeAdd(args []string) error {
 	username := fs.String("username", "", "未使用 --file 时：用户名")
 	passwordFile := fs.String("password-file", "", "未使用 --file 时：保存密码的文件（密码不通过命令行参数传递，以免出现在进程列表和 shell 历史中）")
 	fs.StringVar(&n.ConnectIPv4, "connect-ipv4", "", "该节点用作首跳时网关直连的 IPv4 地址；server 为域名且未指定时，在本机解析并保存")
-	fs.StringVar(&n.ExpectExitIP, "expect-exit-ip", "", "落地的预期出口 IPv4；指定后必须与实测出口一致")
+	fs.StringVar(&n.ExpectExitIP, "expect-exit-ip", "", "落地的预期出口（IPv4 或 IPv6）；指定后必须与实测出口一致")
 	fs.StringVar(&n.TZ, "tz", "", "落地所在地区的时区，例如 Asia/Tokyo；绑定该落地的槽位默认沿用")
 	fs.StringVar(&n.Lang, "lang", "", "落地所在地区的语言，例如 en_US.UTF-8；绑定该落地的槽位默认沿用")
 	sub := fs.String("sub", "", "从该订阅中选取节点（须先用 sub add 添加订阅）")
@@ -302,7 +302,7 @@ func (a *app) nodeSet(args []string) error {
 	role := fs.String("role", "", "角色：transit（中转）或 landing（落地）；仅在节点未被使用时可以修改")
 	tz := fs.String("tz", "", "落地所在地区的时区；空字符串表示首次启动槽位时按出口探测")
 	lang := fs.String("lang", "", "落地所在地区的语言；空字符串表示不指定")
-	expect := fs.String("expect-exit-ip", "", "落地的预期出口 IPv4；空字符串表示不检查")
+	expect := fs.String("expect-exit-ip", "", "落地的预期出口（IPv4 或 IPv6）；空字符串表示不检查")
 	skip := fs.Bool("skip-check", false, "修改中转的连接时，跳过“能连通网关上各槽位的落地”的验证")
 	id, err := parseWithID(fs, args)
 	if err != nil {

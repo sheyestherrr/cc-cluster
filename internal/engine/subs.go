@@ -50,8 +50,9 @@ func IsFakeIP(s string) bool {
 // 连接反而被透明代理按 TLS 里的域名改了去向，中转的握手认证失败。
 //
 // 多个地址时取排序后的第一个；已记下的地址仍在解析结果里就不换，配置不会无故变化。
+// localhost 不解析：它指宿主本机，网关经宿主在出口网络上的地址连接（见 hostAddr）。
 func resolveFirstHop(ctx context.Context, n *model.Node) error {
-	if !n.ServerIsDomain() || (n.ConnectIPv4 != "" && !n.ConnectAuto) {
+	if !n.ServerIsDomain() || model.IsLoopbackHost(n.Server()) || (n.ConnectIPv4 != "" && !n.ConnectAuto) {
 		return nil
 	}
 	addrs, err := lookupIPv4(ctx, n.Server())
@@ -105,7 +106,7 @@ func (e *Engine) ResolveNode(ctx context.Context, id string) (ip string, err err
 	if err != nil {
 		return "", err
 	}
-	if !n.ServerIsDomain() {
+	if !n.ServerIsDomain() || model.IsLoopbackHost(n.Server()) {
 		return n.Server(), nil
 	}
 	if n.ConnectIPv4 != "" && !n.ConnectAuto {

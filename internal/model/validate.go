@@ -154,7 +154,7 @@ func (n Node) Validate() error {
 		if n.Role != RoleLanding {
 			return fmt.Errorf("节点 %s：只有落地节点可以设置 expect_exit_ip", n.ID)
 		}
-		if err := checkIPv4(n.ExpectExitIP); err != nil {
+		if err := checkExitIP(n.ExpectExitIP); err != nil {
 			return fmt.Errorf("节点 %s 的 expect_exit_ip：%w", n.ID, err)
 		}
 	}
@@ -202,11 +202,36 @@ func (n Node) ServerIsDomain() bool {
 	return err != nil
 }
 
+// IsLoopbackHost 报告服务器地址是否指向本机：回环地址（127.0.0.0/8、::1）或 localhost。
+func IsLoopbackHost(server string) bool {
+	s := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(server)), ".")
+	if s == "localhost" || strings.HasSuffix(s, ".localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(strings.Trim(s, "[]"))
+	return err == nil && a.Unmap().IsLoopback()
+}
+
+// OnHost 报告该节点作首跳时是否连向宿主本机：首跳地址或服务器是回环地址。
+// 网关与测试容器中的回环地址是容器自己，这样的节点改经宿主在出口网络上的地址连接，
+// 见 mihomo.Input.HostAddr。
+func (n Node) OnHost() bool {
+	if n.ConnectIPv4 != "" {
+		a, err := netip.ParseAddr(n.ConnectIPv4)
+		return err == nil && a.IsLoopback()
+	}
+	return IsLoopbackHost(n.Server())
+}
+
 // FirstHopIP 返回该节点作首跳时网关要直连的 IPv4 地址。
 // server 是域名时取 connect_ipv4：它由用户指定，或由管理器在登记时解析一次后记下。
+// 服务器是本机回环地址时返回 127.0.0.1，实际连接时换成宿主在出口网络上的地址。
 func (n Node) FirstHopIP() (netip.Addr, error) {
 	if n.ConnectIPv4 != "" {
 		return netip.ParseAddr(n.ConnectIPv4)
+	}
+	if IsLoopbackHost(n.Server()) {
+		return netip.AddrFrom4([4]byte{127, 0, 0, 1}), nil
 	}
 	a, err := netip.ParseAddr(n.Server())
 	if err != nil {
@@ -530,6 +555,25 @@ func checkIPv4(s string) error {
 		return errors.New("须为 IPv4 地址")
 	}
 	return nil
+}
+
+// checkExitIP 检查出口地址：IPv4 或 IPv6，不带区域标识。
+func checkExitIP(s string) error {
+	a, err := netip.ParseAddr(s)
+	if err != nil || a.Zone() != "" {
+		return fmt.Errorf("%q 不是有效的 IP 地址", s)
+	}
+	return nil
+}
+
+// SameIP 报告两个地址是否相同：IPv6 的不同写法（省略零、大小写）以及 IPv4 映射的 IPv6 地址按同一个地址比较。
+func SameIP(a, b string) bool {
+	x, errx := netip.ParseAddr(a)
+	y, erry := netip.ParseAddr(b)
+	if errx != nil || erry != nil {
+		return a == b
+	}
+	return x.Unmap() == y.Unmap()
 }
 
 // ParseBytes 解析形如 512m、8g 的内存大小；纯数字按字节计。

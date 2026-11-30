@@ -3,7 +3,7 @@
 // 服务端：
 //
 //	fakenet socks5 <端口> [域名一律解析到的地址]   假中转 / 假落地：最小 SOCKS5，接受任意用户名口令，仅 CONNECT
-//	fakenet target <应答地址>                     假目标：80/8080 回报看到的来源地址，8081 流式输出，53 是 TCP DNS
+//	fakenet target <应答地址>                     假目标：80/8080 回报看到的来源地址（/json、/json6 模仿出口探测服务），8081 流式输出，53 是 TCP DNS
 //
 // 客户端（输出一行 "OK …" 或 "ERR …"，供测试断言）：
 //
@@ -220,6 +220,12 @@ func target(answerIP string) {
 		buf := make([]byte, 4096)
 		n, _ := c.Read(buf)
 		req := string(buf[:n])
+		// /json6 模仿出口为 IPv6 的探测结果：固定答一个文档用的 IPv6 地址。要在 /json 之前判断。
+		if strings.HasPrefix(req, "GET /json6") {
+			fmt.Fprint(c, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n"+
+				"{\"ip\": \"2001:db8::7\", \"country\": \"DE\", \"org\": \"AS64500 Fake Net\", \"timezone\": \"Europe/Berlin\"}\n")
+			return
+		}
 		// /json 模仿带时区的出口探测服务（ipinfo.io 的应答形状）。
 		if strings.HasPrefix(req, "GET /json") {
 			fmt.Fprintf(c, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n"+
