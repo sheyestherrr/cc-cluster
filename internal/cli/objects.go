@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,13 +58,15 @@ func (a *app) setNote(kind, group, what string, args []string) error {
 // ---- node ----
 
 func (a *app) cmdNode(args []string) error {
-	sub, rest, err := a.subcommand("node", "add|list|note|report|resolve|rm|test", args)
+	sub, rest, err := a.subcommand("node", "add|list|note|set|report|resolve|rm|test", args)
 	if err != nil {
 		return err
 	}
 	switch sub {
 	case "add":
 		return a.nodeAdd(rest)
+	case "set":
+		return a.nodeSet(rest)
 	case "list", "ls":
 		return a.nodeList(rest)
 	case "test":
@@ -235,20 +238,7 @@ func (a *app) nodeAdd(args []string) error {
 	case *file != "" && (*typ != "" || *server != "" || *port != 0):
 		return errors.New("--file 与 --type/--server/--port 不能同时使用")
 	case *file != "":
-		var r io.Reader = os.Stdin
-		if *file != "-" {
-			f, err := os.Open(*file)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			r = f
-		}
-		b, err := io.ReadAll(r)
-		if err != nil {
-			return err
-		}
-		if n.Proxy, err = subscription.ParseFragment(string(b)); err != nil {
+		if n.Proxy, err = readFragment(*file); err != nil {
 			return err
 		}
 	default:
@@ -276,6 +266,147 @@ func (a *app) nodeAdd(args []string) error {
 		return err
 	}
 	return a.reportNode(st, n.ID)
+}
+
+// readFragment 读取文件 file（- 表示标准输入）中的一个 Mihomo 代理片段。
+func readFragment(file string) (map[string]any, error) {
+	var r io.Reader = os.Stdin
+	if file != "-" {
+		f, err := os.Open(file)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		r = f
+	}
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	return subscription.ParseFragment(string(b))
+}
+
+// nodeSet 修改已有的节点。连接可以整体替换（--sub、--file），也可以只改手动填写的几项（--server 等），
+// 其余部分保持不变；例如落地换口令只需 --password-file。
+func (a *app) nodeSet(args []string) error {
+	fs := a.newFlags("node set", "node set <节点> [--sub 订阅 --name 名称 | --file 片段.json | --type … --server … --port … --username … --password-file …] [--tz …] [--expect-exit-ip …] [参数]")
+	sub := fs.String("sub", "", "改为该订阅中的节点（与 --name 配合）")
+	subName := fs.String("name", "", "与 --sub 配合：订阅中的节点名称")
+	file := fs.String("file", "", "以该文件中的 Mihomo 代理片段（JSON 或 YAML）替换连接；- 表示从标准输入读取")
+	typ := fs.String("type", "", "代理类型，例如 socks5、http；只修改这一项")
+	server := fs.String("server", "", "服务器地址；只修改这一项")
+	port := fs.Int("port", 0, "端口；只修改这一项")
+	username := fs.String("username", "", "用户名；空字符串表示去掉用户名")
+	passwordFile := fs.String("password-file", "", "保存新密码的文件；文件为空表示去掉密码")
+	connect := fs.String("connect-ipv4", "", "该节点用作首跳时网关直连的 IPv4 地址；空字符串表示由管理器解析")
+	role := fs.String("role", "", "角色：transit（中转）或 landing（落地）；仅在节点未被使用时可以修改")
+	tz := fs.String("tz", "", "落地所在地区的时区；空字符串表示首次启动槽位时按出口探测")
+	lang := fs.String("lang", "", "落地所在地区的语言；空字符串表示不指定")
+	expect := fs.String("expect-exit-ip", "", "落地的预期出口 IPv4；空字符串表示不检查")
+	skip := fs.Bool("skip-check", false, "修改中转的连接时，跳过“能连通网关上各槽位的落地”的验证")
+	id, err := parseWithID(fs, args)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return errUsage
+	}
+	ed := engine.NodeEdit{SkipChainCheck: *skip}
+	manual := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "connect-ipv4":
+			ed.ConnectIPv4 = connect
+		case "role":
+			ed.Role = role
+		case "tz":
+			ed.TZ = tz
+		case "lang":
+			ed.Lang = lang
+		case "expect-exit-ip":
+			ed.ExpectExitIP = expect
+		case "type", "server", "port", "username", "password-file":
+			manual[f.Name] = true
+		}
+	})
+	sources := 0
+	for _, given := range []bool{*sub != "", *file != "", len(manual) > 0} {
+		if given {
+			sources++
+		}
+	}
+	switch {
+	case sources > 1:
+		return errors.New("--sub、--file、--type/--server/--port 等三种方式只能使用一种")
+	case *subName != "" && *sub == "":
+		return errors.New("--name 须与 --sub 一起使用")
+	case *sub != "" && *subName == "":
+		return fmt.Errorf("请用 --name 指定订阅中的节点名称；可用 sub nodes %s 查看", *sub)
+	case *sub != "":
+		ed.Sub = &engine.SubRef{Sub: *sub, Name: *subName}
+	case *file != "":
+		if ed.Proxy, err = readFragment(*file); err != nil {
+			return err
+		}
+	}
+
+	ctx := context.Background()
+	// 不预先连接 Docker：只有改的是使用中节点的连接时才需要，由引擎按需连接。
+	eng, st, err := a.open(ctx, false)
+	if err != nil {
+		return err
+	}
+	if len(manual) > 0 {
+		n, err := st.Node(id)
+		if err != nil {
+			return err
+		}
+		p := maps.Clone(n.Proxy)
+		if manual["type"] {
+			p["type"] = *typ
+		}
+		if manual["server"] {
+			p["server"] = strings.TrimSpace(*server)
+		}
+		if manual["port"] {
+			p["port"] = *port
+		}
+		if manual["username"] {
+			if *username == "" {
+				delete(p, "username")
+			} else {
+				p["username"] = *username
+			}
+		}
+		if manual["password-file"] {
+			b, err := os.ReadFile(*passwordFile)
+			if err != nil {
+				return err
+			}
+			if pw := strings.TrimRight(string(b), "\r\n"); pw == "" {
+				delete(p, "password")
+			} else {
+				p["password"] = pw
+			}
+		}
+		ed.Proxy = p
+	}
+	if ed.Empty() {
+		fs.Usage()
+		return errUsage
+	}
+	res, err := eng.SetNode(ctx, id, ed)
+	if err != nil {
+		return err
+	}
+	for _, w := range append(res.Warnings, res.Notices()...) {
+		fmt.Fprintln(a.errw, "提醒："+w)
+	}
+	if len(res.Changed) > 0 {
+		fmt.Fprintf(a.out, "已修改节点 %s 的%s\n", id, strings.Join(res.Changed, "、"))
+	}
+	return nil
 }
 
 // reportNode 打印刚登记的节点；首跳地址是自动解析出来的也一并说明。

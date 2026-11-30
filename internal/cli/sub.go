@@ -393,12 +393,15 @@ func skippedText(n int) string {
 func (a *app) printRefresh(id string, res engine.RefreshResult) {
 	fmt.Fprintf(a.out, "订阅 %s 共 %d 个节点%s\n", id, res.Total, skippedText(res.Skipped))
 	if len(res.Updated) > 0 {
-		fmt.Fprintf(a.out, "已更新的节点：%s；使用这些节点的网关将在下次 gateway up 或 slot up 时应用\n", strings.Join(res.Updated, "、"))
+		fmt.Fprintf(a.out, "已更新的节点：%s\n", strings.Join(res.Updated, "、"))
 	}
 	if len(res.Renamed) > 0 {
 		fmt.Fprintf(a.out, "在订阅中已改名并已同步的节点：%s\n", strings.Join(res.Renamed, "、"))
 	}
 	if len(res.Missing) > 0 {
 		fmt.Fprintf(a.out, "订阅中已不存在、保持不变的节点：%s\n", strings.Join(res.Missing, "、"))
+	}
+	for _, s := range res.Notices() {
+		fmt.Fprintln(a.errw, "提醒："+s)
 	}
 }

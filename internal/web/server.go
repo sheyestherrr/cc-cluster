@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -234,7 +235,8 @@ func (s *Server) Handler(port int) http.Handler {
 
 	api("POST /api/subs", false, s.subAdd)
 	api("GET /api/subs/{id}/nodes", false, s.subNodes)
-	api("POST /api/subs/{id}/refresh", false, func(c *call) (any, error) { return c.eng.SubRefresh(c.ctx, c.id) })
+	// 刷新与修改来源后，已更新的节点正在使用时引擎按需连接 Docker（为槽位撤线、重新应用网关）。
+	api("POST /api/subs/{id}/refresh", false, func(c *call) (any, error) { return refreshView(c.eng.SubRefresh(c.ctx, c.id)) })
 	api("POST /api/subs/{id}/source", false, s.subSet)
 	api("POST /api/subs/{id}/every", false, func(c *call) (any, error) {
 		var in struct {
@@ -268,6 +270,7 @@ func (s *Server) Handler(port int) http.Handler {
 		return map[string]string{"connect_ipv4": ip}, err
 	})
 	api("POST /api/nodes/{id}/report", true, func(c *call) (any, error) { return c.eng.RefreshExitReport(c.ctx, c.id) })
+	api("POST /api/nodes/{id}/config", false, s.nodeSet)
 	api("DELETE /api/nodes/{id}", false, func(c *call) (any, error) { return nil, c.eng.RemoveNode(c.id) })
 
 	api("POST /api/gateways", false, s.gatewayAdd)
@@ -898,7 +901,18 @@ func (s *Server) subSet(c *call) (any, error) {
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
-	return c.eng.SubSet(c.ctx, c.id, engine.SubInput{URL: in.URL, Content: in.Content, Append: in.Append})
+	return refreshView(c.eng.SubSet(c.ctx, c.id, engine.SubInput{URL: in.URL, Content: in.Content, Append: in.Append}))
+}
+
+// refreshView 是刷新或修改订阅来源的结果，附上对使用中节点的处理说明（撤线、重新应用网关、重新核对）。
+func refreshView(res engine.RefreshResult, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		engine.RefreshResult
+		Notices []string `json:"notices"`
+	}{res, orEmpty(res.Notices())}, nil
 }
 
 // subNodes 返回订阅中各节点最近一次的结果，按综合推荐排序；查询参数 landing 指定落地时，
@@ -1068,6 +1082,93 @@ func (s *Server) nodeAdd(c *call) (any, error) {
 		}
 	}
 	return nil, c.eng.AddNode(c.ctx, n)
+}
+
+// nodeSet 修改已有节点，只处理请求里给出的字段。新的连接最多一种来源：订阅中的节点、分享链接、Mihomo 片段，
+// 或手动填写——只替换给出的类型、服务器、端口与凭据，其余沿用原来的片段；用户名或密码为空串表示去掉。
+// 返回需要提醒使用者的事项，含使用中节点的处理结果（撤线、重新应用网关、重新核对）。
+func (s *Server) nodeSet(c *call) (any, error) {
+	var in struct {
+		Role         *string `json:"role"`
+		TZ           *string `json:"tz"`
+		ExpectExitIP *string `json:"expect_exit_ip"`
+		SkipCheck    bool    `json:"skip_check"`
+		Sub          string  `json:"sub"`
+		Name         string  `json:"name"`
+		Link         string  `json:"link"`
+		Fragment     string  `json:"fragment"`
+		Type         *string `json:"type"`
+		Server       *string `json:"server"`
+		Port         *int    `json:"port"`
+		Username     *string `json:"username"`
+		Password     *string `json:"password"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	ed := engine.NodeEdit{Role: in.Role, TZ: in.TZ, ExpectExitIP: in.ExpectExitIP, SkipChainCheck: in.SkipCheck}
+	manual := in.Type != nil || in.Server != nil || in.Port != nil || in.Username != nil || in.Password != nil
+	sources := 0
+	for _, given := range []bool{in.Sub != "", strings.TrimSpace(in.Link) != "", strings.TrimSpace(in.Fragment) != "", manual} {
+		if given {
+			sources++
+		}
+	}
+	if sources > 1 {
+		return nil, errors.New("新的连接只能选择一种来源：订阅、分享链接、Mihomo 片段或手动填写")
+	}
+	switch {
+	case in.Sub != "":
+		if in.Name == "" {
+			return nil, errors.New("请选择订阅中的一个节点")
+		}
+		ed.Sub = &engine.SubRef{Sub: in.Sub, Name: in.Name}
+	case strings.TrimSpace(in.Link) != "":
+		p, err := subscription.ParseLink(in.Link)
+		if err != nil {
+			return nil, err
+		}
+		ed.Proxy = p.Proxy
+	case strings.TrimSpace(in.Fragment) != "":
+		p, err := subscription.ParseFragment(in.Fragment)
+		if err != nil {
+			return nil, err
+		}
+		ed.Proxy = p
+	case manual:
+		n, err := c.st.Node(c.id)
+		if err != nil {
+			return nil, err
+		}
+		p := maps.Clone(n.Proxy)
+		if in.Type != nil {
+			p["type"] = *in.Type
+		}
+		if in.Server != nil {
+			p["server"] = strings.TrimSpace(*in.Server)
+		}
+		if in.Port != nil {
+			p["port"] = *in.Port
+		}
+		for key, v := range map[string]*string{"username": in.Username, "password": in.Password} {
+			switch {
+			case v == nil:
+			case *v == "":
+				delete(p, key)
+			default:
+				p[key] = *v
+			}
+		}
+		ed.Proxy = p
+	}
+	if ed.Empty() {
+		return nil, errors.New("未指定要修改的项")
+	}
+	res, err := c.eng.SetNode(c.ctx, c.id, ed)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"warnings": orEmpty(append(res.Warnings, res.Notices()...))}, nil
 }
 
 func (s *Server) gatewayAdd(c *call) (any, error) {

@@ -298,6 +298,61 @@ func TestAddNodeFromLinkAndFragment(t *testing.T) {
 	}
 }
 
+// 修改节点：手动填写只替换给出的几项，其余沿用原来的片段；其他来源整体替换。
+func TestSetNodeAPI(t *testing.T) {
+	srv, h := newTestServer(t)
+	call := func(method, path, body string) (int, string) {
+		code, _, raw := do(t, h, method, path, "127.0.0.1:7878", srv.Token(), body)
+		return code, raw
+	}
+	if code, raw := call("POST", "/api/nodes", `{"id":"home","role":"landing","type":"socks5","server":"203.0.113.9","port":1080,"username":"u","password":"old-pass"}`); code != http.StatusOK {
+		t.Fatalf("添加节点失败: %d %s", code, raw)
+	}
+	node := func() model.Node {
+		t.Helper()
+		st, err := store.Open(srv.opt.DataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := st.Node("home")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// 只换口令：用户名、服务器、端口不变。
+	if code, raw := call("POST", "/api/nodes/home/config", `{"password":"new-pass","tz":"Asia/Tokyo"}`); code != http.StatusOK || strings.Contains(raw, "new-pass") {
+		t.Fatalf("修改口令失败或回传了口令: %d %s", code, raw)
+	}
+	if n := node(); n.Proxy["password"] != "new-pass" || n.Proxy["username"] != "u" || n.Server() != "203.0.113.9" || n.Port() != 1080 || n.TZ != "Asia/Tokyo" {
+		t.Errorf("只应替换口令与时区: %+v", n)
+	}
+	// 用户名为空串表示去掉。
+	if code, raw := call("POST", "/api/nodes/home/config", `{"username":"","password":""}`); code != http.StatusOK {
+		t.Fatalf("去掉凭据失败: %d %s", code, raw)
+	}
+	if n := node(); n.Proxy["username"] != nil || n.Proxy["password"] != nil {
+		t.Errorf("凭据应已去掉: %+v", n.Proxy)
+	}
+	// 分享链接整体替换。
+	if code, raw := call("POST", "/api/nodes/home/config", `{"link":"trojan://s3cret-pass@203.0.113.2:443#JP"}`); code != http.StatusOK {
+		t.Fatalf("由分享链接修改失败: %d %s", code, raw)
+	}
+	if n := node(); n.Proxy["type"] != "trojan" || n.Server() != "203.0.113.2" {
+		t.Errorf("连接应整体替换: %+v", n.Proxy)
+	}
+	bad := map[string]string{
+		"两种来源":  `{"link":"trojan://x@203.0.113.2:443","server":"203.0.113.3"}`,
+		"没有修改":  `{}`,
+		"订阅缺名称": `{"sub":"none"}`,
+	}
+	for what, body := range bad {
+		if code, raw := call("POST", "/api/nodes/home/config", body); code != http.StatusBadRequest {
+			t.Errorf("%s应被拒绝: %d %s", what, code, raw)
+		}
+	}
+}
+
 func TestTrafficAndHistoryAPI(t *testing.T) {
 	srv, h := newTestServer(t)
 	call := func(method, path, body string) (int, string) {
