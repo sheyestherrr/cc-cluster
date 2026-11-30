@@ -57,7 +57,7 @@ func (a *app) setNote(kind, group, what string, args []string) error {
 // ---- node ----
 
 func (a *app) cmdNode(args []string) error {
-	sub, rest, err := a.subcommand("node", "add|list|note|report|resolve|rm", args)
+	sub, rest, err := a.subcommand("node", "add|list|note|report|resolve|rm|test", args)
 	if err != nil {
 		return err
 	}
@@ -66,6 +66,8 @@ func (a *app) cmdNode(args []string) error {
 		return a.nodeAdd(rest)
 	case "list", "ls":
 		return a.nodeList(rest)
+	case "test":
+		return a.nodeTest(rest)
 	case "note":
 		return a.setNote(engine.KindNode, "node", "节点", rest)
 	case "rm":
@@ -112,6 +114,73 @@ func (a *app) cmdNode(args []string) error {
 	}
 	fmt.Fprintf(a.errw, "未知的 node 子命令 %q\n", sub)
 	return errUsage
+}
+
+// nodeTest 经落地测试已添加的中转的整条线路，结果保存在各中转节点上。
+func (a *app) nodeTest(args []string) error {
+	fs := a.newFlags("node test", "node test --landing 落地 [--transit 中转]… [--speed] [参数]")
+	var opt engine.TransitTestOptions
+	var ids multi
+	fs.StringVar(&opt.Landing, "landing", "", "经该落地测试整条线路（中转 → 落地 → 测试地址）")
+	fs.Var(&ids, "transit", "只测试该中转，可重复指定；未指定时测试全部中转")
+	fs.StringVar(&opt.Gateway, "gateway", "", "使用该网关的出口网络与连通性地址，与使用时的路径一致")
+	fs.BoolVar(&opt.Speed, "speed", false, fmt.Sprintf("测试延迟后再测试速度：指定了 --transit 时测试其中可用的全部，否则测试延迟最低的 %d 个；每个最多下载 50 MB、最长 10 秒", engine.DefaultSpeedTop))
+	fs.StringVar(&opt.SpeedURL, "speed-url", "", "测速地址（默认 "+engine.DefaultSpeedURL+"，无法访问时改用 "+engine.FallbackSpeedURL+" 重测一次；指定后不再改用其他地址）")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if opt.Landing == "" || fs.NArg() > 0 {
+		fs.Usage()
+		return errUsage
+	}
+	if opt.SpeedURL != "" && !opt.Speed {
+		return errors.New("--speed-url 须与 --speed 同时使用")
+	}
+	opt.IDs = ids
+	ctx := context.Background()
+	eng, _, err := a.open(ctx, true)
+	if err != nil {
+		return err
+	}
+	start := time.Now()
+	lines, err := eng.TransitTest(ctx, opt)
+	if err != nil {
+		return err
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	w := a.table()
+	fmt.Fprintln(w, "延迟\t速度\t中转\t类型\t服务器")
+	ok, now := 0, time.Now()
+	var shown []engine.NodeDelay
+	for _, d := range lines {
+		if len(want) > 0 && !want[d.Name] {
+			continue
+		}
+		shown = append(shown, d)
+		if d.Usable() {
+			ok++
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", d.DelayText(), speedText(d, now), nameText(d), d.Type, d.Server)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, d := range shown {
+		if d.Speed != nil && d.Speed.BPS == 0 && d.Speed.At.After(start) {
+			fmt.Fprintf(a.out, "中转 %s 的测速地址无法访问：%s\n", d.Name, d.Speed.Error)
+		}
+	}
+	fmt.Fprintf(a.out, "%d 个中转中 %d 个可连通落地 %s", len(shown), ok, opt.Landing)
+	if best, has, rec := engine.Best(shown); rec {
+		fmt.Fprintf(a.out, "；推荐：%s（延迟 %s，速度 %s）", best.Name, best.DelayText(), best.SpeedText())
+	} else if has {
+		fmt.Fprintf(a.out, "；延迟最低：%s（%s）", best.Name, best.DelayText())
+	}
+	fmt.Fprintln(a.out)
+	return nil
 }
 
 func (a *app) nodeAdd(args []string) error {
