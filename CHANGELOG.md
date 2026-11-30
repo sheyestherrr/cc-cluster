@@ -4,6 +4,44 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.7
+
+节点池与定期测试、订阅节点的速度测试与出口预评估、更换槽位的出口、修改节点，以及对同机节点和 IPv6 出口的支持。
+
+- **节点池**：网页新增“节点池”页，汇总全部订阅中的节点，可按订阅、地区、出口 IP 与状态（可用、不可用、未测试）筛选，显示延迟、上次测试的时间与连续失败的次数，可逐个测试；点击节点在右侧打开详情。
+- **定期测试**：`cc-cluster web` 或 `cc-cluster watch` 运行期间，默认每小时测试一次各订阅全部节点的延迟，每轮至多测试一个订阅；出口 IP 每个节点每天至多取一次。间隔在“节点池”页、“系统”页或用 `cc-cluster sub auto-test` 设置，`sub auto-test off` 关闭。节点不可用时记录原因（超时或连接失败）。
+- **速度测试与综合推荐**：`sub test <订阅> --speed 5` 在测试延迟后测试延迟最低的 5 个节点的下载速度；`sub nodes` 与网页的订阅页按延迟与速度综合排序，并标出“推荐”。加 `--landing` 经落地测试整条链路，用于选择中转。
+- **出口 IP**：测试订阅节点自身的延迟时一并取得出口 IP 与所在国家，订阅页与节点池显示出口 IP，而不是服务器地址。
+- **出口预评估**：选用节点前在一次性容器中评估出口：`cc-cluster sub report <订阅> --name <节点>`，或网页订阅页与节点详情中的“评估出口”；`node report` 不再需要先启动槽位。出口地址不固定（每次连接可能换一个地址）的节点会被标出；这类节点不能作为槽位的出口，启动时报错“出口地址不固定”。
+- **更换槽位的出口**：槽位的出口可在已添加的落地与订阅中的节点之间更换：`slot set <槽位> --landing <落地>` 或 `--sub 订阅:节点名`，网页的入口是槽位页的“更换出口”。`slot add --sub` 新建以订阅节点为出口的槽位，`--gateway` 可省略（不经中转）；`--direct` 是 `--sub` 的旧写法，仍可使用。
+- **修改节点**：`cc-cluster node set` 或网页节点详情中的“修改…”可修改连接、首跳地址、时区、语言与预期出口。落地的连接改变时，使用它的槽位先撤线，出口经核对与之前相同后恢复；订阅刷新改变了使用中节点的配置时同样处理。
+- **测试中转**：`cc-cluster node test --landing <落地>` 经落地测试已添加的中转；网页的“新建网关”与“更换中转”对话框中可经落地同时测试已添加的中转与订阅中的节点，并可从订阅直接添加中转、设置备用。
+- **添加节点**：网页的“添加节点”可粘贴一条分享链接，或从订阅中选择；`node add --file` 的 Mihomo 片段可使用 YAML 格式。
+- **查看与编辑订阅的来源**：`cc-cluster sub show` 输出订阅地址或本地订阅的内容，`sub set` 更换地址，或替换、追加内容；网页中在“修改来源…”里直接编辑。
+- **同机的节点与 IPv6 出口**：服务器为本机回环地址（`127.0.0.1`、`::1`、`localhost`）的节点，网关与测试容器改经宿主在出口网络上的地址连接；Docker Desktop 不支持这种连接，报错提示改填宿主的地址。出口探测与预期出口支持 IPv6。
+- 修复：测试延迟时一条线路不返回，不再使全部结果丢失；端口转发的连接在应答传完后不再挂起；不在终端中运行时，`slot exec` 与带命令的 `enter` / `claude` 的退出码即槽内命令的退出码；在对话框中打开的对话框提交时，不再一并提交外层的表单。
+
+升级：执行 `cc-cluster update`。镜像的内容与 v0.0.6 相同，无需更新镜像。定期测试默认开启，会使用各订阅节点少量的流量（每个节点每次约几 KB）；不需要时执行 `cc-cluster sub auto-test off`。
+
+---
+
+Node pool and scheduled tests, speed tests and exit pre-evaluation for subscription nodes, changing a slot's exit, editing nodes, and support for nodes on the same host and IPv6 exits.
+
+- **Node pool**: a new 节点池 (node pool) page lists the nodes of all subscriptions. Filter them by subscription, region, exit IP and status (可用 usable, 不可用 unusable, 未测试 untested), see the delay, the time of the last test and the number of consecutive failures, and test nodes one at a time; click a node to open its details on the right.
+- **Scheduled tests**: while `cc-cluster web` or `cc-cluster watch` is running, the delay of every node in each subscription is tested once an hour by default, at most one subscription per round; exit IPs are fetched at most once a day per node. Set the interval on the node pool or 系统 (system) page or with `cc-cluster sub auto-test`; `sub auto-test off` turns it off. For an unusable node the cause (timeout or connection failure) is recorded.
+- **Speed tests and recommendation**: `sub test <subscription> --speed 5` measures the download speed of the 5 nodes with the lowest delay after testing delays; `sub nodes` and the subscriptions page rank nodes by delay and speed combined and mark the best one 推荐 (recommended). With `--landing`, the whole chain through the landing node is tested, for choosing a transit.
+- **Exit IPs**: testing a subscription node's own delay also fetches its exit IP and country; the subscriptions and node pool pages show the exit IP instead of the server address.
+- **Exit pre-evaluation**: evaluate a node's exit in a one-off container before using it, with `cc-cluster sub report <subscription> --name <node>` or 评估出口 (evaluate exit) on the subscriptions page and in node details; `node report` no longer needs a running slot. Nodes whose exit address is not fixed (it may change on every connection) are flagged; they cannot serve as a slot's exit, and starting such a slot fails with 出口地址不固定 (exit address not fixed).
+- **Change a slot's exit**: a slot's exit can be switched between an added landing node and a node from a subscription, with `slot set <slot> --landing <landing>` or `--sub subscription:node`, or 更换出口 (change exit) on the slots page. `slot add --sub` creates a slot that exits through a subscription node, and `--gateway` may be left out (no transit); `--direct`, the old spelling of `--sub`, still works.
+- **Edit nodes**: `cc-cluster node set` or 修改… (edit) in node details changes the connection, first-hop address, time zone, language and expected exit. When a landing node's connection changes, the slots using it are disconnected first and restored once their exit is verified to be the same as before; the same applies when a subscription refresh changes a node in use.
+- **Test transits**: `cc-cluster node test --landing <landing>` tests added transits through a landing node; the 新建网关 (new gateway) and 更换中转 (change transit) dialogs test added transits and subscription nodes through a landing node, and can add a transit from a subscription and set backups on the spot.
+- **Add nodes**: the 添加节点 (add node) dialog accepts a share link or a node picked from a subscription; the Mihomo snippet for `node add --file` may be written in YAML.
+- **View and edit subscription sources**: `cc-cluster sub show` prints a subscription's URL or the content of a local subscription, and `sub set` replaces the URL or replaces or appends to the content; in the web UI, edit it directly under 修改来源… (edit source).
+- **Nodes on the same host and IPv6 exits**: for nodes whose server is a loopback address (`127.0.0.1`, `::1`, `localhost`), the gateway and test containers connect through the host's address on the egress network instead. Docker Desktop does not support this, and the error asks you to enter the host's address. Exit probes and expected exits accept IPv6.
+- Fixes: one line that never answers no longer loses all delay results; port-forwarded connections no longer hang after the response is complete; when not run in a terminal, `slot exec` and `enter` / `claude` with a command exit with the command's exit code; submitting a dialog opened from another dialog no longer submits the outer form as well.
+
+To upgrade: run `cc-cluster update`. The images are identical to v0.0.6, so there is no need to update them. Scheduled tests are on by default and use a little of each subscription node's traffic (a few KB per node per test); turn them off with `cc-cluster sub auto-test off` if you don't need them.
+
 ## v0.0.6
 
 宿主重启后的恢复、端口转发、修改已有槽位、通知，以及备份与迁移。
