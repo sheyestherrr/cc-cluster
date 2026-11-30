@@ -6,10 +6,10 @@ import { createPortal } from "react-dom";
 import { AddNodeDialog } from "@/components/AddNodeDialog";
 import { ExitBrief } from "@/components/ExitCard";
 import { Field } from "@/components/Form";
-import { ErrorBox } from "@/components/PageHeader";
 import { SubNodePicker, type SubPick } from "@/components/SubNodePicker";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/input";
+import { useErrorToast } from "@/components/ui/toast";
 import { api, errorText, type ExitEvaluation, type Gateway, type NodeInfo, type Slot, type SlotConfig, type State } from "@/lib/api";
 
 export type ExitSource = "landing" | "sub";
@@ -145,13 +145,13 @@ export function ExitPicker({ state, active, value, onChange, slotId, refresh }: 
   );
 }
 
-/** 出口评估一栏：标签与内容；不用 <label>，以免点击说明文字时触发按钮。 */
+/** 出口评估一栏：标签与内容；不用 <label>，以免点击说明文字时触发按钮。评估失败的原因以提示条显示。 */
 function ExitRow({ children, error }: { children: React.ReactNode; error?: string }) {
+  useErrorToast(error);
   return (
     <div className="field-group field-span-2">
       <span className="field-label">出口评估</span>
       {children}
-      {error && <ErrorBox text={error} />}
     </div>
   );
 }

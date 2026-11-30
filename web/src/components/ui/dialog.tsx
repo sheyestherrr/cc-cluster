@@ -1,9 +1,9 @@
 // 弹窗：原生 <dialog> 以模态方式打开，焦点约束、页面隔离、Esc 与焦点归还由浏览器处理；外观用 Resin（MIT）的 modal-card。
 import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
-import { ErrorBox } from "@/components/PageHeader";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
+import { raiseToasts, useErrorToast } from "./toast";
 
 interface DialogProps {
   open: boolean;
@@ -19,7 +19,7 @@ interface DialogProps {
   form?: boolean;
   /** 给出后正文与页脚包在 <form> 里，页脚的主按钮写成 type="submit"。 */
   onSubmit?: () => void;
-  /** 操作失败的原因：显示在正文与页脚之间，不随正文滚动，提交后无需翻到正文末尾即可看到。 */
+  /** 操作失败的原因：以失败的提示条显示在页面顶部（对话框之上），同一对话框再次失败时替换上一条。 */
   error?: string;
 }
 
@@ -37,12 +37,16 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
   const locked = useRef(busy);
   locked.current = busy;
   const pressedOutside = useRef(false);
+  // 关闭的对话框不再报出失败；同一对话框的新失败替换旧的那条提示条。
+  useErrorToast(open ? error : undefined, titleId);
 
   // 用布局副作用：卸载时节点还在文档里，close() 才能把焦点还给打开弹窗的控件。
   useLayoutEffect(() => {
     const el = ref.current;
     if (!open || !el) return;
     el.showModal();
+    // 已在显示的提示条放回对话框之上，不被遮罩盖住。
+    raiseToasts();
     el.querySelector<HTMLElement>(FOCUS_FIRST)?.focus();
     return () => el.close();
   }, [open]);
@@ -59,11 +63,6 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
     <>
       {/* 请求进行中整个表单不可操作：页脚的“取消”与输入框都不应再改动。 */}
       {children && <div className="modal-body" inert={busy}>{children}</div>}
-      {error && (
-        <div className="modal-error">
-          <ErrorBox text={error} />
-        </div>
-      )}
       {footer && <div className="modal-footer" inert={busy}>{footer}</div>}
     </>
   );

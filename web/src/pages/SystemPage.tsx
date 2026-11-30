@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
-import { useToast } from "@/components/ui/toast";
+import { useErrorToast, useToast } from "@/components/ui/toast";
 import { api, errorText, type Check, type Op, type State } from "@/lib/api";
 import { opDetail, opName } from "@/lib/ops";
 import { clockTime, cn, imageName } from "@/lib/utils";
@@ -48,6 +48,8 @@ export function SystemPage({ state, loadError, refresh }: Props) {
   const [checking, setChecking] = useState(false);
   const [ops, setOps] = useState<Op[] | null>(null);
   const [error, setError] = useState("");
+  // 操作记录读取不出来时原因留在页面上；修改设置失败以提示条显示。
+  useErrorToast(ops ? error : "");
   const [images, setImages] = useState<{ gateway: string; worker: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [imagesError, setImagesError] = useState("");
@@ -119,7 +121,7 @@ export function SystemPage({ state, loadError, refresh }: Props) {
     <Page>
       <PageHeader title="系统" subtitle="集群信息、环境检查、通知与操作记录。" />
       {loadError && <ErrorBox text={loadError} />}
-      {error && <ErrorBox text={error} onClose={() => setError("")} />}
+      {error && !ops && <ErrorBox text={error} />}
 
       <div className="grid items-stretch gap-3.5 min-[1400px]:grid-cols-2">
         <Card className="panel">

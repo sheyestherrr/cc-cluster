@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
+import { useErrorToast } from "@/components/ui/toast";
 import { api, errorText, type Delay, type ExitEvaluation, type Pool, type State } from "@/lib/api";
 import { clockTime, plainName, relativeTime } from "@/lib/utils";
 import { DELAY_HINT, ExitDialog, ExitIPCell, RegionCell, RegisterDialog, SPEED_LIMIT, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
@@ -73,6 +74,8 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
   const [loading, setLoading] = useState(false);
   const [reloads, setReloads] = useState(0);
   const [error, setError] = useState("");
+  // 列表加载不出来时原因留在页面上；之后的测试与刷新失败以提示条显示。
+  useErrorToast(pool ? error : "");
   const [f, setF] = useState<Filters>(NO_FILTERS);
   const [sort, setSort] = useState<Sort>("sub");
   const [showAll, setShowAll] = useState(false);
@@ -197,7 +200,7 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
     <Page className="platform-page">
       <PageHeader title="节点池" subtitle="全部订阅中的节点与最近一次的测试结果。点击节点查看详情。" />
       {loadError && <ErrorBox text={loadError} />}
-      {error && !detail && <ErrorBox text={error} onClose={() => setError("")} />}
+      {error && !pool && <ErrorBox text={error} />}
 
       <Card className="filter-card platform-list-card platform-directory-card flex flex-col gap-3">
         <div className="list-card-header !items-start flex-wrap">
@@ -314,7 +317,6 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
           <NodeDetail
             d={detail}
             testing={testing?.key === keyOf(detail) ? testing.kind : testing ? "other" : null}
-            error={error}
             onTestDelay={() => void testDelay(detail)}
             onTestSpeed={() => void testSpeed(detail)}
             onExit={exitAction(detail)}
@@ -336,11 +338,10 @@ function StatusBadge({ d }: { d: Delay }) {
 }
 
 /** 右侧的节点详情：状态、已添加为的节点与操作。 */
-function NodeDetail({ d, testing, error, onTestDelay, onTestSpeed, onExit, onAdd, onOpenSub }: {
+function NodeDetail({ d, testing, onTestDelay, onTestSpeed, onExit, onAdd, onOpenSub }: {
   d: Delay;
   /** 该节点正在进行的测试；other 表示正在测试别的节点。 */
   testing: Testing["kind"] | "other" | null;
-  error: string;
   onTestDelay: () => void;
   onTestSpeed: () => void;
   onExit: () => void;
@@ -350,7 +351,6 @@ function NodeDetail({ d, testing, error, onTestDelay, onTestSpeed, onExit, onAdd
   const x = latestExit(d);
   return (
     <div className="platform-drawer-layout !mt-0">
-      {error && <ErrorBox text={error} />}
       <section className="platform-drawer-section">
         <div className="platform-drawer-section-head">
           <h4>节点状态</h4>

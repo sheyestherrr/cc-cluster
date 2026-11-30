@@ -1082,14 +1082,6 @@ dialog.modal-card::backdrop {
   display: contents;
 }
 
-/* 操作失败的原因：在正文与页脚之间，不随正文滚动；过长时自身滚动，不挤掉正文。 */
-.modal-error {
-  flex: 0 0 auto;
-  margin-top: 12px;
-  max-height: 30dvh;
-  overflow-y: auto;
-}
-
 .field-required {
   color: var(--danger);
 }
@@ -1141,9 +1133,80 @@ dialog.modal-card::backdrop {
   background: rgba(20, 112, 255, 0.07);
 }
 
+/* 提示条的容器以 popover 显示在顶层：去掉浏览器给 popover 的默认外观与居中，位置仍是 Resin 的顶部居中。 */
+.toast-container {
+  inset: 22px auto auto 50%;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  color: inherit;
+  background: transparent;
+}
+
+/* 宽度随内容，280 至 560 px；窄屏时为窗口宽度减去两侧留白。 */
 .toast-item {
   background: rgba(255, 255, 255, 0.96);
   align-items: flex-start;
+  min-width: min(280px, calc(100vw - 24px));
+  max-width: min(560px, calc(100vw - 24px));
+}
+
+.toast-warning {
+  color: #7e5a02;
+  border-color: rgba(175, 123, 0, 0.3);
+}
+
+.toast-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.toast-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 正文至多 8 行，超出在提示条内滚动；长的路径与地址可在任意位置断开。 */
+.toast-text {
+  margin: 0;
+  max-height: 160px;
+  overflow-y: auto;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.toast-log {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.toast-log summary {
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+/* 命令输出展开后至多 12 行，超出在框内滚动。 */
+.toast-log pre {
+  margin: 6px 0 0;
+  max-height: 216px;
+  overflow: auto;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-item,
+  .toast-item.toast-exit {
+    animation: none;
+  }
 }
 
 .toast-close {

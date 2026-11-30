@@ -3,7 +3,7 @@
 import { Download, Gauge, Globe2, Loader2, Pencil, Play, Plus, Power, RefreshCw, Rss, Router, SlidersHorizontal, Trash2, Waypoints } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import { ActionNotice, useActions } from "@/components/Actions";
+import { useActions } from "@/components/Actions";
 import { AddNodeDialog, useResetOnOpen } from "@/components/AddNodeDialog";
 import { EditNodeDialog } from "@/components/EditNodeDialog";
 import { ExitCard } from "@/components/ExitCard";
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
-import { useToast } from "@/components/ui/toast";
+import { useErrorToast, useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type Gateway, type NodeInfo, type State } from "@/lib/api";
 import { routeHash } from "@/lib/route";
 import { cn, plainName, rateText, relativeTime } from "@/lib/utils";
@@ -51,7 +51,7 @@ function KV({ k, children, mono }: { k: string; children: React.ReactNode; mono?
 
 export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }: Props) {
   const toast = useToast();
-  const { busy, run, confirm, setNotice } = useActions();
+  const { busy, run, confirm, notify } = useActions();
   const [dialog, setDialog] = useState<"gateway" | "node" | null>(null);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
   const [editing, setEditing] = useState<NodeInfo | null>(null);
@@ -112,7 +112,6 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
   const alerts = (
     <>
       {loadError && <ErrorBox text={loadError} />}
-      <ActionNotice />
     </>
   );
 
@@ -128,8 +127,8 @@ export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }
           onSaved={async (n, warnings) => {
             setEditing(null);
             await refresh();
-            // 撤线、重新核对的结果需要读完并处理，留在页面上，不放进短暂的提示条。
-            if (warnings.length) setNotice({ tone: "warning", text: warnings.join("\n") });
+            // 撤线、重新核对的结果需要读完并处理：以警告的提示条显示，停留时间更长。
+            if (warnings.length) notify({ tone: "warning", text: warnings.join("\n") });
             else toast(`已修改节点 ${n.id}。`);
           }}
         />
@@ -516,7 +515,7 @@ function GatewayDetail({ g, state, busy, a, alerts, back, refresh }: DetailCommo
 /** 更换一个网关的中转：按点选的顺序，第一个是主用的，其余是备用。 */
 function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; g: Gateway; state: State; onClose: () => void; onChanged: () => Promise<void> }) {
   const toast = useToast();
-  const { setNotice } = useActions();
+  const { notify } = useActions();
   const transits = state.nodes.filter((n) => n.role === "transit");
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -540,7 +539,7 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
       onClose();
       if (!r.reloaded) toast(`网关 ${g.id} 的中转已更换，下次启动时生效。`);
       // 未通过核对需要后续处理：留在页面上，不放进短暂的提示条。
-      else if (failed.length) setNotice({ tone: "warning", text: `网关 ${g.id} 的中转已更换，但槽位 ${failed.join("、")} 更换后未通过出口核对，请排查后重新启动这些槽位。` });
+      else if (failed.length) notify({ tone: "warning", text: `网关 ${g.id} 的中转已更换，但槽位 ${failed.join("、")} 更换后未通过出口核对，请排查后重新启动这些槽位。` });
       else toast(`网关 ${g.id} 的中转已更换并生效，已重新核对 ${r.rechecked.length} 个槽位的出口。`);
     } catch (e) {
       setError(errorText(e));
@@ -593,6 +592,8 @@ function useTransitTest(state: State, open: boolean, initialLanding: string, gat
   const [lines, setLines] = useState<Record<string, Delay>>({});
   const [busy, setBusy] = useState<"" | "delay" | "speed">("");
   const [error, setError] = useState("");
+  // 测试失败的原因以提示条显示。
+  useErrorToast(error);
   // 每次测试后加一：已保存的结果与订阅节点的列表据此重新读取。
   const [round, setRound] = useState(0);
   useResetOnOpen(open, () => {
@@ -655,7 +656,6 @@ function TransitTestBar({ t, state }: { t: TransitTest; state: State }) {
         </Button>
       </div>
       <p className="field-hint !mt-0">测试已添加的中转与下方所选订阅中的节点（中转 → 落地 → 测试地址）。节点自身可用，不代表能经它连接落地。</p>
-      {t.error && <ErrorBox text={t.error} />}
     </div>
   );
 }
@@ -705,6 +705,7 @@ function SubTransitAdder({ state, active, refresh, onAdded, t }: { state: State;
   const [id, setId] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
+  useErrorToast(error);
   const ready = !!id.trim() && !!pick.name;
 
   const add = async () => {
@@ -747,7 +748,6 @@ function SubTransitAdder({ state, active, refresh, onAdded, t }: { state: State;
           <Button variant="outline" onClick={() => void add()} disabled={adding || !ready}>{adding ? <Loader2 className="spin" /> : <Plus />}{adding ? "添加中…" : "添加为中转"}</Button>
         </div>
       </FormGrid>
-      {error && <ErrorBox text={error} />}
     </FormSection>
   );
 }

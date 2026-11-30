@@ -3,7 +3,7 @@
 import { ArrowLeftRight, ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useId, useRef, useState } from "react";
-import { ActionNotice, useActions } from "@/components/Actions";
+import { useActions } from "@/components/Actions";
 import { CopyButton } from "@/components/CopyButton";
 import { ExitCard } from "@/components/ExitCard";
 import { ExitPicker, choiceReady, initialChoice, type ExitChoice } from "@/components/ExitPicker";
@@ -112,7 +112,7 @@ function MainAction({ s, a, busy, size = "sm" }: { s: Slot; a: Actions; busy?: s
 
 export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, setOpen }: Props) {
   const toast = useToast();
-  const { busy: allBusy, run: runAction, setNotice, confirm } = useActions();
+  const { busy: allBusy, run: runAction, notify, confirm } = useActions();
   const opened = useRef(open);
   opened.current = open;
   const busy = (id: string): string | undefined => allBusy[`slot:${id}`];
@@ -166,7 +166,6 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
     <>
       {loadError && <ErrorBox text={loadError} />}
       {state?.docker_error && <ErrorBox text={`无法连接 Docker，以下仅显示配置，状态未知：${state.docker_error}`} />}
-      <ActionNotice />
     </>
   );
 
@@ -183,7 +182,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
             await refresh();
             toast(`已创建槽位 ${id}，点击“启动”接线。`);
             // 创建时的提醒需要读完并处理，留在页面上，不放进短暂的提示条。
-            if (warnings.length) setNotice({ tone: "warning", text: warnings.join("\n") });
+            if (warnings.length) notify({ tone: "warning", text: warnings.join("\n") });
           }}
         />
       )}
@@ -199,7 +198,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
             setEditing(null);
             await refresh();
             toast(`已保存槽位 ${s.id} 的配置，重新接线后生效。`);
-            if (warnings.length) setNotice({ tone: "warning", text: warnings.join("\n") });
+            if (warnings.length) notify({ tone: "warning", text: warnings.join("\n") });
           }}
         />
       )}

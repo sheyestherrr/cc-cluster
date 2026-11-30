@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
-import { useToast } from "@/components/ui/toast";
+import { useErrorToast, useToast } from "@/components/ui/toast";
 import { api, errorText, type Notifier, type NotifierInput, type NotifySettings } from "@/lib/api";
 
 /** 各类型要填写的项。url 为 "optional" 时可留空；secret 没有时该类型不使用密钥。 */
@@ -148,6 +148,8 @@ export function NotifyPanel({ onChanged }: { onChanged: () => void }) {
   const { confirm } = useActions();
   const [settings, setSettings] = useState<NotifySettings | null>(null);
   const [error, setError] = useState("");
+  // 设置读取不出来时原因留在面板中；之后的操作失败以提示条显示。
+  useErrorToast(settings ? error : "");
   const [busy, setBusy] = useState("");
   const [dialog, setDialog] = useState<{ open: boolean; editing: Notifier | null }>({ open: false, editing: null });
   const [rounds, setRounds] = useState("");
@@ -193,7 +195,7 @@ export function NotifyPanel({ onChanged }: { onChanged: () => void }) {
         </div>
         <Button variant="outline" size="sm" disabled={!settings} onClick={() => setDialog({ open: true, editing: null })}><Plus />添加渠道</Button>
       </div>
-      {error && <ErrorBox text={error} onClose={() => setError("")} />}
+      {error && !settings && <ErrorBox text={error} />}
       {!settings && !error && <div className="empty-box plain"><p>加载中…</p></div>}
       {settings?.targets.length === 0 && <div className="empty-box plain"><p>暂无通知渠道。支持通用 Webhook、Telegram、Bark、ntfy，以及企业微信、飞书、钉钉的群机器人。</p></div>}
       {!!settings?.targets.length && (

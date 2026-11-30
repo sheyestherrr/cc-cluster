@@ -3,7 +3,7 @@
 import { Download, FileText, Gauge, Loader2, Pencil, Plus, RefreshCw, Rss, ShieldCheck, Trash2 } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ActionNotice, useActions, type Notice } from "@/components/Actions";
+import { useActions, type Notice } from "@/components/Actions";
 import { ExitCard, unstableTitle } from "@/components/ExitCard";
 import { Flag, RegionIcon, regionName } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, NameInput } from "@/components/Form";
@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
-import { useToast } from "@/components/ui/toast";
+import { useErrorToast, useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type ExitEvaluation, type ExitProbe, type RefreshResult, type Role, type State, type Sub } from "@/lib/api";
 import { routeHash } from "@/lib/route";
 import { clockTime, plainName, rateText, relativeTime } from "@/lib/utils";
@@ -95,7 +95,7 @@ function SubBadges({ s, problems }: { s: Sub; problems?: boolean }) {
 
 export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
   const toast = useToast();
-  const { busy: allBusy, run: runAction, setNotice, confirm } = useActions();
+  const { busy: allBusy, run: runAction, notify, confirm } = useActions();
   const busy = (id: string): string | undefined => allBusy[`sub:${id}`];
   const run = <T,>(id: string, label: string, action: () => Promise<T>, done?: string | ((r: T) => string)) => runAction(`sub:${id}`, label, action, done);
   const [editing, setEditing] = useState<Editing>(null);
@@ -109,7 +109,7 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
       void run(s.id, s.local ? "解析中…" : "刷新中…", () => api.refreshSub(s.id), (r) => {
         notice = refreshNotice(s.id, r.data);
         return refreshText(s.id, r.data);
-      }).then(() => notice && setNotice(notice));
+      }).then(() => notice && notify(notice));
     },
     edit: () => setEditing({ mode: "edit", sub: s }),
     note: () => setNoting({ kind: "subs", what: "订阅", id: s.id, note: s.note }),
@@ -130,7 +130,6 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
   const alerts = (
     <>
       {loadError && <ErrorBox text={loadError} />}
-      <ActionNotice />
     </>
   );
 
@@ -144,7 +143,7 @@ export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
           setOpen(id);
           await refresh();
           toast(text);
-          if (notice) setNotice(notice);
+          if (notice) notify(notice);
         }}
       />
       <NoteDialog
@@ -246,6 +245,8 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   const used = state.nodes.filter((n) => n.source?.sub === s.id);
   const [nodes, setNodes] = useState<Delay[] | null>(null);
   const [error, setError] = useState("");
+  // 节点表加载不出来时原因留在表格处；之后的测试失败以提示条显示。
+  useErrorToast(nodes ? error : "");
   // 测试方式：空为节点自身，否则是落地的 ID；表格显示该方式下保存的结果。
   const [via, setVia] = useState("");
   // 进行中的测试：delay（全部节点的延迟）、top（前几个的速度）、node（单个节点的速度）或 exit（单个节点的出口预评估）。
@@ -466,7 +467,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
           {nodes && <span className="text-[12px] text-muted">显示 {shown.length} / {nodes.length} 个</span>}
         </div>
 
-        {error && <ErrorBox text={error} />}
+        {error && !nodes && <ErrorBox text={error} />}
         {nodes === null && !error && <div className="empty-box plain"><p>加载中…</p></div>}
         {nodes && !shown.length && <div className="empty-box plain"><p>无符合条件的节点</p></div>}
         {!!visible.length && (
