@@ -306,8 +306,6 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   const [region, setRegion] = useState("");
   const [type, setType] = useState("");
   const [sort, setSort] = useState<Sort>("recommend");
-  const [hideDead, setHideDead] = useState(true);
-  const [hideInfo, setHideInfo] = useState(true);
   const [showAll, setShowAll] = useState(false);
 
   // 订阅刷新、测试或添加的节点有变化时重读；测试方式改变时读取该方式下保存的结果。
@@ -371,14 +369,15 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
   };
 
   // 接口给的顺序是综合推荐：测得速度的按估计耗时，其后按延迟，然后是未测试的、不可用的。
-  const regions = useMemo(() => tally((nodes ?? []).filter((d) => !d.info).map((d) => regionOf(d))), [nodes]);
-  const types = useMemo(() => tally((nodes ?? []).map((d) => d.type)), [nodes]);
+  // 订阅附带的剩余流量、到期时间等提示项不列入表中，在概况卡片中显示。
+  const real = useMemo(() => (nodes ?? []).filter((d) => !d.info), [nodes]);
+  const infoNames = useMemo(() => (nodes ?? []).filter((d) => d.info).map((d) => d.name), [nodes]);
+  const regions = useMemo(() => tally(real.map((d) => regionOf(d))), [real]);
+  const types = useMemo(() => tally(real.map((d) => d.type)), [real]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = (nodes ?? []).filter(
+    const list = real.filter(
       (d) =>
-        (!hideDead || d.delay_ms >= 0) &&
-        (!hideInfo || !d.info) &&
         (!region || (region === "?" ? !regionOf(d) : regionOf(d) === region)) &&
         (!type || d.type === type) &&
         (!q || d.name.toLowerCase().includes(q) || d.server.toLowerCase().includes(q) || (latestExit(d)?.ip ?? "").includes(q) || (d.nodes ?? []).some((n) => n.includes(q))),
@@ -386,13 +385,11 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
     if (sort === "name") list.sort((x, y) => x.name.localeCompare(y.name, "zh-CN"));
     if (sort === "delay") list.sort((x, y) => delayKey(x) - delayKey(y));
     return list;
-  }, [nodes, query, region, type, sort, hideDead, hideInfo]);
+  }, [real, query, region, type, sort]);
 
-  const lowest = useMemo(() => (nodes ?? []).reduce<Delay | undefined>((best, d) => (d.delay_ms > 0 && !d.info && (!best || d.delay_ms < best.delay_ms) ? d : best), undefined), [nodes]);
+  const lowest = useMemo(() => real.reduce<Delay | undefined>((best, d) => (d.delay_ms > 0 && (!best || d.delay_ms < best.delay_ms) ? d : best), undefined), [real]);
   const recommended = nodes?.find((d) => d.recommended);
   const suggested = recommended ?? lowest;
-  const dead = nodes?.filter((d) => d.delay_ms < 0).length ?? 0;
-  const infos = nodes?.filter((d) => d.info).length ?? 0;
   const LIMIT = 150;
   const visible = showAll ? shown : shown.slice(0, LIMIT);
   const format = s.format === "links" ? "分享链接" : s.format === "clash" ? "Clash 格式" : "";
@@ -429,6 +426,11 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
             <div className="min-w-0">
               <h3 className="truncate">{s.count} 个节点</h3>
               <p>{s.local ? "本地订阅" : `远程订阅（${s.host || "—"}）`}{format && ` · ${format}`} · {relativeTime(s.fetched_at)}更新{s.skipped ? ` · ${s.skipped} 行无法识别` : ""}</p>
+              {infoNames.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {infoNames.map((n) => <Tag key={n} title="订阅服务以节点的形式附带的信息">{n}</Tag>)}
+                </div>
+              )}
             </div>
           </div>
           <div className="platform-detail-header-meta">
@@ -451,34 +453,8 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
       </Card>
 
       <Card className="platform-cards-container flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="platform-drawer-section-head min-w-[260px] flex-1">
-            <h4>节点</h4>
-            <p>
-              {via
-                ? `以下为经节点到落地 ${via} 的整条链路的结果${viaTested ? `，全部节点的延迟于${relativeTime(viaTested)}测试` : "，尚未测试全部节点的延迟"}。`
-                : "以下为节点自身的结果。节点自身可用，不代表能转发到落地；选择中转时，请先指定落地再测试，以验证“节点 → 落地”的整条链路。"}
-            </p>
-            <p>按综合推荐排序：估计耗时 = 4 × 延迟 + 1 MB ÷ 速度，未测试速度的节点按延迟排在其后。测试速度时{SPEED_LIMIT}。</p>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Select aria-label="测试方式" className="!w-auto" value={via} disabled={!!testing} onChange={(e) => setVia(e.target.value)}>
-              <option value="">仅测试节点自身</option>
-              {landings.map((n) => <option key={n.id} value={n.id}>经落地 {n.id} 测试整条链路</option>)}
-            </Select>
-            <Button variant="outline" onClick={testDelay} disabled={!!testing || !nodes} title="测试全部节点的延迟">
-              {testing?.kind === "delay" ? <Loader2 className="spin" /> : <Gauge />}
-              {testing?.kind === "delay" ? "测试中…" : "测试延迟"}
-            </Button>
-            <Button onClick={testTop} disabled={!!testing || !nodes} title={`测试全部节点的延迟后，测试延迟最低的 ${SPEED_TOP} 个节点的速度；${SPEED_LIMIT}`}>
-              {testing?.kind === "top" ? <Loader2 className="spin" /> : <Download />}
-              {testing?.kind === "top" ? "测试中…" : `测试前 ${SPEED_TOP} 个的速度`}
-            </Button>
-          </div>
-        </div>
-
         <div className="toolbar">
-          <Input aria-label="搜索节点" placeholder="搜索名称、服务器或出口 IP" title="按节点名称、服务器、出口 IP 或已添加的节点名搜索" value={query} onChange={(e) => setQuery(e.target.value)} className="!w-auto min-w-[200px] max-w-[320px] flex-1" />
+          <Input aria-label="搜索节点" placeholder="搜索名称或 IP" title="按节点名称、服务器、出口 IP 或已添加的节点名搜索" value={query} onChange={(e) => setQuery(e.target.value)} className="!w-auto min-w-[170px] max-w-[280px] flex-1" />
           <Select aria-label="地区" value={region} onChange={(e) => setRegion(e.target.value)} className="!w-auto">
             <option value="">全部地区</option>
             {regions.filter(([code]) => code).map(([code, n]) => <option key={code} value={code}>{regionName(code)}（{n}）</option>)}
@@ -495,16 +471,19 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
             <option value="delay">按延迟</option>
             <option value="name">按名称</option>
           </Select>
-          <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2">
-            <input type="checkbox" checked={hideDead} onChange={(e) => setHideDead(e.target.checked)} />
-            隐藏不可用{dead ? `（${dead}）` : ""}
-          </label>
-          <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-2" title="订阅服务常以节点的形式在列表中附带剩余流量、到期时间等信息">
-            <input type="checkbox" checked={hideInfo} onChange={(e) => setHideInfo(e.target.checked)} />
-            隐藏提示项{infos ? `（${infos}）` : ""}
-          </label>
           <span className="grow" />
-          {nodes && <span className="text-[12px] text-muted">显示 {shown.length} / {nodes.length} 个</span>}
+          <Select aria-label="测试方式" className="!w-auto" value={via} disabled={!!testing} onChange={(e) => setVia(e.target.value)} title="选择中转时，先指定落地再测试，以验证“节点 → 落地”的整条链路">
+            <option value="">测试节点自身</option>
+            {landings.map((n) => <option key={n.id} value={n.id}>经落地 {n.id} 测试</option>)}
+          </Select>
+          <Button variant="outline" onClick={testDelay} disabled={!!testing || !nodes} title="测试全部节点的延迟">
+            {testing?.kind === "delay" ? <Loader2 className="spin" /> : <Gauge />}
+            {testing?.kind === "delay" ? "测试中…" : "测试延迟"}
+          </Button>
+          <Button onClick={testTop} disabled={!!testing || !nodes} title={`测试全部节点的延迟后，测试延迟最低的 ${SPEED_TOP} 个节点的速度；${SPEED_LIMIT}`}>
+            {testing?.kind === "top" ? <Loader2 className="spin" /> : <Download />}
+            {testing?.kind === "top" ? "测试中…" : `测试前 ${SPEED_TOP} 个的速度`}
+          </Button>
         </div>
 
         {error && !nodes && <ErrorBox text={error} />}
@@ -527,13 +506,12 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
               </thead>
               <tbody>
                 {visible.map((d, i) => (
-                  <tr key={`${d.name}-${i}`} className={d.info ? "opacity-60" : undefined}>
+                  <tr key={`${d.name}-${i}`}>
                     <td>
                       <span className="flex items-center gap-1.5">
                         <span className="cell-main" title={d.name}>{d.region ? plainName(d.name) : d.name}</span>
                         {d.recommended && <Tag tone="ok" title={`综合推荐：估计耗时 ${((d.estimate_ms ?? 0) / 1000).toFixed(1)} 秒（4 × 延迟 + 1 MB ÷ 速度）`}>推荐</Tag>}
                         {d === lowest && <Tag>延迟最低</Tag>}
-                        {d.info && <Tag title="订阅中的提示信息，不是可用的线路">提示项</Tag>}
                       </span>
                     </td>
                     <td><RegionCell d={d} /></td>
@@ -550,7 +528,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                       <span className="inline-flex items-center gap-1.5">
                         {testing && "name" in testing && testing.name === d.name && <Loader2 className="spin size-4 text-muted" aria-label={testing.kind === "exit" ? "评估中…" : "测试中…"} />}
                         <Menu
-                          disabled={d.info || !!testing}
+                          disabled={!!testing}
                           items={[
                             { label: "测试速度", icon: Download, onSelect: () => testOne(d.name) },
                             d.exit
@@ -558,7 +536,7 @@ function SubDetail({ s, state, busy, a, alerts, refresh, onBack }: { s: Sub; sta
                               : { label: "评估出口…", icon: ShieldCheck, onSelect: () => void evaluate(d.name) },
                           ]}
                         />
-                        <Button variant={d === suggested && !d.nodes?.length ? "default" : "outline"} size="sm" disabled={d.info} onClick={() => setPicked(d)}>添加</Button>
+                        <Button variant={d === suggested && !d.nodes?.length ? "default" : "outline"} size="sm" onClick={() => setPicked(d)}>添加</Button>
                       </span>
                     </td>
                   </tr>
