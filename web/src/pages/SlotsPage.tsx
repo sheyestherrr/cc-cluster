@@ -409,7 +409,7 @@ function MountForm({ busy, onAdd }: { busy: boolean; onAdd: (dir: string) => Pro
         if (await onAdd(dir.trim())) setDir("");
       }}
     >
-      <Input aria-label="要挂载的目录" className="min-w-0 flex-1" required pattern="\s*/.*" title="本机的绝对路径" spellCheck={false} placeholder="本机的绝对路径，例如 /data/projects/app" value={dir} onChange={(e) => setDir(e.target.value)} />
+      <Input aria-label="要挂载的目录" className="min-w-0 flex-1" required pattern="\s*(/|~/).*" title="本机的绝对路径，或以 ~/ 开头" spellCheck={false} placeholder="例如 /data/projects/app 或 ~/projects/app" value={dir} onChange={(e) => setDir(e.target.value)} />
       <Button type="submit" variant="outline" size="sm" disabled={busy}><Plus />添加</Button>
     </form>
   );
@@ -734,7 +734,7 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
           </FormGrid>
         </FormSection>
 
-        <FormSection title="项目目录" hint="每行一个本机的绝对路径，槽内路径相同，~ 下有同名的快捷方式。不能挂载整个主目录。">
+        <FormSection title="项目目录" hint="每行一个本机目录：绝对路径，或以 ~/ 开头（运行 cc-cluster 的用户的主目录）。槽内路径相同，槽内主目录下有同名的快捷方式。不能挂载整个主目录。">
           <Textarea aria-label="挂载的目录" rows={3} spellCheck={false} placeholder="/data/projects" value={mounts} onChange={(e) => setMounts(e.target.value)} />
         </FormSection>
 

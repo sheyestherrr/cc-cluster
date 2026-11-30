@@ -868,8 +868,11 @@ func (a *app) slotMount(args []string) error {
 		fs.Usage()
 		return errUsage
 	}
-	dir, err := filepath.Abs(fs.Arg(0))
+	dir, err := engine.ExpandHome(fs.Arg(0))
 	if err != nil {
+		return err
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
 		return err
 	}
 	eng, _, err := a.open(context.Background(), false)
@@ -937,7 +940,7 @@ func (a *app) slotAdd(args []string) error {
 	fs.StringVar(&s.Landing, "landing", "", "以该落地节点作为出口")
 	fs.StringVar(&s.Image, "image", "", "worker 镜像；默认使用集群的镜像设置")
 	fs.StringVar(&s.Shell, "shell", model.DefaultShell, "worker 内的登录 shell")
-	fs.Var(&mounts, "mount", "挂载，格式为 宿主目录[:容器路径[:ro]]，可重复指定；仅指定宿主目录时 worker 内使用相同路径，相对路径按当前目录解析")
+	fs.Var(&mounts, "mount", "挂载，格式为 宿主目录[:容器路径[:ro]]，可重复指定；仅指定宿主目录时 worker 内使用相同路径，相对路径按当前目录解析，~/ 开头的按主目录解析")
 	fs.Var(&envs, "env", "额外的环境变量，格式为 名=值，可重复指定；不允许设置代理变量")
 	fs.StringVar(&s.TZ, "tz", "", "时区，例如 Asia/Shanghai；未指定时沿用落地的设置")
 	fs.StringVar(&s.Lang, "lang", "", "LANG；未指定时沿用落地的设置，均未设置时为 "+model.DefaultLang)
@@ -982,8 +985,11 @@ func (a *app) slotAdd(args []string) error {
 		if len(parts) > 3 || (len(parts) == 3 && parts[2] != "ro" && parts[2] != "rw") {
 			return fmt.Errorf("挂载 %q 的格式应为 宿主目录[:容器路径[:ro]]", m)
 		}
-		src, err := filepath.Abs(parts[0])
+		src, err := engine.ExpandHome(parts[0])
 		if err != nil {
+			return err
+		}
+		if src, err = filepath.Abs(src); err != nil {
 			return err
 		}
 		// 只给宿主目录时，worker 内使用相同的路径。

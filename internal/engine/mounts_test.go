@@ -187,3 +187,23 @@ func TestHomeMovedFrom(t *testing.T) {
 		t.Error("没有挂载时不应判为迁移")
 	}
 }
+
+func TestExpandHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cases := map[string]string{
+		"~":                 home,
+		"~/project/website": filepath.Join(home, "project/website"),
+		"~/":                home,
+		"/data/p":           "/data/p",
+		"proj":              "proj",
+		"~other/p":          "~other/p", // 不支持 ~用户名，原样返回，之后按相对路径处理或报错
+		"/data/~/p":         "/data/~/p",
+	}
+	for in, want := range cases {
+		got, err := ExpandHome(in)
+		if err != nil || got != want {
+			t.Errorf("ExpandHome(%q) = %q, %v；应为 %q", in, got, err, want)
+		}
+	}
+}

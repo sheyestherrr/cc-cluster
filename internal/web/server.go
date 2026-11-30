@@ -348,9 +348,12 @@ func (s *Server) Handler(port int) http.Handler {
 			return nil, err
 		}
 		// 与新建槽位时相同：只填宿主目录，worker 内使用相同的路径。
-		dir := strings.TrimSpace(in.Dir)
+		dir, err := engine.ExpandHome(strings.TrimSpace(in.Dir))
+		if err != nil {
+			return nil, err
+		}
 		if !filepath.IsAbs(dir) {
-			return nil, fmt.Errorf("挂载目录 %q 须为绝对路径", dir)
+			return nil, fmt.Errorf("挂载目录 %q 须为绝对路径或以 ~/ 开头", dir)
 		}
 		return nil, c.eng.SlotAddWorkspace(c.id, dir)
 	})
@@ -1290,10 +1293,14 @@ func (s *Server) slotAdd(c *call) (any, error) {
 			continue
 		}
 		// 网页上只填宿主目录：worker 内使用相同的路径，和 enter 自动挂载的做法一致。
-		if !filepath.IsAbs(m) {
-			return nil, fmt.Errorf("挂载目录 %q 须为绝对路径", m)
+		dir, err := engine.ExpandHome(m)
+		if err != nil {
+			return nil, err
 		}
-		dir := filepath.Clean(m)
+		if !filepath.IsAbs(dir) {
+			return nil, fmt.Errorf("挂载目录 %q 须为绝对路径或以 ~/ 开头", m)
+		}
+		dir = filepath.Clean(dir)
 		sl.Mounts = append(sl.Mounts, model.Mount{Source: dir, Target: dir})
 	}
 	// 出口为订阅中的节点时登记为该槽位专用的出口节点；不经中转时使用（必要时创建）不带中转的网关。

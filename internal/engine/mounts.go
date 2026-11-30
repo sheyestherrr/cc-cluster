@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
@@ -20,6 +21,20 @@ var dockerSockets = func() []string {
 		out = append(out, filepath.Join(d, "docker.sock"))
 	}
 	return out
+}
+
+// ExpandHome 把单独的 ~ 或以 ~/ 开头的路径换成运行 cc-cluster 的用户的主目录下的路径，其他写法原样返回。
+// 网页提交的路径与 --mount=~/… 这类写法都不经 shell 展开，在这里统一处理；不支持 ~用户名。
+// 单独的 ~ 展开后是主目录本身，之后由挂载检查拒绝。
+func ExpandHome(p string) (string, error) {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("无法确定主目录，%q 无法展开：%w；请改用绝对路径", p, err)
+	}
+	return filepath.Join(home, p[1:]), nil
 }
 
 // withResolved 在 paths 之后补上其中各项解析符号链接后的路径（与原路径不同、且解析得出来的）。
