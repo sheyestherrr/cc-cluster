@@ -28,8 +28,11 @@ type NetworkSpec struct {
 	Name     string
 	Internal bool
 	Subnet   string // 为空时由 Docker 分配
-	Labels   map[string]string
-	Options  map[string]string
+	// Gateway 是网桥在宿主上的地址，只在给出 Subnet 时有用。Docker 28 起 internal 网络
+	// 不指定时没有这个地址（29 又会分配），需要宿主地址时应明确给出。
+	Gateway string
+	Labels  map[string]string
+	Options map[string]string
 }
 
 // NetworkInspect 读取网络；不存在时返回的错误满足 IsNotFound。
@@ -49,7 +52,7 @@ func (c *Client) NetworkCreate(ctx context.Context, spec NetworkSpec) error {
 		"Options":  spec.Options,
 	}
 	if spec.Subnet != "" {
-		body["IPAM"] = map[string]any{"Config": []IPAMConfig{{Subnet: spec.Subnet}}}
+		body["IPAM"] = map[string]any{"Config": []IPAMConfig{{Subnet: spec.Subnet, Gateway: spec.Gateway}}}
 	}
 	return c.do(ctx, http.MethodPost, "/networks/create", nil, body, nil)
 }

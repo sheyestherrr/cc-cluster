@@ -42,6 +42,8 @@ const (
 
 	ipTransitEgress = "203.0.113.3"
 	ipTransitRemote = "198.51.100.2"
+	// hostEgress 是宿主在出口网络上的地址（网桥的地址）。
+	hostEgress = "203.0.113.1"
 	// 第二个假中转，用作候选。
 	ipTransit2Egress = "203.0.113.9"
 	ipTransit2Remote = "198.51.100.9"
@@ -106,8 +108,9 @@ func setup(t *testing.T) *env {
 		t.Cleanup(e.cleanup)
 	}
 
-	for name, subnet := range map[string]string{netEgress: "203.0.113.0/28", netRemote: "198.51.100.0/28"} {
-		err := dk.NetworkCreate(ctx, dockerapi.NetworkSpec{Name: name, Internal: true, Subnet: subnet, Labels: map[string]string{e2eLabel: "1"}})
+	// 出口网络明确给出网关地址：服务器为本机回环地址的节点经它连接宿主（Docker 28 的 internal 网络不指定时没有）。
+	for name, ipam := range map[string][2]string{netEgress: {"203.0.113.0/28", hostEgress}, netRemote: {"198.51.100.0/28", ""}} {
+		err := dk.NetworkCreate(ctx, dockerapi.NetworkSpec{Name: name, Internal: true, Subnet: ipam[0], Gateway: ipam[1], Labels: map[string]string{e2eLabel: "1"}})
 		if err != nil {
 			t.Fatalf("创建网络 %s: %v", name, err)
 		}
@@ -1414,9 +1417,7 @@ func TestEndToEnd(t *testing.T) {
 
 		// 节点与 cc-cluster 在同一台机器上，服务器写作 127.0.0.1：网关与测试容器改经宿主在出口网络上的地址连接。
 		// 这里由测试进程在该地址上监听，转给假中转，模拟宿主上监听所有地址的代理。
-		nw, err := e.dk.NetworkInspect(e.ctx, netEgress)
-		must(t, err)
-		relay, err := net.Listen("tcp4", net.JoinHostPort(nw.IPAM.Config[0].Gateway, "0"))
+		relay, err := net.Listen("tcp4", net.JoinHostPort(hostEgress, "0"))
 		must(t, err)
 		defer relay.Close()
 		go func() {
