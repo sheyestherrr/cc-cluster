@@ -227,6 +227,12 @@ func TestSlotValidate(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("正常的挂载与环境变量应通过: %v", err)
 	}
+	// 以 root 运行 cc-cluster 时，报错须写明处理办法。
+	root := base
+	root.GID = 0
+	if err := root.Validate(); err == nil || !strings.Contains(err.Error(), "0") || !strings.Contains(err.Error(), "普通用户") {
+		t.Errorf("root 组的报错应写明处理办法：%v", err)
+	}
 }
 
 func TestCheckMountTargetProtectsHome(t *testing.T) {

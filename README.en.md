@@ -37,7 +37,7 @@ The web UI and the CLI output are in Chinese.
 curl -fsSL https://raw.githubusercontent.com/sheyestherrr/cc-cluster/master/scripts/install.sh | sh
 ```
 
-The script downloads `cc-cluster` for your platform into `~/.local/bin` (verifying its checksum), pulls the gateway and worker images, and initialises the data directory `~/.cc-cluster`. It needs no root and changes no system settings. If the data directory already exists, it only updates the binary and leaves the data directory unchanged. You can [read the script](scripts/install.sh) first.
+The script downloads `cc-cluster` for your platform into `~/.local/bin` (verifying its checksum), pulls the gateway and worker images, and initialises the data directory `~/.cc-cluster`. It needs no root and changes no system settings. If the data directory already exists, it only updates the binary and leaves the data directory unchanged. You can [read the script](scripts/install.sh) first. Install and run it as a normal user who can run docker directly: slots run as the user who runs cc-cluster, so slots cannot be created when it runs as root.
 
 Then check that this machine can run it (no external addresses are contacted):
 

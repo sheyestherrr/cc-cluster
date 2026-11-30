@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
+	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 	"github.com/sheyestherrr/cc-cluster/internal/update"
 	"github.com/sheyestherrr/cc-cluster/internal/web"
@@ -111,6 +112,9 @@ func (a *app) printWebAddr(port int, token string) {
 	fmt.Fprintf(a.out, "  http://127.0.0.1:%d/#token=%s\n\n", port, token)
 	fmt.Fprintf(a.out, "仅监听本机地址。从其他机器访问时请先建立 SSH 端口转发：ssh -L %d:127.0.0.1:%d <本机地址>\n", port, port)
 	fmt.Fprintln(a.out, "使用该链接打开一次后，同一浏览器可直接访问，无需再带令牌。")
+	if os.Getuid() == 0 || os.Getgid() == 0 {
+		fmt.Fprintf(a.out, "\ncc-cluster 正以 root 运行，无法创建槽位。%s。\n", model.RootUserHint)
+	}
 }
 
 // webOptions 是启动网页界面时可以调的几项。

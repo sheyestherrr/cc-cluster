@@ -440,6 +440,9 @@ func CheckEgressNetwork(name string) error {
 	return nil
 }
 
+// RootUserHint 说明槽位为什么不能以 root 运行以及处理办法；槽位的校验、doctor 与网页界面的启动提示共用。
+const RootUserHint = "槽位以运行 cc-cluster 的用户的身份运行，请改用能直接运行 docker 的普通用户（例如已加入 docker 组的用户）运行 cc-cluster"
+
 // Validate 检查槽位。
 func (s Slot) Validate() error {
 	if err := ValidateID("槽位", s.ID); err != nil {
@@ -458,8 +461,11 @@ func (s Slot) Validate() error {
 	if err != nil || !p.Addr().Is4() || p.Bits() != 30 || p != p.Masked() {
 		return fmt.Errorf("槽位 %s 的网段 %q 无效：须为 IPv4 /30 网段", s.ID, s.Subnet)
 	}
-	if s.UID <= 0 || s.GID <= 0 {
-		return fmt.Errorf("槽位 %s 的 UID/GID 必须是非 root 用户", s.ID)
+	if s.UID == 0 || s.GID == 0 {
+		return fmt.Errorf("槽位 %s 不能使用 root 的 UID 或 GID（当前为 %d:%d）：%s", s.ID, s.UID, s.GID, RootUserHint)
+	}
+	if s.UID < 0 || s.GID < 0 {
+		return fmt.Errorf("槽位 %s 的 UID/GID 无效（%d:%d）", s.ID, s.UID, s.GID)
 	}
 	if !path.IsAbs(s.Shell) || strings.ContainsAny(s.Shell, ":\n ") {
 		return fmt.Errorf("槽位 %s 的 shell 必须是不含空白和冒号的绝对路径", s.ID)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -181,6 +182,13 @@ func (e *Engine) Doctor(ctx context.Context) []Check {
 		add("Docker 信息", false, err.Error())
 	} else {
 		add("Docker 信息", true, fmt.Sprintf("%s，cgroup v%s，存储驱动 %s，安全选项 %v", info.OperatingSystem, info.CgroupVersion, info.Driver, info.SecurityOptions))
+	}
+
+	// 槽内的用户取自运行 cc-cluster 的用户：以 root 运行时无法创建槽位，在这里提前指出。
+	if uid, gid := os.Getuid(), os.Getgid(); uid == 0 || gid == 0 {
+		add("运行用户", false, fmt.Sprintf("cc-cluster 正以 root 运行（UID %d，GID %d），无法创建槽位。%s", uid, gid, model.RootUserHint))
+	} else {
+		add("运行用户", true, fmt.Sprintf("UID %d，GID %d", uid, gid))
 	}
 
 	// 数据目录迁移或改名后，已有的 worker 仍挂载原来的路径。
