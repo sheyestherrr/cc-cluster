@@ -20,14 +20,14 @@ import (
 // script 在容器内把标准输入输出接到本机的一个 TCP 端口。用 bash 自带的 /dev/tcp，不要求镜像里有 nc 或 socat。
 // 连接不上时以 3 退出。端口一方关闭连接时立即结束；只是标准输入结束时继续传回应答，
 // 至多再等 halfCloseWait 秒（bash 不能只关闭连接的写方向，对端可能一直不关闭）。
+//
+// 计时由读标准输入的一方在读完之后自己开始，主进程只按 PID 等读端口的一方。不用 wait -n 等“任一方结束”：
+// 一方在 wait -n 之前就已结束并被 shell 回收时，wait -n 不再返回（bash 4.4 与 5.2 都是这样），
+// 应答传完了连接也不结束。后台命令的标准输入默认是 /dev/null，所以读标准输入的一组要写明 <&0。
 const script = `exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 3
 cat <&3 & down=$!
-cat <&0 >&3 2>/dev/null & up=$!
-wait -n
-if kill -0 "$down" 2>/dev/null; then
-  (sleep "$2"; kill "$down") >/dev/null 2>&1 3>&- &
-  wait "$down"
-fi
+{ cat >&3 2>/dev/null; exec 3>&-; sleep "$2"; kill "$down"; } <&0 >/dev/null 2>&1 & up=$!
+wait "$down"
 kill "$up" 2>/dev/null
 exit 0`
 
