@@ -13,7 +13,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
 import { api, errorText, type Delay, type ExitEvaluation, type Pool, type State } from "@/lib/api";
 import { clockTime, plainName, relativeTime } from "@/lib/utils";
-import { ExitDialog, ExitIPCell, RegionCell, RegisterDialog, SPEED_LIMIT, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
+import { DELAY_HINT, ExitDialog, ExitIPCell, RegionCell, RegisterDialog, SPEED_LIMIT, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
 
 interface Props {
   state: State | null;
@@ -258,7 +258,7 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
                   <th>节点</th>
                   <th>地区</th>
                   <th>出口 IP</th>
-                  <th className="right">延迟</th>
+                  <th className="right" title={DELAY_HINT}>延迟</th>
                   <th>上次测试</th>
                   <th className="right">连续失败</th>
                   <th>状态</th>

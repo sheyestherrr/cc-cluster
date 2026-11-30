@@ -61,7 +61,10 @@ func RenderLineProbe(proxies []map[string]any, via map[string]any, hosts map[str
 		}
 	}
 	cfg := map[string]any{
-		"mode":                     "rule",
+		"mode": "rule",
+		// 延迟按已建立的连接上第二次请求计时，约为经整条线路的一个往返，不含连接节点与目标的过程；
+		// 第二次请求失败时核心沿用第一次的耗时。
+		"unified-delay":            true,
 		"ipv6":                     false,
 		"allow-lan":                false,
 		"log-level":                "error",

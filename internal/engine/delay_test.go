@@ -210,7 +210,7 @@ func TestRenderDelayProbe(t *testing.T) {
 		t.Error("不应改动传入的片段")
 	}
 	text := string(cfg)
-	for _, want := range []string{`"name":"n1"`, `"proxy-groups":[{"name":"all","proxies":["n0","n1"],"type":"select"}]`, `"rules":["MATCH,REJECT"]`} {
+	for _, want := range []string{`"name":"n1"`, `"proxy-groups":[{"name":"all","proxies":["n0","n1"],"type":"select"}]`, `"rules":["MATCH,REJECT"]`, `"unified-delay":true`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("配置里缺少 %s:\n%s", want, text)
 		}
