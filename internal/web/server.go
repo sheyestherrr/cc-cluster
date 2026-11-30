@@ -255,6 +255,14 @@ func (s *Server) Handler(port int) http.Handler {
 	api("DELETE /api/subs/{id}", false, func(c *call) (any, error) { return nil, c.eng.SubRemove(c.id) })
 
 	api("POST /api/nodes", false, s.nodeAdd)
+	api("GET /api/nodes/lines", false, func(c *call) (any, error) {
+		res, err := c.eng.TransitLines(c.r.URL.Query().Get("landing"))
+		if err != nil {
+			return nil, err
+		}
+		return c.delays(res)
+	})
+	api("POST /api/nodes/lines", true, s.transitTest)
 	api("POST /api/nodes/{id}/resolve", false, func(c *call) (any, error) {
 		ip, err := c.eng.ResolveNode(c.ctx, c.id)
 		return map[string]string{"connect_ipv4": ip}, err
@@ -918,6 +926,25 @@ func (s *Server) subTest(c *call) (any, error) {
 		return nil, err
 	}
 	res, err := c.eng.SubTest(c.ctx, c.id, engine.DelayOptions{Landing: in.Landing})
+	if err != nil {
+		return nil, err
+	}
+	return c.delays(res)
+}
+
+// transitTest 经落地测试已添加的中转：ids 为空时为全部中转；speed 为真时再测速度
+// （ids 为空时测延迟最低的前几个）。gateway 不为空时使用该网关的出口网络与连通性地址。
+func (s *Server) transitTest(c *call) (any, error) {
+	var in struct {
+		Landing string   `json:"landing"`
+		IDs     []string `json:"ids"`
+		Gateway string   `json:"gateway"`
+		Speed   bool     `json:"speed"`
+	}
+	if err := c.body(&in); err != nil {
+		return nil, err
+	}
+	res, err := c.eng.TransitTest(c.ctx, engine.TransitTestOptions{Landing: in.Landing, IDs: in.IDs, Gateway: in.Gateway, Speed: in.Speed})
 	if err != nil {
 		return nil, err
 	}

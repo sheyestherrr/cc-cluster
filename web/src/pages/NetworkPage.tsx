@@ -1,8 +1,8 @@
 // 节点与网关：一格一张卡片，点开是这个对象的详情页（落地带出口评估）。
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
-import { Globe2, Loader2, Pencil, Play, Plus, Power, RefreshCw, Rss, Router, Trash2, Waypoints } from "lucide-react";
+import { Download, Gauge, Globe2, Loader2, Pencil, Play, Plus, Power, RefreshCw, Rss, Router, Trash2, Waypoints } from "lucide-react";
 import type React from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActionNotice, useActions } from "@/components/Actions";
 import { AddNodeDialog, useResetOnOpen } from "@/components/AddNodeDialog";
 import { ExitCard } from "@/components/ExitCard";
@@ -15,11 +15,11 @@ import { SubNodePicker, type SubPick } from "@/components/SubNodePicker";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Gateway, type NodeInfo, type State } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, roleText, type Delay, type Gateway, type NodeInfo, type State } from "@/lib/api";
 import { routeHash } from "@/lib/route";
-import { plainName } from "@/lib/utils";
+import { cn, plainName, rateText, relativeTime } from "@/lib/utils";
 import { isRunning, isWired } from "@/lib/slot-state";
 
 interface Props {
@@ -504,6 +504,8 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [skipCheck, setSkipCheck] = useState(false);
+  // 默认经该网关第一个槽位的落地测试，与使用时的线路一致。
+  const t = useTransitTest(state, open, state.slots.find((s) => s.gateway === g.id)?.landing ?? firstLanding(state), g.id);
   useResetOnOpen(open, () => {
     setPicked([g.transit ?? "", ...(g.transit_backups ?? [])].filter(Boolean));
     setError("");
@@ -546,23 +548,115 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
       }
     >
       <div className="flex flex-col gap-3">
-        <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} />
+        <TransitTestBar t={t} state={state} />
+        <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} lines={t.lines} landing={t.landing} />
         <p className="field-hint !mt-0">更换时逐个验证该网关各槽位的落地能否连通，任一失败则不更换。</p>
         <SwitchItem label="跳过落地连通性验证" hint="仅在落地暂时无法连接时使用。" checked={skipCheck} onChange={setSkipCheck} />
-        <SubTransitAdder state={state} active={open} refresh={onChanged} onAdded={(id) => setPicked([...picked, id])} />
+        <SubTransitAdder state={state} active={open} refresh={onChanged} onAdded={(id) => setPicked([...picked, id])} t={t} />
         {error && <ErrorBox text={error} />}
       </div>
     </Dialog>
   );
 }
 
-/** 中转的排列：首位为主用，其余为备用。新建网关与更换中转共用。 */
-function TransitList({ transits, picked, setPicked, disabled }: { transits: NodeInfo[]; picked: string[]; setPicked: (p: string[]) => void; disabled?: boolean }) {
+/** 测试速度时各测延迟最低的前几个，与后端的默认值一致。 */
+const SPEED_TOP = 5;
+
+/** 经落地测试时默认的落地：第一个自己添加的落地，没有时为槽位专用的出口节点。 */
+function firstLanding(state: State): string {
+  const landings = state.nodes.filter((n) => n.role === "landing");
+  return (landings.find((n) => !n.direct) ?? landings[0])?.id ?? "";
+}
+
+/** 经落地测试中转：新建网关与更换中转共用。sub 是“从订阅添加中转”中所选的订阅节点，一并测试。 */
+function useTransitTest(state: State, open: boolean, initialLanding: string, gateway?: string) {
+  const [landing, setLanding] = useState("");
+  const [pick, setPick] = useState<SubPick>({ sub: "", name: "" });
+  const [lines, setLines] = useState<Record<string, Delay>>({});
+  const [busy, setBusy] = useState<"" | "delay" | "speed">("");
+  const [error, setError] = useState("");
+  // 每次测试后加一：已保存的结果与订阅节点的列表据此重新读取。
+  const [round, setRound] = useState(0);
+  useResetOnOpen(open, () => {
+    setLanding(initialLanding);
+    setPick({ sub: state.subs[0]?.id ?? "", name: "" });
+    setError("");
+  });
+  useEffect(() => {
+    setLines({});
+    if (!open || !landing) return;
+    let stale = false;
+    api.transitLines(landing).then(
+      (r) => !stale && setLines(Object.fromEntries(r.map((d) => [d.name, d]))),
+      () => {},
+    );
+    return () => {
+      stale = true;
+    };
+  }, [open, landing, round]);
+
+  // 逐个进行：速度测试同时进行会相互挤占带宽。
+  const run = async (speed: boolean) => {
+    setBusy(speed ? "speed" : "delay");
+    setError("");
+    try {
+      if (state.nodes.some((n) => n.role === "transit")) await api.testTransits({ landing, gateway, speed });
+      if (pick.sub) await (speed ? api.speedSub(pick.sub, landing, { top: SPEED_TOP }) : api.testSub(pick.sub, landing));
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy("");
+      setRound((r) => r + 1);
+    }
+  };
+  return { landing, setLanding, pick, setPick, lines, busy, error, round, run };
+}
+
+type TransitTest = ReturnType<typeof useTransitTest>;
+
+/** 经落地测试整条线路的选择与按钮；没有落地时不显示。 */
+function TransitTestBar({ t, state }: { t: TransitTest; state: State }) {
+  const landings = state.nodes.filter((n) => n.role === "landing");
+  if (!landings.length) return null;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="field-group min-w-[220px] grow">
+          <span className="field-label">经落地测试整条线路</span>
+          <Select aria-label="测试经过的落地" value={t.landing} disabled={!!t.busy} onChange={(e) => t.setLanding(e.target.value)}>
+            {landings.map((n) => <option key={n.id} value={n.id}>{n.direct && n.source ? `${n.id}（订阅节点 ${n.source.name}）` : n.id}</option>)}
+          </Select>
+        </label>
+        <Button variant="outline" onClick={() => void t.run(false)} disabled={!!t.busy}>
+          {t.busy === "delay" ? <Loader2 className="spin" /> : <Gauge />}
+          {t.busy === "delay" ? "测试中…" : "测试延迟"}
+        </Button>
+        <Button variant="outline" onClick={() => void t.run(true)} disabled={!!t.busy} title={`测试延迟后，测试延迟最低的 ${SPEED_TOP} 个的速度；每个节点最多下载 50 MB、最长 10 秒`}>
+          {t.busy === "speed" ? <Loader2 className="spin" /> : <Download />}
+          {t.busy === "speed" ? "测试中…" : "测试速度"}
+        </Button>
+      </div>
+      <p className="field-hint !mt-0">测试已添加的中转与下方所选订阅中的节点（中转 → 落地 → 测试地址）。节点自身可用，不代表能经它连接落地。</p>
+      {t.error && <ErrorBox text={t.error} />}
+    </div>
+  );
+}
+
+/** 一条线路的延迟与速度。 */
+function lineText(d?: Delay): string {
+  if (!d || d.delay_ms === 0) return "未测试";
+  if (d.delay_ms < 0) return "不可用";
+  return d.speed?.bps ? `${d.delay_ms} ms · ${rateText(d.speed.bps)}` : `${d.delay_ms} ms`;
+}
+
+/** 中转的排列：首位为主用，其余为备用。新建网关与更换中转共用；lines 是经落地测试的结果（按节点名称）。 */
+function TransitList({ transits, picked, setPicked, disabled, lines, landing }: { transits: NodeInfo[]; picked: string[]; setPicked: (p: string[]) => void; disabled?: boolean; lines?: Record<string, Delay>; landing?: string }) {
   if (!transits.length) return <div className="empty-box plain"><p>暂无已添加的中转节点，可在下方从订阅中添加。</p></div>;
   return (
     <div className="flex flex-col gap-2">
       {transits.map((n) => {
         const at = picked.indexOf(n.id);
+        const d = lines?.[n.id];
         return (
           <div key={n.id} className="snapshot-row">
             <span className="w-12 shrink-0 text-[12px] font-semibold text-brand">{at === 0 ? "主用" : at > 0 ? `备用 ${at}` : ""}</span>
@@ -570,6 +664,12 @@ function TransitList({ transits, picked, setPicked, disabled }: { transits: Node
               <p>{n.id}{n.source && <span className="ml-1.5 text-[12px] font-normal text-muted">{n.source.name}</span>}</p>
               <p className="mono">{n.type} · {n.server}:{n.port}</p>
             </div>
+            {landing && (
+              <span className={cn("flex shrink-0 items-center gap-1.5 text-[12.5px] tabular-nums", d && d.delay_ms < 0 ? "text-danger" : d?.delay_ms ? "text-fg-2" : "text-muted")} title={`经落地 ${landing}${d?.speed?.at ? `，${relativeTime(d.speed.at)}测试速度` : ""}`}>
+                {lineText(d)}
+                {d?.recommended && <Tag tone="ok">推荐</Tag>}
+              </span>
+            )}
             {at > 0 && <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPicked([n.id, ...picked.filter((x) => x !== n.id)])}>设为主用</Button>}
             {at >= 0
               ? <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPicked(picked.filter((x) => x !== n.id))}>移除</Button>
@@ -581,9 +681,9 @@ function TransitList({ transits, picked, setPicked, disabled }: { transits: Node
   );
 }
 
-/** 从订阅中选一个节点，就地添加为中转节点；添加后由 onAdded 放入中转的排列。 */
-function SubTransitAdder({ state, active, refresh, onAdded }: { state: State; active: boolean; refresh: () => Promise<void>; onAdded: (id: string) => void }) {
-  const [pick, setPick] = useState<SubPick>({ sub: state.subs[0]?.id ?? "", name: "" });
+/** 从订阅中选一个节点，就地添加为中转节点；添加后由 onAdded 放入中转的排列。所选节点与经落地的测试由 t 提供。 */
+function SubTransitAdder({ state, active, refresh, onAdded, t }: { state: State; active: boolean; refresh: () => Promise<void>; onAdded: (id: string) => void; t: TransitTest }) {
+  const pick = t.pick;
   const [id, setId] = useState("");
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
@@ -606,9 +706,9 @@ function SubTransitAdder({ state, active, refresh, onAdded }: { state: State; ac
   };
 
   return (
-    <FormSection title="从订阅添加中转" hint="节点自身可用，不代表能经它连接落地；可在“订阅管理”页经落地测试整条链路。">
+    <FormSection title="从订阅添加中转" hint={t.landing ? undefined : "节点自身可用，不代表能经它连接落地；添加落地后可经落地测试整条线路。"}>
       <FormGrid>
-        <SubNodePicker subs={state.subs} active={active} value={pick} onChange={setPick} nodeLabel="作为中转的节点" />
+        <SubNodePicker subs={state.subs} active={active} value={pick} onChange={t.setPick} nodeLabel="作为中转的节点" landing={t.landing} reload={t.round} />
         <Field label="节点名称" hint={ID_HINT} error={ERRORS.id}>
           {/* 不设为必填：它在新建网关的表单内，留空不应阻止创建网关。回车添加中转，不提交外层的表单。 */}
           <NameInput
@@ -651,6 +751,7 @@ function AddGatewayDialog({ open, state, refresh, onClose, onCreated }: { open: 
   const [picked, setPicked] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const t = useTransitTest(state, open, firstLanding(state));
   useResetOnOpen(open, () => {
     setGw({ id: state.gateways.length ? "" : "main", note: "", pool: freePool(state.gateways) });
     setPicked(transits[0] ? [transits[0].id] : []);
@@ -678,7 +779,7 @@ function AddGatewayDialog({ open, state, refresh, onClose, onCreated }: { open: 
       busy={saving}
       form
       onSubmit={() => void save()}
-      description="一个网关对应一个网关容器，可接入多个槽位，各槽位经自己的落地出站。使用中转时流量先经中转再到落地；不使用时各槽位直连自己的落地。"
+      description="一个网关对应一个网关容器，可接入多个槽位，各槽位经自己的出口出站。使用中转时流量先经中转再到出口；不使用时各槽位直连自己的出口。"
       className="mid"
       footer={
         <>
@@ -703,9 +804,10 @@ function AddGatewayDialog({ open, state, refresh, onClose, onCreated }: { open: 
           title="中转"
           hint={picked.length ? "排在首位的为主用，其余为备用：主用不可用时核心自动切换到下一个，恢复后切回。" : "未选择中转：各槽位直连自己的落地。"}
         >
-          <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} />
+          <TransitTestBar t={t} state={state} />
+          <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} lines={t.lines} landing={t.landing} />
         </FormSection>
-        <SubTransitAdder state={state} active={open} refresh={refresh} onAdded={(id) => setPicked([...picked, id])} />
+        <SubTransitAdder state={state} active={open} refresh={refresh} onAdded={(id) => setPicked([...picked, id])} t={t} />
         {error && <ErrorBox text={error} />}
       </div>
     </Dialog>

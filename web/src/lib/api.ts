@@ -511,6 +511,10 @@ export const api = {
   addNode: (node: NodeInput) => post("nodes", node),
   resolveNode: (node: string) => post<{ connect_ipv4: string }>(`nodes/${id(node)}/resolve`),
   nodeReport: (node: string) => post<ExitReport>(`nodes/${id(node)}/report`),
+  /** 已添加的中转经落地测试整条线路的已保存结果，按综合推荐排序；name 是节点名称。 */
+  transitLines: (landing: string) => get<Delay[]>(`nodes/lines?landing=${encodeURIComponent(landing)}`),
+  /** 经落地测试已添加的中转；ids 为空时为全部中转，speed 为真时再测速度。 */
+  testTransits: (body: { landing: string; ids?: string[]; gateway?: string; speed?: boolean }) => post<Delay[]>("nodes/lines", body),
   removeNode: (node: string) => del(`nodes/${id(node)}`),
 
   addGateway: (gw: { id: string; note?: string; transit: string; backups?: string[]; pool: string }) => post("gateways", gw),

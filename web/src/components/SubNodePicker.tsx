@@ -11,8 +11,11 @@ export interface SubPick {
   name: string;
 }
 
-/** 订阅与节点两个字段，放在 FormGrid 中。active 为 false 时不读取节点（例如对话框未打开）。 */
-export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { subs: Sub[]; active: boolean; value: SubPick; onChange: (v: SubPick) => void; nodeLabel: string }) {
+/**
+ * 订阅与节点两个字段，放在 FormGrid 中。active 为 false 时不读取节点（例如对话框未打开）。
+ * landing 不为空时显示经该落地测试整条线路的结果（用于选择中转）；reload 变化时重新读取（例如测试之后）。
+ */
+export function SubNodePicker({ subs, active, value, onChange, nodeLabel, landing = "", reload = 0 }: { subs: Sub[]; active: boolean; value: SubPick; onChange: (v: SubPick) => void; nodeLabel: string; landing?: string; reload?: number }) {
   const [nodes, setNodes] = useState<Delay[] | null>(null);
   const [failed, setFailed] = useState("");
   const latest = useRef({ value, onChange });
@@ -25,7 +28,7 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
     setFailed("");
     if (!active || !value.sub) return;
     let stale = false;
-    api.subNodes(value.sub).then(
+    api.subNodes(value.sub, landing).then(
       (all) => {
         if (stale) return;
         const { value: v, onChange: set } = latest.current;
@@ -38,16 +41,21 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
     return () => {
       stale = true;
     };
-  }, [active, value.sub]);
+  }, [active, value.sub, landing, reload]);
 
   const chosen = nodes?.find((d) => d.name === value.name);
   const warn = failed
     ? `无法读取该订阅的节点：${failed}`
     : nodes?.length === 0
-      ? "该订阅中没有可用的节点，请先在“订阅管理”页测试延迟。"
+      ? landing
+        ? `该订阅中没有可经落地 ${landing} 连通的节点。`
+        : "该订阅中没有可用的节点，请先在“订阅管理”页测试延迟。"
       : chosen && chosen.delay_ms < 0
         ? "该节点最近一次测试不可用。"
         : undefined;
+  const hint = landing
+    ? `按经落地 ${landing} 测试整条线路的综合推荐排序，不含无法连通该落地的节点。`
+    : "按综合推荐排序（延迟与速度），不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟与速度。";
   return (
     <>
       <Field label="订阅">
@@ -56,7 +64,7 @@ export function SubNodePicker({ subs, active, value, onChange, nodeLabel }: { su
           {subs.map((s) => <option key={s.id} value={s.id}>{s.id}（{s.count} 个节点）</option>)}
         </Select>
       </Field>
-      <Field label="节点" warn={warn} hint={warn ? undefined : "按综合推荐排序（延迟与速度），不含不可用的节点；尚未测试时，请先在“订阅管理”页测试延迟与速度。"}>
+      <Field label="节点" warn={warn} hint={warn ? undefined : hint}>
         <Select aria-label={nodeLabel} value={value.name} disabled={!nodes?.length} onChange={(e) => onChange({ ...value, name: e.target.value })}>
           {!nodes && <option value="">{failed ? "读取失败" : value.sub ? "加载中…" : "请先选择订阅"}</option>}
           {nodes?.length === 0 && <option value="">无可用节点</option>}
