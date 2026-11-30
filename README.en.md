@@ -151,9 +151,13 @@ Every step above has a command as well (for example `cc-cluster claude work` ent
 
 ![Nodes and gateways](docs/images/network.png)
 
-**Subscriptions**: remote subscriptions or pasted share links; filter by region and protocol, test latency and download speed (sorted by an overall recommendation that weighs both), and register nodes as transit or landing. When choosing a transit, select a landing first so the whole node → landing path is tested. A speed test downloads at most 50 MB per node; see the [CLI documentation](docs/cli.md#测试延迟与速度) for the rules and limitations.
+**Subscriptions**: remote subscriptions or pasted share links; “修改来源…” (Edit source…) shows the current URL or content for direct editing. Filter by region and protocol, test latency and download speed (sorted by an overall recommendation that weighs both), and register nodes as transit or landing. A latency test also fetches each node's exit IP and location; the table shows the exit IP, with the server address in the tooltip. When choosing a transit, select a landing first so the whole node → landing path is tested. A speed test downloads at most 50 MB per node; see the [CLI documentation](docs/cli.md#测试延迟与速度) for the rules and limitations.
 
 ![Subscription](docs/images/subscription.png)
+
+**Node pool** (节点池): every node from all subscriptions in one table with its exit IP, region, latency, last test time, consecutive failures and status (usable, unusable, untested); filter by subscription, region, protocol, exit IP and status. Click a node to open its details, where you can test its latency or speed, evaluate its exit, or register it as a node. While the web UI or `cc-cluster watch` is running, the latency of every subscription's nodes is tested once an hour by default, and each node's exit IP is fetched at most once a day; change the interval or turn it off on this page or the System page. Scheduled tests reach the test URL through each node and count toward the node's traffic.
+
+![Node pool](docs/images/pool.png)
 
 The data in the screenshots is made up. A recent browser is required (Chrome 111, Firefox 128, Safari 16.4 or later).
 
