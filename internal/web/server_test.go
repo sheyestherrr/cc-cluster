@@ -242,6 +242,14 @@ func TestLocalSubscriptionAPI(t *testing.T) {
 	if strings.Contains(raw, "s3cret-pass") || strings.Contains(raw, "trojan://") {
 		t.Errorf("现状里不应出现订阅内容: %s", raw)
 	}
+	// 修改来源时单独读取原文：追加后的两行都在。
+	code, raw = call("GET", "/api/subs/mine/source", "")
+	if code != http.StatusOK || !strings.Contains(raw, `"url":""`) || !strings.Contains(raw, "trojan://s3cret-pass@203.0.113.2:443") || !strings.Contains(raw, "socks5://u:pw@203.0.113.9:1080#JP") {
+		t.Errorf("读取订阅来源不对: %d %s", code, raw)
+	}
+	if code, raw = call("GET", "/api/subs/none/source", ""); code != http.StatusBadRequest || !strings.Contains(raw, "none") {
+		t.Errorf("不存在的订阅应报错: %d %s", code, raw)
+	}
 	if code, raw = call("POST", "/api/subs/mine/source", `{"content":"https://sub.example.com/link?token=abc"}`); code != http.StatusBadRequest || !strings.Contains(raw, "订阅地址") {
 		t.Errorf("贴网址应提示填到订阅地址里: %d %s", code, raw)
 	}

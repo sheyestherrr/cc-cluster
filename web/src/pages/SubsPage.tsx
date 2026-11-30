@@ -702,7 +702,7 @@ hysteria2://…  socks5://用户:密码@地址:端口  http://地址:端口
 
 也可粘贴 base64 订阅的内容，或完整的 Clash 配置（含 proxies 列表）。`;
 
-/** 添加订阅，或修改一个订阅的来源。现有的地址和内容不显示：换地址就填新的，本地订阅可以往后追加或整体替换。 */
+/** 添加订阅，或修改一个订阅的来源。修改时先读取现有的地址或内容填入，可以直接编辑。 */
 function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose: () => void; onDone: (id: string, text: string, notice?: Notice | null) => void }) {
   const sub = editing?.mode === "edit" ? editing.sub : null;
   const [id, setId] = useState("");
@@ -711,11 +711,11 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
   const panel = useId();
   const [url, setUrl] = useState("");
   const [content, setContent] = useState("");
-  const [append, setAppend] = useState(true);
   const [showUrl, setShowUrl] = useState(false);
+  // 修改时正在读取现有的来源。
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const canAppend = !!sub?.local && sub.format === "links";
 
   const open = !!editing;
   const key = sub?.id ?? "";
@@ -728,7 +728,21 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
     setContent("");
     setError("");
     setKind(sub?.local ? "content" : "url");
-    setAppend(!!sub?.local && sub.format === "links");
+    if (!sub) return;
+    let live = true;
+    setLoading(true);
+    api
+      .subSource(sub.id)
+      .then((s) => {
+        if (!live) return;
+        setUrl(s.url);
+        setContent(s.content);
+      })
+      .catch((e) => live && setError(`读取现有来源失败：${errorText(e)}`))
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, key]);
 
@@ -739,7 +753,7 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
     try {
       const source = kind === "url" ? { url: url.trim() } : { content };
       if (sub) {
-        const r = await api.setSubSource(sub.id, kind === "content" && canAppend && append ? { content, append: true } : source);
+        const r = await api.setSubSource(sub.id, source);
         onDone(sub.id, refreshText(sub.id, r.data), refreshNotice(sub.id, r.data));
       } else {
         const r = await api.addSub(id.trim(), source, note.trim());
@@ -760,12 +774,12 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
       busy={saving}
       form
       onSubmit={() => void save()}
-      description="订阅地址通常包含令牌，分享链接包含节点密码。两者仅保存在本机的数据目录中，保存后不再显示。"
+      description={sub ? "订阅地址通常包含令牌，分享链接包含节点密码，两者仅保存在本机的数据目录中。保存后按新的来源更新节点。" : "订阅地址通常包含令牌，分享链接包含节点密码，两者仅保存在本机的数据目录中。"}
       className="mid"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button type="submit" disabled={saving || !filled || (!sub && !id.trim())}>{saving ? "处理中…" : sub ? "保存并刷新" : "添加"}</Button>
+          <Button type="submit" disabled={saving || loading || !filled || (!sub && !id.trim())}>{saving ? (sub ? "保存中…" : "添加中…") : sub ? "保存配置" : "添加"}</Button>
         </>
       }
     >
@@ -785,25 +799,16 @@ function SourceDialog({ editing, onClose, onDone }: { editing: Editing; onClose:
 
         <div {...tabPanelProps(panel, kind)}>
         {kind === "url" ? (
-          <Field label={sub ? "新地址" : "订阅地址"} hint={<>支持 Clash（Mihomo）格式与通用的 base64 订阅。由本机直接访问订阅服务器，不经过任何槽位的出口。{sub?.local && " 保存后该订阅转为远程订阅，原有内容不再保留。"}</>}>
-            {/* 地址里通常带有令牌，默认遮住；需要核对粘贴的内容时可以显示。 */}
+          <Field label="订阅地址" hint={<>支持 Clash（Mihomo）格式与通用的 base64 订阅。由本机直接访问订阅服务器，不经过任何槽位的出口。{sub?.local && " 保存后该订阅转为远程订阅，原有内容不再保留。"}</>}>
+            {/* 地址里通常带有令牌，默认遮住；需要核对或修改时可以显示。 */}
             <span className="flex items-stretch gap-2">
-              <Input aria-label="订阅地址" type={showUrl ? "url" : "password"} autoComplete="off" spellCheck={false} placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} />
+              <Input aria-label="订阅地址" type={showUrl ? "url" : "password"} autoComplete="off" spellCheck={false} disabled={loading} placeholder={loading ? "读取中…" : "https://…"} value={url} onChange={(e) => setUrl(e.target.value)} />
               <Button variant="outline" aria-pressed={showUrl} onClick={() => setShowUrl((v) => !v)}>{showUrl ? "隐藏" : "显示"}</Button>
             </span>
           </Field>
         ) : (
-          <Field
-            label="订阅内容"
-            hint={sub && !canAppend ? (sub.local ? "现有内容为 Clash 格式，不支持追加，此处填写的内容将替换全部内容。" : "保存后该订阅转为本地订阅，不再从原地址获取。") : undefined}
-          >
-            <Textarea aria-label="订阅内容" rows={8} spellCheck={false} placeholder={CONTENT_PLACEHOLDER} value={content} onChange={(e) => setContent(e.target.value)} />
-            {sub && canAppend && (
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-fg-2">
-                <label className="flex cursor-pointer items-center gap-1.5"><input type="radio" name="append" checked={append} onChange={() => setAppend(true)} />追加到现有内容之后</label>
-                <label className="flex cursor-pointer items-center gap-1.5"><input type="radio" name="append" checked={!append} onChange={() => setAppend(false)} />替换全部内容</label>
-              </div>
-            )}
+          <Field label="订阅内容" hint={sub && !sub.local ? "保存后该订阅转为本地订阅，不再从原地址获取。" : undefined}>
+            <Textarea aria-label="订阅内容" rows={10} spellCheck={false} disabled={loading} placeholder={loading ? "读取中…" : CONTENT_PLACEHOLDER} value={content} onChange={(e) => setContent(e.target.value)} />
           </Field>
         )}
         </div>

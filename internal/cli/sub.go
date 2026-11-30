@@ -14,7 +14,7 @@ import (
 
 // cmdSub 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
 func (a *app) cmdSub(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|set|test|report|refresh|rm", args)
+	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|show|set|test|report|refresh|rm", args)
 	if err != nil {
 		return err
 	}
@@ -23,6 +23,26 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 		return a.subAdd(ctx, rest)
 	case "note":
 		return a.setNote(engine.KindSub, "sub", "订阅", rest)
+	case "show":
+		// 输出到终端，可重定向到文件，修改后用 sub set --url-file 或 --file 写回。
+		id, err := parseWithID(a.newFlags("sub show", "sub show <订阅>    输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）"), rest)
+		if err != nil {
+			return err
+		}
+		_, st, err := a.open(ctx, false)
+		if err != nil {
+			return err
+		}
+		s, err := st.Sub(id)
+		if err != nil {
+			return err
+		}
+		if s.Local() {
+			fmt.Fprintln(a.out, strings.TrimRight(s.Content, "\n"))
+		} else {
+			fmt.Fprintln(a.out, s.URL)
+		}
+		return nil
 	case "list", "ls":
 		if err := parse(a.newFlags("sub list", "sub list"), rest); err != nil {
 			return err

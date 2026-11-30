@@ -58,7 +58,7 @@ const usage = `cc-cluster：为 Claude Code 管理相互独立的工作槽位。
 配置：
   init                      初始化数据目录
   doctor                    检查本机的运行环境（不访问外部地址）
-  sub add|list|nodes|note|set|test|report|refresh|rm
+  sub add|list|nodes|note|show|set|test|report|refresh|rm
                             订阅：远程订阅地址，或本地的订阅内容与分享链接
   node add|list|note|set|report|resolve|test|rm
                             代理节点（中转 / 落地），可取自订阅

@@ -237,6 +237,7 @@ func (s *Server) Handler(port int) http.Handler {
 	api("GET /api/subs/{id}/nodes", false, s.subNodes)
 	// 刷新与修改来源后，已更新的节点正在使用时引擎按需连接 Docker（为槽位撤线、重新应用网关）。
 	api("POST /api/subs/{id}/refresh", false, func(c *call) (any, error) { return refreshView(c.eng.SubRefresh(c.ctx, c.id)) })
+	api("GET /api/subs/{id}/source", false, s.subSource)
 	api("POST /api/subs/{id}/source", false, s.subSet)
 	api("POST /api/subs/{id}/every", false, func(c *call) (any, error) {
 		var in struct {
@@ -891,7 +892,17 @@ func (s *Server) subAdd(c *call) (any, error) {
 	return map[string]any{"id": sub.ID, "count": len(sub.Proxies), "skipped": sub.Skipped}, nil
 }
 
-// subSet 修改订阅的来源。现有的地址和内容不提供读取：换地址就填新的，本地订阅可以整体替换或往后追加。
+// subSource 返回订阅的来源：远程订阅的地址，或本地订阅的内容。地址里通常有令牌、内容里有节点密码，
+// 所以不放在 /api/state 中，只在打开修改来源的对话框时读取一次，也不写入操作记录。
+func (s *Server) subSource(c *call) (any, error) {
+	sub, err := c.st.Sub(c.id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"url": sub.URL, "content": sub.Content}, nil
+}
+
+// subSet 修改订阅的来源：换地址或换内容；append 为真时把内容接在本地订阅现有内容的后面（命令行的 --append）。
 func (s *Server) subSet(c *call) (any, error) {
 	var in struct {
 		URL     string `json:"url"`

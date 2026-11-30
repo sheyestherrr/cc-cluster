@@ -517,8 +517,10 @@ export const api = {
 
   /** 添加订阅：source 里给 url 是远程订阅，给 content 是本地订阅（贴进来的分享链接、base64 订阅或 Clash 配置）。 */
   addSub: (sub: string, source: SubSource, note = "") => post<{ id: string; count: number; skipped: number }>("subs", { id: sub, note, ...source }),
-  /** 修改订阅的来源；append 为真时把 content 接在本地订阅现有内容的后面。 */
-  setSubSource: (sub: string, source: SubSource & { append?: boolean }) => post<RefreshResult>(`subs/${id(sub)}/source`, source),
+  /** 订阅的来源：远程订阅的地址或本地订阅的内容（含令牌或节点密码），只在修改来源时读取。 */
+  subSource: (sub: string) => get<{ url: string; content: string }>(`subs/${id(sub)}/source`),
+  /** 修改订阅的来源：给 url 改为（或更换）远程订阅，给 content 改为本地订阅并替换全部内容。 */
+  setSubSource: (sub: string, source: SubSource) => post<RefreshResult>(`subs/${id(sub)}/source`, source),
   /** 设置远程订阅自动刷新的间隔（分钟）；0 表示不自动刷新。 */
   setSubEvery: (sub: string, minutes: number) => post(`subs/${id(sub)}/every`, { minutes }),
   subNodes: (sub: string, landing = "") => get<Delay[]>(`subs/${id(sub)}/nodes${landing ? `?landing=${encodeURIComponent(landing)}` : ""}`),

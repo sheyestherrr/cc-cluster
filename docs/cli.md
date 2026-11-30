@@ -53,12 +53,14 @@ cc-cluster sub add air --url-file ./sub.url     # 远程订阅：提供地址，
 cc-cluster sub add mine --file ./links.txt      # 本地订阅：直接提供内容；--file - 从标准输入读取
 
 cc-cluster sub set air --every 12h              # 远程订阅每 12 小时自动刷新；--every off 关闭
+cc-cluster sub show mine > ./links.txt          # 输出本地订阅的内容（远程订阅输出地址）
+cc-cluster sub set mine --file ./links.txt      # 用修改后的内容替换全部内容
 cc-cluster sub set mine --file ./more.txt --append    # 向本地订阅追加内容
 cc-cluster sub set air --url-file ./new.url     # 更换地址；已添加的节点按名称或配置匹配后随之更新
 ```
 
 - 内容可以是 Clash（Mihomo）配置，也可以是每行一个的分享链接或其 base64 编码：`ss://`、`vmess://`、`vless://`、`trojan://`、`hysteria2://`、`socks5://`、`http(s)://`。无法识别的行将跳过，并给出行数；暂不支持 sing-box 的 JSON 配置。
-- 订阅地址与本地订阅的内容只保存在数据目录中（权限 0600），保存后不再显示，也不写入操作记录。
+- 订阅地址与本地订阅的内容保存在数据目录中（权限 0600），不写入操作记录。`sub show` 将其输出到终端；网页在修改订阅来源时显示，可直接编辑。base64 编码的内容保存时已解码，显示为分享链接。
 - 自动刷新在 `cc-cluster web` 或 `cc-cluster watch` 运行期间进行，随持续检测的周期执行；间隔最短 10 分钟。刷新失败时节点保持不变，原因显示在 `sub list` 的状态一栏。
 - 订阅中的节点仅名称变更而配置未变时，取自该节点的节点随之改名；配置有变更的节点随之更新，正在使用时的处理与[修改节点](#修改节点)相同。
 
@@ -181,7 +183,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | 命令 | 作用 |
 | --- | --- |
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
-| `sub add\|list\|nodes\|note\|set\|test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`set` 修改来源与自动刷新，`report` 评估节点的出口 |
+| `sub add\|list\|nodes\|note\|show\|set\|test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`report` 评估节点的出口 |
 | `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
