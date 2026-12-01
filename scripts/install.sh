@@ -8,8 +8,10 @@
 #   CC_CLUSTER_BIN_DIR   二进制的安装目录，默认 ~/.local/bin
 #   CC_CLUSTER_DATA      数据目录，默认 ~/.cc-cluster
 #   CC_CLUSTER_NO_INIT   设为 1 时只安装二进制并拉取镜像，不初始化数据目录
+#   CC_CLUSTER_NO_COMPLETION  设为 1 时不启用命令补全，也不修改 shell 的启动文件
 #
-# 需要 Docker（当前用户可直接运行 docker）、curl 和 tar。不需要 root，不修改系统设置。
+# 需要 Docker（当前用户可直接运行 docker）、curl 和 tar。不需要 root，不修改系统设置；
+# 命令补全需要修改 shell 的启动文件（例如 zsh 的 ~/.zshrc）时，先列出内容并询问。
 # 可重复运行：数据目录已存在时只更新二进制，不拉取镜像，也不修改数据目录
 # （镜像设置由 cc-cluster update --images 更新）。
 set -eu
@@ -103,14 +105,25 @@ else
 fi
 
 say ""
-case ":$PATH:" in
-*":$BIN_DIR:"*) ;;
-*)
-	say "$BIN_DIR 不在 PATH 中，请将以下内容加入 shell 的启动文件："
-	say "  export PATH=\"$BIN_DIR:\$PATH\""
-	say ""
-	;;
-esac
+# 命令补全与 PATH 由 cc-cluster completion install 处理：需要修改 shell 的启动文件时先列出内容并询问。
+# curl … | sh 时标准输入是脚本本身，回答从终端读取；没有终端时不修改启动文件，只输出要加入的内容。
+path_hint() {
+	case ":$PATH:" in
+	*":$BIN_DIR:"*) ;;
+	*)
+		say "$BIN_DIR 不在 PATH 中，请将以下内容加入 shell 的启动文件："
+		say "  export PATH=\"$BIN_DIR:\$PATH\""
+		;;
+	esac
+}
+if [ "${CC_CLUSTER_NO_COMPLETION:-}" = 1 ]; then
+	path_hint
+elif (exec </dev/tty) 2>/dev/null; then
+	"$BIN_DIR/cc-cluster" completion install </dev/tty || path_hint
+else
+	"$BIN_DIR/cc-cluster" completion install </dev/null || path_hint
+fi
+say ""
 say "安装完成。后续步骤："
 say "  cc-cluster doctor      检查本机环境"
 say "  cc-cluster web         启动网页界面"
