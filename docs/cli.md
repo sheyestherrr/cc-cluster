@@ -1,6 +1,6 @@
 # 命令行
 
-网页界面的全部功能均可通过命令行完成；进入槽位只能在命令行中进行。各命令与子命令均可加 `-h` 查看全部参数。
+网页界面的全部功能均可通过命令行完成；进入槽位只能在命令行中进行。各命令与子命令均可加 `-h` 查看全部参数。按 Tab 可补全命令、参数与槽位等对象的名称，见[命令补全](#命令补全)。
 
 数据目录默认为 `~/.cc-cluster`，可用环境变量 `CC_CLUSTER_DATA` 或参数 `--data-dir 目录` 指定其他目录。
 
@@ -9,6 +9,8 @@
 - [日常使用](#日常使用)
 - [出口的两种来源](#出口的两种来源)
 - [命令速查](#命令速查)
+- [命令补全](#命令补全)
+- [备份与迁移](#备份与迁移)
 - [名称与备注](#名称与备注)
 
 ## 快速开始
@@ -207,6 +209,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
 | `update [--check] [--version 版本] [--images]` | 更新 `cc-cluster` 至最新或指定的版本 |
 | `export [--with-home] <文件>` / `import [--name 前缀] <文件>` | [备份与迁移](#备份与迁移)：导出为一个文件 / 恢复到新的数据目录 |
+| `completion install\|bash\|zsh\|fish` | [命令补全](#命令补全)：为当前 shell 启用 / 输出补全脚本 |
 
 `init` 的参数：`--gateway-image`、`--worker-image` 指定两个镜像（发布版默认为与自身版本相同的发布镜像，源码构建的版本默认为本机构建的 `cc-cluster-gateway:dev` 与 `cc-cluster-worker:dev`）；`--name` 为容器名前缀，默认为 `cc-<用户名>`，容器名为 `cc-<用户名>-w-<槽位>`、`cc-<用户名>-gw-<网关>`，同一台机器上的多个用户不会重名；同一用户使用多个数据目录时，请为每个目录指定不同的前缀。
 
@@ -246,6 +249,39 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 宿主目录可以是绝对路径、相对路径（按当前目录解析，仅限命令行）或以 `~/` 开头的路径（运行 cc-cluster 的用户的主目录；网页中填写与 `--mount=~/…` 这类不经 shell 展开的写法同样适用）。不支持 `~用户名`。
 
 挂载的限制：不能挂载主目录、数据目录、Docker socket，或包含它们的上级目录，也不能挂载数据目录内的任何目录；符号链接按其实际指向的位置判断。每次启动槽位时重新检查，不符合的挂载用 `slot unmount` 去掉后再启动。每个挂载在槽内的 `~` 下有同名的快捷方式；`~` 中已有同名文件时不创建。
+
+## 命令补全
+
+启用后，按 Tab 补全子命令、参数名，以及参数位置上的槽位、节点、网关、订阅等对象的名称；有多个候选时按两次 Tab 列出，并显示各项的说明或备注。补全只读取数据目录，不连接 Docker。
+
+安装脚本在最后为当前 shell 启用命令补全；也可随时手动执行：
+
+```sh
+cc-cluster completion install                # 为当前 shell 启用；shell 取自环境变量 SHELL
+cc-cluster completion install --shell zsh    # 指定 shell：bash、zsh 或 fish
+cc-cluster completion install --yes          # 不询问，直接修改启动文件
+```
+
+各 shell 的处理：
+
+- **bash**：补全脚本写入 `~/.local/share/bash-completion/completions/cc-cluster`（设置了 `BASH_COMPLETION_USER_DIR` 或 `XDG_DATA_HOME` 时随之改变），由 bash-completion 在首次补全时加载。bash 的补全需要 bash-completion，未安装时给出提醒；安装命令：Debian、Ubuntu 为 `sudo apt install bash-completion`，RHEL、Rocky、Fedora 为 `sudo dnf install bash-completion`，macOS 为 `brew install bash-completion@2`。
+- **zsh**：在 `~/.zshrc`（设置了 `ZDOTDIR` 时为 `$ZDOTDIR/.zshrc`）中加入两行：补全系统尚未初始化时执行 `compinit`，然后加载 `cc-cluster completion zsh` 的输出。
+- **fish**：补全脚本写入 `~/.config/fish/completions/cc-cluster.fish`。
+
+`cc-cluster` 所在的目录（默认为 `~/.local/bin`）不在 `PATH` 中时，同时在启动文件中将它加入 `PATH`：bash 为 `~/.bashrc`，zsh 为 `~/.zshrc`，fish 为 `~/.config/fish/conf.d/cc-cluster.fish`。
+
+修改启动文件前先列出要加入的内容并询问，直接按回车即写入；回答“否”或不在终端中运行时不修改，只输出这些内容，可自行加入。加入的内容位于以下两行之间，再次执行时整段替换，不会重复添加：
+
+```sh
+# >>> cc-cluster >>>
+…
+# <<< cc-cluster <<<
+```
+
+- 安装时不启用命令补全、也不修改启动文件：设置环境变量 `CC_CLUSTER_NO_COMPLETION=1`，此时 `cc-cluster` 所在的目录不在 `PATH` 中时只给出提示。
+- `cc-cluster update` 不修改启动文件；检测到当前 shell 未启用命令补全时，提示执行 `cc-cluster completion install`。
+- 停用：删除启动文件中的这一段，以及上面写入的补全脚本，然后新开终端。
+- 自行加载补全时，用 `cc-cluster completion bash`、`zsh` 或 `fish` 输出对应的补全脚本。
 
 ## 备份与迁移
 

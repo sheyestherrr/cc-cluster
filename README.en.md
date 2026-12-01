@@ -39,6 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/sheyestherrr/cc-cluster/master/scri
 
 The script downloads `cc-cluster` for your platform into `~/.local/bin` (verifying its checksum), pulls the gateway and worker images, and initialises the data directory `~/.cc-cluster`. It needs no root and changes no system settings. If the data directory already exists, it only updates the binary and leaves the data directory unchanged. You can [read the script](scripts/install.sh) first. Install and run it as a normal user who can run docker directly: slots run as the user who runs cc-cluster, so slots cannot be created when it runs as root.
 
+Finally, the script enables [tab completion](docs/cli.md#命令补全) (Chinese) for your current shell. Before changing a shell startup file (such as `~/.zshrc`, or to add `~/.local/bin` to `PATH`), it shows the lines to add and asks first. You can also enable it later with `cc-cluster completion install`.
+
 Then check that this machine can run it (no external addresses are contacted):
 
 ```sh
@@ -56,6 +58,7 @@ The script reads these environment variables:
 | `CC_CLUSTER_BIN_DIR` | Where to put the binary | `~/.local/bin` |
 | `CC_CLUSTER_DATA` | Data directory | `~/.cc-cluster` |
 | `CC_CLUSTER_NO_INIT` | Set to `1` to skip initialising the data directory | |
+| `CC_CLUSTER_NO_COMPLETION` | Set to `1` to skip tab completion and leave shell startup files unchanged | |
 
 Installing by hand is the same steps:
 
@@ -75,6 +78,8 @@ docker pull ghcr.io/sheyestherrr/cc-cluster-worker:$V
 cc-cluster init \
   --gateway-image ghcr.io/sheyestherrr/cc-cluster-gateway:$V \
   --worker-image ghcr.io/sheyestherrr/cc-cluster-worker:$V
+
+cc-cluster completion install    # enable tab completion (optional)
 ```
 
 </details>

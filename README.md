@@ -37,6 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/sheyestherrr/cc-cluster/master/scri
 
 脚本下载对应平台的 `cc-cluster` 到 `~/.local/bin`（验证校验和），拉取网关与 worker 两个镜像，并初始化数据目录 `~/.cc-cluster`。不需要 root，不修改系统设置；数据目录已存在时只更新二进制，不修改数据目录。可先[查看脚本内容](scripts/install.sh)。请以能直接运行 docker 的普通用户安装和运行：槽位以运行 cc-cluster 的用户的身份运行，以 root 运行时无法创建槽位。
 
+脚本最后为当前 shell 启用[命令补全](docs/cli.md#命令补全)；需要修改 shell 的启动文件（例如 `~/.zshrc`，或将 `~/.local/bin` 加入 `PATH`）时，先列出要加入的内容并询问。之后也可执行 `cc-cluster completion install` 启用。
+
 安装后检查本机的运行环境（不访问外部地址）：
 
 ```sh
@@ -54,6 +56,7 @@ cc-cluster doctor
 | `CC_CLUSTER_BIN_DIR` | 二进制的安装目录 | `~/.local/bin` |
 | `CC_CLUSTER_DATA` | 数据目录 | `~/.cc-cluster` |
 | `CC_CLUSTER_NO_INIT` | 设为 `1` 时不初始化数据目录 | |
+| `CC_CLUSTER_NO_COMPLETION` | 设为 `1` 时不启用命令补全，也不修改 shell 的启动文件 | |
 
 手动安装的步骤相同：
 
@@ -73,6 +76,8 @@ docker pull ghcr.io/sheyestherrr/cc-cluster-worker:$V
 cc-cluster init \
   --gateway-image ghcr.io/sheyestherrr/cc-cluster-gateway:$V \
   --worker-image ghcr.io/sheyestherrr/cc-cluster-worker:$V
+
+cc-cluster completion install    # 启用命令补全（可选）
 ```
 
 各版本的变更见 [CHANGELOG.md](CHANGELOG.md)。
