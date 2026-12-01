@@ -4,6 +4,34 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.8
+
+订阅列表改为表格、订阅可停用，操作结果统一以提示条显示，延迟改为在已建立的连接上计时，以及 root 用户与 `~/` 挂载目录的报错修复。
+
+- **订阅列表**：订阅页改为表格，显示来源的域名、自动刷新、可用 / 全部节点数、状态、上次检查与上次更新，可按名称、备注、域名搜索，按启用状态筛选。点击行进入订阅的节点列表；“编辑”在右侧打开面板，在其中修改备注、来源、自动刷新与启用，或立即刷新、删除。添加订阅时可设置自动刷新。
+- **停用订阅**：`cc-cluster sub disable <订阅>` 或网页列表中的“启用”开关。停用的订阅不自动刷新、不参加定期测试，节点不出现在节点池中；仍可手动刷新与测试，已从它添加的节点不受影响。`sub enable` 恢复。
+- **订阅的节点列表**：筛选、排序与测试合为一行；不可用的节点一律显示，排在最后；订阅附带的剩余流量、到期时间等信息改在页头以标签显示，不再列入表中。
+- **延迟的口径**：订阅节点的延迟改为在已建立的连接上再请求一次的耗时，约为经整条线路的一个往返，不再包含建立连接与 TLS 握手的时间。数值比之前小，不宜与之前的结果直接比较。
+- **提示条**：操作的成功、失败与警告统一显示在页面顶部居中的提示条中，自动消失，指针悬停时暂停；附带的命令输出默认收起。对话框的报错固定显示在按钮上方，正文较长时不再被滚出可见区域。
+- **挂载目录**：网页与 `slot add --mount`、`slot mount` 中可用 `~/` 表示运行 cc-cluster 的用户的主目录。
+- 修复：以 root 运行时，新建槽位的报错写明当前的 UID/GID 与处理办法（改用能直接运行 docker 的普通用户）；`cc-cluster doctor` 增加“运行用户”一项，`cc-cluster web` 启动时即给出提示。
+
+升级：执行 `cc-cluster update`。镜像的内容与 v0.0.7 相同，无需更新镜像。
+
+---
+
+Subscriptions are listed in a table and can be disabled, operation results appear as toasts, delays are measured on an established connection, and the errors for running as root and for `~/` mount paths are fixed.
+
+- **Subscription list**: the subscriptions page is now a table showing the source's domain, auto refresh, usable / total nodes, status, last check and last update; search by name, note or domain, and filter by enabled state. Click a row to open the subscription's nodes; 编辑 (edit) opens a panel on the right to change the note, source, auto refresh and enabled state, or to refresh now or delete. Auto refresh can be set when adding a subscription.
+- **Disable subscriptions**: `cc-cluster sub disable <subscription>` or the 启用 (enabled) switch in the list. A disabled subscription is not refreshed automatically or included in scheduled tests, and its nodes do not appear in the node pool; manual refreshes and tests still work, and nodes already added from it are unaffected. `sub enable` turns it back on.
+- **Subscription nodes**: filters, sorting and tests fit in one row; unusable nodes are always shown, sorted last; remaining traffic, expiry and similar information provided by the subscription is shown as tags in the page header instead of table rows.
+- **Delay**: a subscription node's delay is now the time of one more request on the already established connection, about one round trip through the whole chain, without connection setup and the TLS handshake. Values are lower than before and should not be compared directly with earlier results.
+- **Toasts**: success, failure and warning messages appear as toasts at the top center of the page, disappear on their own and pause while the pointer is over them; attached command output is collapsed by default. Dialog errors stay above the buttons and no longer scroll out of view in long dialogs.
+- **Mount paths**: `~/` stands for the home directory of the user running cc-cluster, in the web UI and in `slot add --mount` and `slot mount`.
+- Fixes: when run as root, the error on creating a slot states the current UID/GID and what to do (use a regular user that can run docker directly); `cc-cluster doctor` adds a 运行用户 (running user) check, and `cc-cluster web` points it out at startup.
+
+To upgrade: run `cc-cluster update`. The images are identical to v0.0.7, so there is no need to update them.
+
 ## v0.0.7
 
 节点池与定期测试、订阅节点的速度测试与出口预评估、更换槽位的出口、修改节点，以及对同机节点和 IPv6 出口的支持。
