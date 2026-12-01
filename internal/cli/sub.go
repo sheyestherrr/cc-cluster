@@ -17,17 +17,18 @@ import (
 // subCmd 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
 func (a *app) subCmd() *cobra.Command {
 	return group("sub", "订阅：远程订阅地址，或本地的订阅内容与分享链接",
-		a.subAddCmd(), a.subListCmd(), a.subNodesCmd(), a.noteCmd(engine.KindSub, "订阅"), a.subShowCmd(),
+		a.subAddCmd(), a.subListCmd(), a.subNodesCmd(), a.noteCmd(engine.KindSub, "订阅", objSub), a.subShowCmd(),
 		a.subSetCmd(), a.subEnableCmd(true), a.subEnableCmd(false), a.subTestCmd(), a.subAutoTestCmd(),
 		a.subReportCmd(), a.subRefreshCmd(), a.subRmCmd())
 }
 
 func (a *app) subEnableCmd(enabled bool) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "enable <订阅>",
-		Short: "启用订阅",
-		Long:  "启用订阅：恢复自动刷新与定期测试，节点重新出现在节点池中。",
-		Args:  exactArgs(1),
+		Use:               "enable <订阅>",
+		Short:             "启用订阅",
+		Long:              "启用订阅：恢复自动刷新与定期测试，节点重新出现在节点池中。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 	}
 	if !enabled {
 		cmd.Use = "disable <订阅>"
@@ -55,10 +56,11 @@ func (a *app) subEnableCmd(enabled bool) *cobra.Command {
 
 func (a *app) subShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <订阅>",
-		Short: "输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）",
-		Long:  "输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）。可重定向到文件，修改后用 sub set --url-file 或 --file 写回。",
-		Args:  exactArgs(1),
+		Use:               "show <订阅>",
+		Short:             "输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）",
+		Long:              "输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）。可重定向到文件，修改后用 sub set --url-file 或 --file 写回。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, st, err := a.open(cmd.Context(), false)
 			if err != nil {
@@ -116,9 +118,10 @@ func (a *app) subListCmd() *cobra.Command {
 
 func (a *app) subNodesCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "nodes <订阅>",
-		Short: "列出订阅中的节点（按综合推荐排序）",
-		Args:  exactArgs(1),
+		Use:               "nodes <订阅>",
+		Short:             "列出订阅中的节点（按综合推荐排序）",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 	}
 	landingID := cmd.Flags().String("landing", "", "显示经该落地测得的整条链路的结果（默认显示节点自身的结果）")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -163,9 +166,10 @@ func (a *app) subNodesCmd() *cobra.Command {
 
 func (a *app) subTestCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "test <订阅>",
-		Short: "测试订阅中节点的延迟，可同时测试速度",
-		Args:  exactArgs(1),
+		Use:               "test <订阅>",
+		Short:             "测试订阅中节点的延迟，可同时测试速度",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 	}
 	var opt engine.SpeedOptions
 	var names multi
@@ -253,9 +257,10 @@ func (a *app) subTestCmd() *cobra.Command {
 
 func (a *app) subReportCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "report <订阅>",
-		Short: "出口预评估：经订阅中的节点探测出口 IP 与时区，并查询第三方评估",
-		Args:  exactArgs(1),
+		Use:               "report <订阅>",
+		Short:             "出口预评估：经订阅中的节点探测出口 IP 与时区，并查询第三方评估",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 	}
 	name := cmd.Flags().String("name", "", "订阅中的节点名称")
 	var opt engine.ExitOptions
@@ -301,9 +306,10 @@ func (a *app) subReportCmd() *cobra.Command {
 
 func (a *app) subRefreshCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "refresh <订阅>",
-		Short: "刷新订阅",
-		Args:  exactArgs(1),
+		Use:               "refresh <订阅>",
+		Short:             "刷新订阅",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, id := cmd.Context(), args[0]
 			eng, _, err := a.open(ctx, false)
@@ -322,9 +328,10 @@ func (a *app) subRefreshCmd() *cobra.Command {
 
 func (a *app) subSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "set <订阅>",
-		Short: "修改订阅的来源或自动刷新的间隔",
-		Args:  exactArgs(1),
+		Use:               "set <订阅>",
+		Short:             "修改订阅的来源或自动刷新的间隔",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 	}
 	fs := cmd.Flags()
 	urlFile := fs.String("url-file", "", urlFileHelp)
@@ -373,9 +380,10 @@ func (a *app) subSetCmd() *cobra.Command {
 
 func (a *app) subAutoTestCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "auto-test [间隔|off]",
-		Short: "定期测试订阅节点的间隔，例如 1h、6h；off 表示关闭；不带参数时显示当前设置",
-		Args:  posArgs(0, 1),
+		Use:               "auto-test [间隔|off]",
+		Short:             "定期测试订阅节点的间隔，例如 1h、6h；off 表示关闭；不带参数时显示当前设置",
+		Args:              posArgs(0, 1),
+		ValidArgsFunction: words(cobra.CompletionWithDesc("off", "关闭定期测试")),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			eng, _, err := a.open(cmd.Context(), false)
 			if err != nil {
@@ -412,9 +420,10 @@ func (a *app) subAutoTestCmd() *cobra.Command {
 
 func (a *app) subRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rm <订阅>",
-		Short: "删除订阅",
-		Args:  exactArgs(1),
+		Use:               "rm <订阅>",
+		Short:             "删除订阅",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSub),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			eng, _, err := a.open(cmd.Context(), false)
 			if err != nil {

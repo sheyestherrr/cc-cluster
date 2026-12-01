@@ -14,9 +14,10 @@ import (
 // 只能看到连接这一层：目标域名与端口、流量、时长，看不到 HTTPS 的路径和内容。
 func (a *app) trafficCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "traffic [槽位]",
-		Short: "各槽位的流量；指定槽位时列出其当前连接与访问过的目标",
-		Args:  posArgs(0, 1),
+		Use:               "traffic [槽位]",
+		Short:             "各槽位的流量；指定槽位时列出其当前连接与访问过的目标",
+		Args:              posArgs(0, 1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 	}
 	hours := cmd.Flags().Int("hours", 24, "统计最近多少小时的历史（最多 720）")
 	top := cmd.Flags().Int("top", 15, "指定槽位时，列出流量最多的目标个数")

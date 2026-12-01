@@ -64,9 +64,10 @@ const enterDetail = `槽位省略时：只有一个槽位就用它，否则列�
 // 要在槽内执行的命令写在 -- 之后。
 func (a *app) enterCmd(name string) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   name + " [槽位] [目录] [-- 命令 …]",
-		Short: "进入槽位的 shell；目录默认为当前目录，不在挂载范围内时提示挂载",
-		Args:  posArgs(0, -1),
+		Use:               name + " [槽位] [目录] [-- 命令 …]",
+		Short:             "进入槽位的 shell；目录默认为当前目录，不在挂载范围内时提示挂载",
+		Args:              posArgs(0, -1),
+		ValidArgsFunction: a.completeEnter,
 	}
 	if name == "claude" {
 		cmd.Use = name + " [槽位] [目录] [-- claude 的参数 …]"

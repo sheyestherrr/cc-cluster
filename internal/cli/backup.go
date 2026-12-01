@@ -46,9 +46,10 @@ func someOf(items []string) string {
 // exportCmd 把数据目录导出为一个文件，用于备份或迁移到别的目录、别的机器。
 func (a *app) exportCmd() *cobra.Command {
 	cmd := noTimeout(&cobra.Command{
-		Use:   "export <文件>",
-		Short: "将设置、节点、订阅、网关、通知渠道、槽位与身份导出为一个文件，用于备份或迁移",
-		Args:  exactArgs(1),
+		Use:               "export <文件>",
+		Short:             "将设置、节点、订阅、网关、通知渠道、槽位与身份导出为一个文件，用于备份或迁移",
+		Args:              exactArgs(1),
+		ValidArgsFunction: completeFiles,
 	})
 	withHome := cmd.Flags().Bool("with-home", false, "同时导出各槽位的 HOME（含登录状态，文件可能很大）")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -170,9 +171,10 @@ func (a *app) runningSlots(ctx context.Context, st *store.Store, slots []model.S
 // importCmd 把导出文件恢复到一个新的数据目录。
 func (a *app) importCmd() *cobra.Command {
 	cmd := noTimeout(&cobra.Command{
-		Use:   "import <文件>",
-		Short: "将导出文件恢复到新的数据目录（用 --data-dir 指定，须不存在或为空）",
-		Args:  exactArgs(1),
+		Use:               "import <文件>",
+		Short:             "将导出文件恢复到新的数据目录（用 --data-dir 指定，须不存在或为空）",
+		Args:              exactArgs(1),
+		ValidArgsFunction: completeFiles,
 	})
 	name := cmd.Flags().String("name", "", "更换容器名前缀；原数据目录仍在同一台机器上使用时需要")
 	cmd.RunE = func(_ *cobra.Command, args []string) error {

@@ -164,9 +164,10 @@ func (a *app) notifyListCmd() *cobra.Command {
 
 func (a *app) notifyTestCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "test <名称>",
-		Short: "向通知渠道发送测试消息",
-		Args:  exactArgs(1),
+		Use:               "test <名称>",
+		Short:             "向通知渠道发送测试消息",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objNotify),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, id := cmd.Context(), args[0]
 			eng, _, err := a.open(ctx, false)
@@ -184,9 +185,10 @@ func (a *app) notifyTestCmd() *cobra.Command {
 
 func (a *app) notifyRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rm <名称>",
-		Short: "删除通知渠道",
-		Args:  exactArgs(1),
+		Use:               "rm <名称>",
+		Short:             "删除通知渠道",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objNotify),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			eng, _, err := a.open(cmd.Context(), false)

@@ -24,12 +24,13 @@ import (
 const noteHelp = "备注：用于显示的名称或说明，可使用中文、下划线与空格（ID 用于容器名和文件名，字符受限）"
 
 // noteCmd 是各对象的 note 子命令：<对象> note <ID> [备注…]；不给备注就清掉。
-func (a *app) noteCmd(kind, what string) *cobra.Command {
+func (a *app) noteCmd(kind, what string, obj object) *cobra.Command {
 	return &cobra.Command{
-		Use:   "note <" + what + "> [备注]",
-		Short: "设置" + what + "的备注；省略备注则清除",
-		Long:  "设置" + what + "的备注（可使用中文、下划线与空格，仅用于显示）；省略备注则清除。",
-		Args:  posArgs(1, -1),
+		Use:               "note <" + what + "> [备注]",
+		Short:             "设置" + what + "的备注；省略备注则清除",
+		Long:              "设置" + what + "的备注（可使用中文、下划线与空格，仅用于显示）；省略备注则清除。",
+		Args:              posArgs(1, -1),
+		ValidArgsFunction: a.completeArgs(obj),
 		RunE: func(_ *cobra.Command, args []string) error {
 			id := args[0]
 			note := strings.TrimSpace(strings.Join(args[1:], " "))
@@ -54,15 +55,16 @@ func (a *app) noteCmd(kind, what string) *cobra.Command {
 
 func (a *app) nodeCmd() *cobra.Command {
 	return group("node", "代理节点（中转 / 落地），可取自订阅",
-		a.nodeAddCmd(), a.nodeListCmd(), a.noteCmd(engine.KindNode, "节点"), a.nodeSetCmd(),
+		a.nodeAddCmd(), a.nodeListCmd(), a.noteCmd(engine.KindNode, "节点", objNode), a.nodeSetCmd(),
 		a.nodeReportCmd(), a.nodeResolveCmd(), a.nodeTestCmd(), a.nodeRmCmd())
 }
 
 func (a *app) nodeRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rm <节点>",
-		Short: "删除节点",
-		Args:  exactArgs(1),
+		Use:               "rm <节点>",
+		Short:             "删除节点",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objNode),
 		RunE: func(_ *cobra.Command, args []string) error {
 			eng, _, err := a.open(context.Background(), false)
 			if err != nil {
@@ -75,9 +77,10 @@ func (a *app) nodeRmCmd() *cobra.Command {
 
 func (a *app) nodeResolveCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "resolve <节点>",
-		Short: "重新解析节点的首跳地址",
-		Args:  exactArgs(1),
+		Use:               "resolve <节点>",
+		Short:             "重新解析节点的首跳地址",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objNode),
 		RunE: func(_ *cobra.Command, args []string) error {
 			id := args[0]
 			eng, _, err := a.open(context.Background(), false)
@@ -96,10 +99,11 @@ func (a *app) nodeResolveCmd() *cobra.Command {
 
 func (a *app) nodeReportCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "report <落地>",
-		Short: "重新查询落地出口 IP 的第三方评估",
-		Long:  "重新查询出口 IP 的评估：使用该落地的网关在运行时经其链路查询，否则由本机经一次性容器查询。",
-		Args:  exactArgs(1),
+		Use:               "report <落地>",
+		Short:             "重新查询落地出口 IP 的第三方评估",
+		Long:              "重新查询出口 IP 的评估：使用该落地的网关在运行时经其链路查询，否则由本机经一次性容器查询。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objLanding),
 		RunE: func(_ *cobra.Command, args []string) error {
 			id := args[0]
 			eng, _, err := a.open(context.Background(), true)
@@ -298,10 +302,11 @@ func readFragment(file string) (map[string]any, error) {
 // 其余部分保持不变；例如落地换口令只需 --password-file。
 func (a *app) nodeSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "set <节点>",
-		Short: "修改节点",
-		Long:  "修改已有的节点。连接可以整体替换（--sub 与 --name，或 --file），也可以只修改手动填写的几项（--server 等），其余保持不变。",
-		Args:  exactArgs(1),
+		Use:               "set <节点>",
+		Short:             "修改节点",
+		Long:              "修改已有的节点。连接可以整体替换（--sub 与 --name，或 --file），也可以只修改手动填写的几项（--server 等），其余保持不变。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objNode),
 	}
 	fs := cmd.Flags()
 	sub := fs.String("sub", "", "改为该订阅中的节点（与 --name 配合）")
@@ -544,7 +549,7 @@ func (a *app) nodeListCmd() *cobra.Command {
 
 func (a *app) gatewayCmd() *cobra.Command {
 	return group("gateway", "网关容器",
-		a.gatewayAddCmd(), a.gatewayListCmd(), a.noteCmd(engine.KindGateway, "网关"), a.gatewaySetTransitCmd(),
+		a.gatewayAddCmd(), a.gatewayListCmd(), a.noteCmd(engine.KindGateway, "网关", objGateway), a.gatewaySetTransitCmd(),
 		a.gatewayUpCmd(), a.gatewayDownCmd(), a.gatewayRmCmd())
 }
 
@@ -554,6 +559,12 @@ func (a *app) gatewaySetTransitCmd() *cobra.Command {
 		Short: "更换网关的中转，可同时设置备用中转",
 		Long:  "更换网关的中转。其后列出的为备用中转，按顺序使用：主用不可用时自动切换，出口不变。",
 		Args:  posArgs(2, -1),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if len(args) == 0 {
+				return a.objectNames(cmd, objGateway), cobra.ShellCompDirectiveNoFileComp
+			}
+			return a.objectNames(cmd, objTransit), cobra.ShellCompDirectiveNoFileComp
+		},
 	}
 	var topt engine.TransitOptions
 	cmd.Flags().BoolVar(&topt.SkipChainCheck, "skip-check", false, "跳过中转到各槽位落地的连通性验证（默认验证，任一无法连通则不更换）")
@@ -604,9 +615,10 @@ func (a *app) gatewayListCmd() *cobra.Command {
 
 func (a *app) gatewayUpCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "up <网关>",
-		Short: "启动网关并应用配置",
-		Args:  exactArgs(1),
+		Use:               "up <网关>",
+		Short:             "启动网关并应用配置",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objGateway),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, id := cmd.Context(), args[0]
 			eng, _, err := a.open(ctx, true)
@@ -624,9 +636,10 @@ func (a *app) gatewayUpCmd() *cobra.Command {
 
 func (a *app) gatewayDownCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "down <网关>",
-		Short: "停止网关",
-		Args:  exactArgs(1),
+		Use:               "down <网关>",
+		Short:             "停止网关",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objGateway),
 	}
 	force := cmd.Flags().Bool("force", false, "即使仍有运行中的槽位也停止（这些槽位将断网）")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -642,9 +655,10 @@ func (a *app) gatewayDownCmd() *cobra.Command {
 
 func (a *app) gatewayRmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rm <网关>",
-		Short: "删除网关",
-		Args:  exactArgs(1),
+		Use:               "rm <网关>",
+		Short:             "删除网关",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objGateway),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			eng, _, err := a.open(ctx, true)
@@ -717,7 +731,7 @@ func (a *app) printGateways(ctx context.Context, eng *engine.Engine) error {
 
 func (a *app) slotCmd() *cobra.Command {
 	return group("slot", "工作槽位",
-		a.slotAddCmd(), a.slotListCmd(), a.noteCmd(engine.KindSlot, "槽位"), a.slotSetCmd(), a.slotUpCmd(),
+		a.slotAddCmd(), a.slotListCmd(), a.noteCmd(engine.KindSlot, "槽位", objSlot), a.slotSetCmd(), a.slotUpCmd(),
 		a.slotStopCmd(), a.slotHoldCmd(), a.slotReleaseCmd(), a.slotRmCmd(), a.slotExecCmd(), a.enterCmd("enter"),
 		a.slotMountsCmd(), a.slotMountCmd(), a.slotUnmountCmd())
 }
@@ -741,10 +755,11 @@ func (a *app) slotListCmd() *cobra.Command {
 
 func (a *app) slotUpCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "up <槽位>",
-		Short: "启动槽位",
-		Long:  "启动槽位：应用网关配置，检查链路，探测出口，启动 worker 并接线，然后在 worker 侧复测出口。",
-		Args:  exactArgs(1),
+		Use:               "up <槽位>",
+		Short:             "启动槽位",
+		Long:              "启动槽位：应用网关配置，检查链路，探测出口，启动 worker 并接线，然后在 worker 侧复测出口。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 	}
 	recreate := cmd.Flags().Bool("recreate", false, "worker 容器与当前配置不一致时删除并重建（容器内的进程将结束）")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -765,9 +780,10 @@ func (a *app) slotUpCmd() *cobra.Command {
 
 func (a *app) slotStopCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "stop <槽位>",
-		Short: "停止槽位",
-		Args:  exactArgs(1),
+		Use:               "stop <槽位>",
+		Short:             "停止槽位",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			eng, _, err := a.open(ctx, true)
@@ -781,9 +797,10 @@ func (a *app) slotStopCmd() *cobra.Command {
 
 func (a *app) slotHoldCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "hold <槽位>",
-		Short: "为槽位手动断网",
-		Args:  exactArgs(1),
+		Use:               "hold <槽位>",
+		Short:             "为槽位手动断网",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 	}
 	reason := cmd.Flags().String("reason", "", "断网原因，记入状态")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -803,9 +820,10 @@ func (a *app) slotHoldCmd() *cobra.Command {
 
 func (a *app) slotReleaseCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "release <槽位>",
-		Short: "解除槽位的手动断网",
-		Args:  exactArgs(1),
+		Use:               "release <槽位>",
+		Short:             "解除槽位的手动断网",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := args[0]
 			eng, _, err := a.open(cmd.Context(), false)
@@ -823,10 +841,11 @@ func (a *app) slotReleaseCmd() *cobra.Command {
 
 func (a *app) slotRmCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "rm <槽位>",
-		Short: "删除槽位",
-		Long:  "删除槽位。默认保留该槽位的 HOME 与身份，以相同名称重新创建时沿用；加 --purge 一并删除。",
-		Args:  exactArgs(1),
+		Use:               "rm <槽位>",
+		Short:             "删除槽位",
+		Long:              "删除槽位。默认保留该槽位的 HOME 与身份，以相同名称重新创建时沿用；加 --purge 一并删除。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 	}
 	purge := cmd.Flags().Bool("purge", false, "同时删除该槽位的 HOME 与身份（不可恢复）")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -843,10 +862,11 @@ func (a *app) slotRmCmd() *cobra.Command {
 // slotSetCmd 修改已有槽位的配置。
 func (a *app) slotSetCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "set <槽位>",
-		Short: "修改槽位的配置",
-		Long:  "修改已有槽位的配置，HOME、身份与名称不变。只修改指定的项，执行 slot up 后生效。",
-		Args:  exactArgs(1),
+		Use:               "set <槽位>",
+		Short:             "修改槽位的配置",
+		Long:              "修改已有槽位的配置，HOME、身份与名称不变。只修改指定的项，执行 slot up 后生效。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 	}
 	fs := cmd.Flags()
 	landing := fs.String("landing", "", "改用该落地节点作为出口；槽位随即撤线，重新启动后出口 IP 改变")
@@ -860,6 +880,7 @@ func (a *app) slotSetCmd() *cobra.Command {
 	pids := fs.Int64("pids", model.DefaultPidsLimit, "进程数上限")
 	fakeDMI := fs.Bool("fake-dmi", false, "以该槽位身份中的机型信息覆盖 DMI；--fake-dmi=false 关闭")
 	fakeProc := fs.Bool("fake-proc", false, "使 /proc/cpuinfo 与 /proc/meminfo 按限额显示；--fake-proc=false 关闭")
+	valueKind(fs, "sub", "subref")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx, id := cmd.Context(), args[0]
 		var ed engine.SlotEdit
@@ -925,6 +946,15 @@ func (a *app) slotMountCmd() *cobra.Command {
 		Use:   "mount <槽位> <宿主目录>",
 		Short: "为槽位添加挂载的目录（槽内路径相同）",
 		Args:  exactArgs(2),
+		ValidArgsFunction: func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			switch len(args) {
+			case 0:
+				return a.objectNames(cmd, objSlot), cobra.ShellCompDirectiveNoFileComp
+			case 1:
+				return nil, cobra.ShellCompDirectiveFilterDirs
+			}
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		},
 		RunE: func(_ *cobra.Command, args []string) error {
 			id := args[0]
 			dir, err := engine.ExpandHome(args[1])
@@ -950,9 +980,10 @@ func (a *app) slotMountCmd() *cobra.Command {
 // slotMountsCmd 列出槽位的挂载。
 func (a *app) slotMountsCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "mounts <槽位>",
-		Short: "列出槽位挂载的目录",
-		Args:  exactArgs(1),
+		Use:               "mounts <槽位>",
+		Short:             "列出槽位挂载的目录",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 		RunE: func(_ *cobra.Command, args []string) error {
 			_, st, err := a.open(context.Background(), false)
 			if err != nil {
@@ -975,9 +1006,10 @@ func (a *app) slotMountsCmd() *cobra.Command {
 // slotUnmountCmd 从槽位的挂载里去掉一项。
 func (a *app) slotUnmountCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "unmount <槽位> <worker 内路径>",
-		Short: "移除槽位挂载的目录",
-		Args:  exactArgs(2),
+		Use:               "unmount <槽位> <worker 内路径>",
+		Short:             "移除槽位挂载的目录",
+		Args:              exactArgs(2),
+		ValidArgsFunction: a.completeMountTargets,
 		RunE: func(_ *cobra.Command, args []string) error {
 			id, target := args[0], args[1]
 			eng, _, err := a.open(context.Background(), false)
@@ -1024,6 +1056,8 @@ func (a *app) slotAddCmd() *cobra.Command {
 	fs.BoolVar(&s.TmuxBridge, "tmux-bridge", false, "开启宿主 tmux 桥接：槽内的 Claude 可经 tmux-mcp 操作宿主上该槽位专用的 tmux（宿主上的命令不受该槽位的网络限制）")
 	fs.StringVar(&s.TmuxTools, "tmux-tools", "", "桥接开放的工具范围，格式为 deny:项,项 或 allow:项,项；默认为 "+model.DefaultTmuxTools)
 	fs.StringVar(&s.Note, "note", "", noteHelp)
+	valueKind(fs, "sub", "subref")
+	_ = fs.MarkHidden("direct") // 旧写法仍可使用，帮助与补全中不再列出
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		s.ID, s.Note = args[0], strings.TrimSpace(s.Note)
 		if *subExit != "" && *direct != "" {
@@ -1156,8 +1190,9 @@ func (a *app) printSlots(ctx context.Context, eng *engine.Engine) error {
 // 因此命令自己的选项（如 ls -la）不必写在 -- 之后。
 func (a *app) slotExecCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "exec <槽位> -- <命令> [参数…]",
-		Short: "在槽位中执行命令",
+		Use:               "exec <槽位> -- <命令> [参数…]",
+		Short:             "在槽位中执行命令",
+		ValidArgsFunction: a.completeArgs(objSlot),
 		Args: func(cmd *cobra.Command, args []string) error {
 			switch {
 			case len(args) == 0:

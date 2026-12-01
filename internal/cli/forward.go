@@ -41,9 +41,10 @@ func parseForwardPorts(s string) (inside, host int, err error) {
 // forwardCmd 把宿主回环地址上的端口转发到槽内的回环端口，直到收到中断信号。
 func (a *app) forwardCmd() *cobra.Command {
 	return noTimeout(&cobra.Command{
-		Use:   "forward <槽位> <槽内端口>[:<宿主端口>]",
-		Short: "将宿主 127.0.0.1 上的端口转发到槽内的 127.0.0.1（用于访问槽内的开发服务器或登录回调）",
-		Args:  exactArgs(2),
+		Use:               "forward <槽位> <槽内端口>[:<宿主端口>]",
+		Short:             "将宿主 127.0.0.1 上的端口转发到槽内的 127.0.0.1（用于访问槽内的开发服务器或登录回调）",
+		Args:              exactArgs(2),
+		ValidArgsFunction: a.completeArgs(objSlot),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, id := cmd.Context(), args[0]
 			inside, host, err := parseForwardPorts(args[1])

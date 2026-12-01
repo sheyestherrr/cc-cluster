@@ -110,6 +110,9 @@ func (a *app) updateCmd() *cobra.Command {
 				return fmt.Errorf("更新失败，未做任何更改：%w", err)
 			}
 			fmt.Fprintf(a.out, "已更新至 %s（%s）。\n槽位、节点、订阅与设置未改动，运行中的容器不受影响。\n", target, exe)
+			if !completionInstalled(cmd.Root()) {
+				fmt.Fprintln(a.out, "命令补全未启用；可执行 cc-cluster completion install 启用。")
+			}
 		} else if *want != "" {
 			fmt.Fprintf(a.out, "当前版本已是 %s，无需更新。\n", Version)
 		}

@@ -35,6 +35,8 @@ type app struct {
 	// in 是交互输入；interactive 表示标准输入和标准输出都接在终端上，可以提问。
 	in          *bufio.Reader
 	interactive bool
+	// args 是这次执行的原始命令行（不含程序名），补全时用来判断已输入的内容。
+	args []string
 }
 
 // cmdExit 是槽内命令的非零退出码。它的输出已经转交，Run 原样以它作为进程退出码，不另外输出。
@@ -202,9 +204,10 @@ func (a *app) initCmd() *cobra.Command {
 // exitReportCmd 查看或更改“启动槽位时顺带查询出口评估”这个设置。
 func (a *app) exitReportCmd() *cobra.Command {
 	return noTimeout(&cobra.Command{
-		Use:   "exit-report [on|off]",
-		Short: "启动槽位时是否查询第三方对出口 IP 的评估；不带参数时显示当前设置",
-		Args:  posArgs(0, 1),
+		Use:               "exit-report [on|off]",
+		Short:             "启动槽位时是否查询第三方对出口 IP 的评估；不带参数时显示当前设置",
+		Args:              posArgs(0, 1),
+		ValidArgsFunction: words(cobra.CompletionWithDesc("on", "开启"), cobra.CompletionWithDesc("off", "关闭")),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v := ""
 			if len(args) > 0 {
@@ -282,9 +285,10 @@ func (a *app) statusCmd() *cobra.Command {
 
 func (a *app) renderCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "render <网关>",
-		Short: "预览网关的核心配置（默认隐藏凭据）",
-		Args:  exactArgs(1),
+		Use:               "render <网关>",
+		Short:             "预览网关的核心配置（默认隐藏凭据）",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objGateway),
 	}
 	show := cmd.Flags().Bool("show-secrets", false, "原样输出，包含节点凭据")
 	cmd.RunE = func(_ *cobra.Command, args []string) error {

@@ -12,8 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-
-	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
 
 func init() {
@@ -44,7 +42,7 @@ const rootLong = `cc-cluster：为 Claude Code 管理相互独立的工作槽位
 
 // Run 执行命令行并返回进程退出码。
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	a := &app{out: stdout, errw: stderr, in: newReader(stdin)}
+	a := &app{out: stdout, errw: stderr, in: newReader(stdin), args: args}
 	if fi, ok := stdin.(*os.File); ok {
 		if fo, ok := stdout.(*os.File); ok {
 			a.interactive = isTerminal(fi) && isTerminal(fo)
@@ -54,6 +52,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer stop()
 	root := a.newRoot()
 	root.SetArgs(args)
+	if isCompletion(args) {
+		a.registerFlagValues(root)
+	}
 	if c, _, err := root.Find(args); err == nil && timed(c) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, opTimeout)
@@ -86,9 +87,7 @@ func (a *app) newRoot() *cobra.Command {
 			case cmd.Flags().Changed("data-dir"):
 				a.dataDir = dataDir
 			case a.dataDir == "":
-				if a.dataDir = os.Getenv(EnvDataDir); a.dataDir == "" {
-					a.dataDir = store.DefaultDir()
-				}
+				a.dataDir = defaultDataDir()
 			}
 			return nil
 		},
@@ -113,7 +112,7 @@ func (a *app) newRoot() *cobra.Command {
 	}
 	for _, c := range []*cobra.Command{
 		a.initCmd(), a.doctorCmd(), a.subCmd(), a.nodeCmd(), a.gatewayCmd(), a.slotCmd(), a.renderCmd(),
-		a.notifyCmd(), a.exitReportCmd(), a.imagesCmd(), a.updateCmd(), a.exportCmd(), a.importCmd(), a.versionCmd(),
+		a.notifyCmd(), a.exitReportCmd(), a.imagesCmd(), a.updateCmd(), a.completionCmd(), a.exportCmd(), a.importCmd(), a.versionCmd(),
 	} {
 		c.GroupID = groupConfig
 		root.AddCommand(c)
@@ -126,12 +125,16 @@ func (a *app) newRoot() *cobra.Command {
 	return root
 }
 
-// prepareFlags 为每个命令加上中文说明的 -h/--help，并让参数按定义的顺序列出。
+// prepareFlags 为每个命令加上中文说明的 -h/--help，让参数按定义的顺序列出；
+// 没有指定位置参数补全的命令不补全位置参数，也不列出文件。
 func prepareFlags(c *cobra.Command) {
 	c.Flags().SortFlags = false
 	c.PersistentFlags().SortFlags = false
 	if c.Flags().Lookup("help") == nil {
 		c.Flags().BoolP("help", "h", false, "显示帮助")
+	}
+	if c.ValidArgsFunction == nil && !c.HasSubCommands() {
+		c.ValidArgsFunction = cobra.NoFileCompletions
 	}
 	for _, sub := range c.Commands() {
 		prepareFlags(sub)
@@ -181,9 +184,10 @@ func isGroup(c *cobra.Command) bool {
 
 func helpCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:    "help [命令]",
-		Short:  "显示命令的说明",
-		Hidden: true,
+		Use:               "help [命令]",
+		Short:             "显示命令的说明",
+		Hidden:            true,
+		ValidArgsFunction: completeSubcommands,
 		RunE: func(c *cobra.Command, args []string) error {
 			cmd, rest, err := c.Root().Find(args)
 			if err != nil || len(rest) > 0 {

@@ -25,7 +25,8 @@ func (a *app) tmuxCmd() *cobra.Command {
 开启桥接后，槽内的 Claude 可经 tmux-mcp 操作宿主上专用的 tmux：其中的命令在宿主上执行，
 使用当前用户的权限与宿主网络，不受该槽位的网络限制，手动断网（hold）对其无效。默认关闭，按槽位开启。
 工具范围仅限制 tmux-mcp 提供的工具；槽内的程序仍可直接用 tmux 命令连接该 socket。`,
-		Args: exactArgs(1),
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objSlot),
 	}
 	fs := cmd.Flags()
 	on := fs.Bool("on", false, "开启该槽位的宿主 tmux 桥接（下次 slot up --recreate 时生效）")
@@ -35,6 +36,7 @@ func (a *app) tmuxCmd() *cobra.Command {
 	tools := fs.String("tools", "", "与 --on 配合：对 Claude 开放的工具范围，格式为 deny:项,项 或 allow:项,项；默认为 "+model.DefaultTmuxTools)
 	shell := fs.String("shell", "", "与 --on 配合：宿主 pane 中的 shell 类型 bash|zsh|fish；默认取自当前的 SHELL")
 	yes := fs.Bool("yes", false, "与 --kill 配合：不询问")
+	valueKind(fs, "shell", "shell-type")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx, id := cmd.Context(), args[0]
 		n := 0
