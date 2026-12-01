@@ -99,7 +99,7 @@ func (a *app) home(ctx context.Context) error {
 	if len(sts) == 0 {
 		fmt.Fprintln(a.out, "暂无槽位。槽位、节点与订阅在网页界面中管理：")
 		fmt.Fprintln(a.out)
-		return a.cmdWeb(ctx, nil)
+		return a.runCmd(ctx, "web")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -152,7 +152,7 @@ func (a *app) home(ctx context.Context) error {
 		case "q":
 			return nil
 		case "w":
-			return a.cmdWeb(ctx, nil)
+			return a.runCmd(ctx, "web")
 		}
 		if i, ok := pickIndex(ans, names); ok {
 			slot = names[i]

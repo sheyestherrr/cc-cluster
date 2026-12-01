@@ -39,6 +39,8 @@ dist: web
 	rm -rf $(DIST_DIR)
 	$(GO) mod download
 	set -e; yaml="$$($(GO) list -m -f '{{.Dir}}' gopkg.in/yaml.v3)"; \
+	cobra="$$($(GO) list -m -f '{{.Dir}}' github.com/spf13/cobra)"; \
+	pflag="$$($(GO) list -m -f '{{.Dir}}' github.com/spf13/pflag)"; \
 	for p in $(DIST_PLATFORMS); do \
 		os=$${p%/*}; arch=$${p#*/}; name=cc-cluster_$(DIST_TAG)_$${os}_$${arch}; \
 		mkdir -p $(DIST_DIR)/$$name/licenses; \
@@ -47,6 +49,8 @@ dist: web
 		cp web/NOTICE.md $(DIST_DIR)/$$name/licenses/web-NOTICE.md; \
 		cp "$$yaml/LICENSE" $(DIST_DIR)/$$name/licenses/yaml.v3-LICENSE; \
 		cp "$$yaml/NOTICE" $(DIST_DIR)/$$name/licenses/yaml.v3-NOTICE; \
+		cp "$$cobra/LICENSE.txt" $(DIST_DIR)/$$name/licenses/cobra-LICENSE; \
+		cp "$$pflag/LICENSE" $(DIST_DIR)/$$name/licenses/pflag-LICENSE; \
 		tar -C $(DIST_DIR) -czf $(DIST_DIR)/$$name.tar.gz $$name; \
 		rm -rf $(DIST_DIR)/$$name; \
 	done

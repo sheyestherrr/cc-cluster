@@ -5,43 +5,45 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
-// cmdUp 恢复现场：重新启动宿主或 Docker 重启之前已就绪的槽位。
-func (a *app) cmdUp(ctx context.Context, args []string) error {
-	fs := a.newFlags("up", "up    重新启动此前已就绪、现未接线的槽位（宿主或 Docker 重启后使用）")
-	if err := parse(fs, args); err != nil {
-		return err
+// upCmd 恢复现场：重新启动宿主或 Docker 重启之前已就绪的槽位。
+func (a *app) upCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "up",
+		Short: "重新启动此前已就绪、现未接线的槽位（宿主或 Docker 重启后使用）",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			eng, _, err := a.open(ctx, true)
+			if err != nil {
+				return err
+			}
+			res, err := eng.RestoreSlots(ctx)
+			if err != nil {
+				return err
+			}
+			if len(res) == 0 {
+				fmt.Fprintln(a.out, "没有需要恢复的槽位。手动停止或手动断网的槽位不在恢复范围内。")
+				return nil
+			}
+			failed := 0
+			for _, r := range res {
+				if r.Err != nil {
+					failed++
+					fmt.Fprintf(a.out, "槽位 %s 恢复失败：%v\n", r.Slot, r.Err)
+					continue
+				}
+				fmt.Fprintf(a.out, "槽位 %s 已恢复：出口 %s\n", r.Slot, r.ExitIP)
+			}
+			if failed > 0 {
+				return fmt.Errorf("%d 个槽位恢复失败；排查后可再次执行 cc-cluster up", failed)
+			}
+			return nil
+		},
 	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return errUsage
-	}
-	eng, _, err := a.open(ctx, true)
-	if err != nil {
-		return err
-	}
-	res, err := eng.RestoreSlots(ctx)
-	if err != nil {
-		return err
-	}
-	if len(res) == 0 {
-		fmt.Fprintln(a.out, "没有需要恢复的槽位。手动停止或手动断网的槽位不在恢复范围内。")
-		return nil
-	}
-	failed := 0
-	for _, r := range res {
-		if r.Err != nil {
-			failed++
-			fmt.Fprintf(a.out, "槽位 %s 恢复失败：%v\n", r.Slot, r.Err)
-			continue
-		}
-		fmt.Fprintf(a.out, "槽位 %s 已恢复：出口 %s\n", r.Slot, r.ExitIP)
-	}
-	if failed > 0 {
-		return fmt.Errorf("%d 个槽位恢复失败；排查后可再次执行 cc-cluster up", failed)
-	}
-	return nil
 }
 
 // 开机后自动恢复时的重试：Docker 与网络可能比本程序晚就绪。

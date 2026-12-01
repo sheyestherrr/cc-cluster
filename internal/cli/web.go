@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"net"
 	"os"
@@ -16,6 +15,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
@@ -128,72 +130,73 @@ type webOptions struct {
 	Restore bool
 }
 
-// cmdWeb 让网页界面在后台运行并打印它的地址；已经在运行时只打印地址。
+// webCmd 让网页界面在后台运行并打印它的地址；已经在运行时只打印地址。
 // 网页界面运行期间顺带做持续检测、记录流量与连接、定时刷新订阅，所以默认放在后台，不随终端关闭而停。
-func (a *app) cmdWeb(ctx context.Context, args []string) error {
-	if len(args) > 0 && args[0] == "stop" {
-		return a.cmdWebStop(args[1:])
-	}
-	fs := a.newFlags("web", "web [--port 端口] [--foreground]    启动网页界面（已在运行时直接使用）并输出访问地址\n  cc-cluster web stop                         停止网页界面")
+func (a *app) webCmd() *cobra.Command {
+	cmd := noTimeout(&cobra.Command{
+		Use:   "web",
+		Short: "启动网页界面并输出访问地址，默认在后台运行；运行期间执行持续检测，并记录流量与连接历史",
+		Long:  "启动网页界面并输出访问地址，默认在后台运行；已在运行时直接输出地址。运行期间执行持续检测，并记录流量与连接历史。",
+		Args:  noArgs,
+	})
+	cmd.AddCommand(a.webStopCmd())
+	fs := cmd.Flags()
 	port := fs.Int("port", DefaultWebPort, "监听的本机端口；未指定且默认端口被占用时，自动改用后续的空闲端口；0 表示由系统分配")
 	interval := fs.Duration("watch", engine.DefaultWatchInterval, "持续检测的间隔：定期检测各槽位的连通性与出口，出口变更时为该槽位断网并保持；0 表示不检测")
 	foreground := fs.Bool("foreground", false, "在前台运行，按 Ctrl-C 停止（适用于由 systemd 等管理的场景）")
 	restore := fs.Bool("restore", false, "启动后重新启动此前已就绪、现未接线的槽位（与 --foreground 同用，供开机自动运行）")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if *restore && !*foreground {
-		return errors.New("--restore 须与 --foreground 同用；手动恢复请执行 cc-cluster up")
-	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return errUsage
-	}
-	opt := webOptions{Port: *port, Interval: *interval, NoUpdateCheck: os.Getenv(update.EnvNoCheck) != "", Restore: *restore}
-	watchSet := false
-	fs.Visit(func(f *flag.Flag) {
-		opt.Fixed = opt.Fixed || f.Name == "port"
-		watchSet = watchSet || f.Name == "watch"
-	})
-	if !web.HasUI() {
-		return errors.New("当前程序不含网页界面。发布版已内置；从源码构建时请先执行 make web（需要 Node.js 与 pnpm），再执行 make build")
-	}
-	if err := a.requireDataDir(); err != nil {
-		return err
-	}
-	if _, err := store.Open(a.dataDir); err != nil {
-		return err
-	}
-	if r, ok := runningWeb(a.dataDir); ok {
-		if r.Version == Version {
-			fmt.Fprintf(a.out, "网页界面已在后台运行（进程 %d），请在本机浏览器中打开：\n\n", r.PID)
-			a.printWebAddr(r.Port, r.Token)
-			fmt.Fprintln(a.out, "停止：cc-cluster web stop")
-			return nil
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		ctx := cmd.Context()
+		if *restore && !*foreground {
+			return errors.New("--restore 须与 --foreground 同用；手动恢复请执行 cc-cluster up")
 		}
-		// 二进制升级过，在运行的还是旧版本。以前台方式运行的由启动它的一方（systemd 之类）负责重启，这里不抢。
-		if r.Foreground && !*foreground {
-			fmt.Fprintf(a.out, "网页界面以前台方式运行（进程 %d，版本 %s），请手动重启以使用 %s。当前地址：\n\n", r.PID, orDash(r.Version), Version)
-			a.printWebAddr(r.Port, r.Token)
-			return nil
+		opt := webOptions{Port: *port, Interval: *interval, NoUpdateCheck: os.Getenv(update.EnvNoCheck) != "", Restore: *restore}
+		watchSet := false
+		cmd.Flags().Visit(func(f *pflag.Flag) {
+			opt.Fixed = opt.Fixed || f.Name == "port"
+			watchSet = watchSet || f.Name == "watch"
+		})
+		if !web.HasUI() {
+			return errors.New("当前程序不含网页界面。发布版已内置；从源码构建时请先执行 make web（需要 Node.js 与 pnpm），再执行 make build")
 		}
-		fmt.Fprintf(a.out, "网页界面版本为 %s，正在重启为 %s …\n", orDash(r.Version), Version)
-		if err := stopWeb(a.dataDir, r); err != nil {
+		if err := a.requireDataDir(); err != nil {
 			return err
 		}
-		opt = inheritWebOptions(opt, watchSet, r)
+		if _, err := store.Open(a.dataDir); err != nil {
+			return err
+		}
+		if r, ok := runningWeb(a.dataDir); ok {
+			if r.Version == Version {
+				fmt.Fprintf(a.out, "网页界面已在后台运行（进程 %d），请在本机浏览器中打开：\n\n", r.PID)
+				a.printWebAddr(r.Port, r.Token)
+				fmt.Fprintln(a.out, "停止：cc-cluster web stop")
+				return nil
+			}
+			// 二进制升级过，在运行的还是旧版本。以前台方式运行的由启动它的一方（systemd 之类）负责重启，这里不抢。
+			if r.Foreground && !*foreground {
+				fmt.Fprintf(a.out, "网页界面以前台方式运行（进程 %d，版本 %s），请手动重启以使用 %s。当前地址：\n\n", r.PID, orDash(r.Version), Version)
+				a.printWebAddr(r.Port, r.Token)
+				return nil
+			}
+			fmt.Fprintf(a.out, "网页界面版本为 %s，正在重启为 %s …\n", orDash(r.Version), Version)
+			if err := stopWeb(a.dataDir, r); err != nil {
+				return err
+			}
+			opt = inheritWebOptions(opt, watchSet, r)
+		}
+		if *foreground {
+			return a.webServe(ctx, opt)
+		}
+		r, err := a.webSpawn(opt)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out, "网页界面已在后台运行（进程 %d），请在本机浏览器中打开：\n\n", r.PID)
+		a.printWebAddr(r.Port, r.Token)
+		fmt.Fprintln(a.out, "停止：cc-cluster web stop")
+		return nil
 	}
-	if *foreground {
-		return a.webServe(ctx, opt)
-	}
-	r, err := a.webSpawn(opt)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out, "网页界面已在后台运行（进程 %d），请在本机浏览器中打开：\n\n", r.PID)
-	a.printWebAddr(r.Port, r.Token)
-	fmt.Fprintln(a.out, "停止：cc-cluster web stop")
-	return nil
+	return cmd
 }
 
 // inheritWebOptions 让换了版本之后重新启动的网页界面沿用原来那一份的选项；这次明确指定了的以这次的为准。
@@ -327,25 +330,28 @@ func stopWeb(dataDir string, r webRun) error {
 	return fmt.Errorf("进程 %d 在 10 秒内未退出", r.PID)
 }
 
-// cmdWebStop 停止在后台运行的网页界面。
-func (a *app) cmdWebStop(args []string) error {
-	fs := a.newFlags("web stop", "web stop")
-	if err := parse(fs, args); err != nil {
-		return err
+// webStopCmd 停止在后台运行的网页界面。
+func (a *app) webStopCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "停止网页界面",
+		Args:  noArgs,
+		RunE: func(*cobra.Command, []string) error {
+			if err := a.requireDataDir(); err != nil {
+				return err
+			}
+			r, ok := runningWeb(a.dataDir)
+			if !ok {
+				fmt.Fprintln(a.out, "网页界面未运行。")
+				return nil
+			}
+			if err := stopWeb(a.dataDir, r); err != nil {
+				return err
+			}
+			fmt.Fprintln(a.out, "网页界面已停止。持续检测、流量记录与订阅的自动刷新同时停止；槽位与网关不受影响。")
+			return nil
+		},
 	}
-	if err := a.requireDataDir(); err != nil {
-		return err
-	}
-	r, ok := runningWeb(a.dataDir)
-	if !ok {
-		fmt.Fprintln(a.out, "网页界面未运行。")
-		return nil
-	}
-	if err := stopWeb(a.dataDir, r); err != nil {
-		return err
-	}
-	fmt.Fprintln(a.out, "网页界面已停止。持续检测、流量记录与订阅的自动刷新同时停止；槽位与网关不受影响。")
-	return nil
 }
 
 // ensureWeb 在进入槽位前确认后台的网页界面（连同持续检测）在运行，没有就启动它。
@@ -365,52 +371,57 @@ func (a *app) ensureWeb() {
 	fmt.Fprintf(a.errw, "已在后台启动持续检测与网页界面（端口 %d；执行 cc-cluster web 可获取访问地址）\n", r.Port)
 }
 
-// cmdWatch 在前台做持续检测：给不开网页界面的人用，逻辑与网页运行期间的相同。
-func (a *app) cmdWatch(ctx context.Context, args []string) error {
-	fs := a.newFlags("watch", "watch [--interval 间隔] [--once]")
-	interval := fs.Duration("interval", engine.DefaultWatchInterval, "两次检测之间的间隔")
-	once := fs.Bool("once", false, "仅检测一次并列出结果")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if *once {
-		eng, _, err := a.open(ctx, true)
-		if err != nil {
-			return err
+// watchCmd 在前台做持续检测：给不开网页界面的人用，逻辑与网页运行期间的相同。
+func (a *app) watchCmd() *cobra.Command {
+	cmd := noTimeout(&cobra.Command{
+		Use:   "watch",
+		Short: "持续检测各槽位的连通性与出口，出口变更时断网并保持；同时记录流量与连接历史",
+		Args:  noArgs,
+	})
+	interval := cmd.Flags().Duration("interval", engine.DefaultWatchInterval, "两次检测之间的间隔")
+	once := cmd.Flags().Bool("once", false, "仅检测一次并列出结果")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		ctx := cmd.Context()
+		if *once {
+			eng, _, err := a.open(ctx, true)
+			if err != nil {
+				return err
+			}
+			res, err := eng.WatchOnce(ctx)
+			if err != nil {
+				return err
+			}
+			if len(res) == 0 {
+				fmt.Fprintln(a.out, "没有已就绪的槽位")
+				return nil
+			}
+			w := a.table()
+			fmt.Fprintln(w, "槽位\t结果\t出口\t说明")
+			for _, r := range res {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Slot, watchText[r.Status], orDash(r.ExitIP), r.Detail)
+			}
+			return w.Flush()
 		}
-		res, err := eng.WatchOnce(ctx)
-		if err != nil {
-			return err
+		if *interval < 30*time.Second {
+			return errors.New("间隔不能短于 30 秒")
 		}
-		if len(res) == 0 {
-			fmt.Fprintln(a.out, "没有已就绪的槽位")
-			return nil
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		fmt.Fprintf(a.out, "每 %s 检测一次已就绪槽位的连通性与出口；出口变更时为该槽位断网并保持。运行期间同时记录各槽位的流量与连接，并按设置自动刷新订阅、定期测试订阅节点。按 Ctrl-C 停止。\n", *interval)
+		open := func(ctx context.Context) (*engine.Engine, error) {
+			eng, _, err := a.open(ctx, true)
+			return eng, err
 		}
-		w := a.table()
-		fmt.Fprintln(w, "槽位\t结果\t出口\t说明")
-		for _, r := range res {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Slot, watchText[r.Status], orDash(r.ExitIP), r.Detail)
-		}
-		return w.Flush()
+		sampled := make(chan struct{})
+		go func() {
+			defer close(sampled)
+			engine.SampleLoop(ctx, engine.NewTraffic(), 0, open)
+		}()
+		engine.Watch(ctx, *interval, open)
+		<-sampled // 等采样循环把还没落盘的那一段写完
+		return nil
 	}
-	if *interval < 30*time.Second {
-		return errors.New("间隔不能短于 30 秒")
-	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	fmt.Fprintf(a.out, "每 %s 检测一次已就绪槽位的连通性与出口；出口变更时为该槽位断网并保持。运行期间同时记录各槽位的流量与连接，并按设置自动刷新订阅、定期测试订阅节点。按 Ctrl-C 停止。\n", *interval)
-	open := func(ctx context.Context) (*engine.Engine, error) {
-		eng, _, err := a.open(ctx, true)
-		return eng, err
-	}
-	sampled := make(chan struct{})
-	go func() {
-		defer close(sampled)
-		engine.SampleLoop(ctx, engine.NewTraffic(), 0, open)
-	}()
-	engine.Watch(ctx, *interval, open)
-	<-sampled // 等采样循环把还没落盘的那一段写完
-	return nil
+	return cmd
 }
 
 var watchText = map[string]string{

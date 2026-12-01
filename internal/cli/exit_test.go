@@ -3,13 +3,17 @@ package cli
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func TestExitStatus(t *testing.T) {
+	parent := &cobra.Command{Use: "p"}
+	up := &cobra.Command{Use: "up <槽位>"}
+	parent.AddCommand(up)
 	cases := []struct {
 		name   string
 		err    error
@@ -17,8 +21,8 @@ func TestExitStatus(t *testing.T) {
 		stderr string
 	}{
 		{"成功", nil, 0, ""},
-		{"帮助", flag.ErrHelp, 0, ""},
 		{"用法错误", errUsage, 2, ""},
+		{"用法有误", usageErrorf(up, "缺少 <槽位>"), 2, "错误：缺少 <槽位>\n用法：p up <槽位>\n执行 p up -h 查看说明\n"},
 		{"已取消", errCancelled, 1, "已取消\n"},
 		// 槽内命令的退出码原样返回，不另外输出，脚本与外部程序据此判断结果。
 		{"槽内命令的退出码", cmdExit(3), 3, ""},

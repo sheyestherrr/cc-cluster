@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +12,8 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 // 开机自动运行：一个 systemd 用户服务，运行 web --foreground --restore。
@@ -97,43 +98,32 @@ func renderUnit(exe, dataDir string, port int, env map[string]string) string {
 	return b.String()
 }
 
-func (a *app) cmdService(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("service", "install|uninstall|status", args)
-	if err != nil {
-		return err
+func (a *app) serviceCmd() *cobra.Command {
+	sub := func(use, short string, install bool, run func(ctx context.Context, name string, port int) error) *cobra.Command {
+		cmd := &cobra.Command{Use: use, Short: short, Args: noArgs}
+		name := cmd.Flags().String("name", DefaultServiceName, "服务名称；同一用户使用多个数据目录时，为每个目录指定不同的名称")
+		port := new(int)
+		if install {
+			port = cmd.Flags().Int("port", 0, "网页界面监听的本机端口；默认 "+fmt.Sprint(DefaultWebPort)+"，被占用时自动改用后续的空闲端口")
+		}
+		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+			if !serviceNameRe.MatchString(*name) {
+				return fmt.Errorf("服务名称 %q 无效：仅可使用字母、数字、下划线、点和连字符", *name)
+			}
+			if runtime.GOOS != "linux" {
+				return errors.New("service 命令仅支持使用 systemd 的 Linux；其他系统请用系统自带的方式在登录后运行 cc-cluster web --foreground --restore")
+			}
+			return run(cmd.Context(), *name, *port)
+		}
+		return cmd
 	}
-	fs := a.newFlags("service "+sub, "service install [--port 端口] [--name 名称]    开机自动运行网页界面并恢复槽位\n  cc-cluster service uninstall [--name 名称]             停止并移除该服务\n  cc-cluster service status [--name 名称]                显示该服务的状态")
-	name := fs.String("name", DefaultServiceName, "服务名称；同一用户使用多个数据目录时，为每个目录指定不同的名称")
-	var port *int
-	if sub == "install" {
-		port = fs.Int("port", 0, "网页界面监听的本机端口；默认 "+fmt.Sprint(DefaultWebPort)+"，被占用时自动改用后续的空闲端口")
-	}
-	if err := parse(fs, rest); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return errUsage
-	}
-	if !serviceNameRe.MatchString(*name) {
-		return fmt.Errorf("服务名称 %q 无效：仅可使用字母、数字、下划线、点和连字符", *name)
-	}
-	if runtime.GOOS != "linux" {
-		return errors.New("service 命令仅支持使用 systemd 的 Linux；其他系统请用系统自带的方式在登录后运行 cc-cluster web --foreground --restore")
-	}
-	switch sub {
-	case "install":
-		return a.serviceInstall(ctx, *name, *port, fs)
-	case "uninstall":
-		return a.serviceUninstall(ctx, *name)
-	case "status":
-		return a.serviceStatus(ctx, *name)
-	}
-	fs.Usage()
-	return errUsage
+	return group("service", "开机自动运行网页界面并恢复槽位（systemd 用户服务）",
+		sub("install", "安装并启动 systemd 用户服务：开机自动运行网页界面并恢复槽位", true, a.serviceInstall),
+		sub("uninstall", "停止并移除该服务", false, func(ctx context.Context, name string, _ int) error { return a.serviceUninstall(ctx, name) }),
+		sub("status", "显示该服务的状态", false, func(ctx context.Context, name string, _ int) error { return a.serviceStatus(ctx, name) }))
 }
 
-func (a *app) serviceInstall(ctx context.Context, name string, port int, _ *flag.FlagSet) error {
+func (a *app) serviceInstall(ctx context.Context, name string, port int) error {
 	if err := a.requireDataDir(); err != nil {
 		return err
 	}

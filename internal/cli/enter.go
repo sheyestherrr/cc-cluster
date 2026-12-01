@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
@@ -52,48 +54,54 @@ func splitEnterArgs(args []string) (slot, dir string, rest []string, err error) 
 	return slot, dir, args[i:], nil
 }
 
-func (a *app) cmdEnter(ctx context.Context, name string, args []string) error {
-	synopsis := name + " [槽位] [目录] [参数] [-- 命令 …]"
-	if name == "claude" {
-		synopsis = name + " [槽位] [目录] [参数] [-- claude 的参数 …]"
-	}
-	fs := a.newFlags(name, synopsis)
-	req := enterRequest{Claude: name == "claude"}
-	fs.StringVar(&req.MountRoot, "mount", "", "目录不在该槽位的挂载范围内时，挂载指定的目录（该目录本身或其上级目录）；未指定时询问")
-	fs.BoolVar(&req.Yes, "yes", false, "不询问，需要时直接挂载并重建 worker")
-	usage := fs.Usage
-	fs.Usage = func() {
-		usage()
-		fmt.Fprint(a.errw, `
-槽位省略时：只有一个槽位就用它，否则列出来让你选。
+// enterDetail 是 enter 与 claude 共用的说明。
+const enterDetail = `槽位省略时：只有一个槽位就用它，否则列出来让你选。
 目录省略时用当前目录；相对路径按当前目录解析。目录在 worker 内的路径与宿主相同。
 目录已经在该槽的挂载范围内（包括是已挂载目录的子目录）时直接进入；
-否则先把它（或你选的上级目录）加进挂载并重建 worker，HOME 保留，容器内正在运行的进程会结束。
-`)
-	}
-	slot, dir, rest, err := splitEnterArgs(args)
-	if err != nil {
-		fs.Usage()
-		return errUsage
-	}
-	if err := parse(fs, rest); err != nil {
-		return err
-	}
-	req.Slot, req.Command = slot, fs.Args()
+否则先把它（或你选的上级目录）加进挂载并重建 worker，HOME 保留，容器内正在运行的进程会结束。`
 
-	req.DirGiven = dir != ""
-	if dir == "" {
-		dir = "."
+// enterCmd 是 enter 与 claude 命令：进入槽位的 shell，或直接启动 Claude Code。
+// 要在槽内执行的命令写在 -- 之后。
+func (a *app) enterCmd(name string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   name + " [槽位] [目录] [-- 命令 …]",
+		Short: "进入槽位的 shell；目录默认为当前目录，不在挂载范围内时提示挂载",
+		Args:  posArgs(0, -1),
 	}
-	if req.Dir, err = filepath.Abs(dir); err != nil {
-		return err
+	if name == "claude" {
+		cmd.Use = name + " [槽位] [目录] [-- claude 的参数 …]"
+		cmd.Short = "进入槽位并直接启动 Claude Code（首次使用时提示在槽内安装）"
 	}
-	if req.MountRoot != "" {
-		if req.MountRoot, err = filepath.Abs(req.MountRoot); err != nil {
+	cmd.Long = cmd.Short + "\n\n" + enterDetail
+	req := enterRequest{Claude: name == "claude"}
+	cmd.Flags().StringVar(&req.MountRoot, "mount", "", "目录不在该槽位的挂载范围内时，挂载指定的目录（该目录本身或其上级目录）；未指定时询问")
+	cmd.Flags().BoolVar(&req.Yes, "yes", false, "不询问，需要时直接挂载并重建 worker")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		var command []string
+		if n := cmd.ArgsLenAtDash(); n >= 0 {
+			args, command = args[:n], args[n:]
+		}
+		slot, dir, rest, err := splitEnterArgs(args)
+		if err != nil {
+			return usageErrorf(cmd, "%v", err)
+		}
+		req.Slot, req.Command = slot, append(rest, command...)
+
+		req.DirGiven = dir != ""
+		if dir == "" {
+			dir = "."
+		}
+		if req.Dir, err = filepath.Abs(dir); err != nil {
 			return err
 		}
+		if req.MountRoot != "" {
+			if req.MountRoot, err = filepath.Abs(req.MountRoot); err != nil {
+				return err
+			}
+		}
+		return a.enter(cmd.Context(), req)
 	}
-	return a.enter(ctx, req)
+	return cmd
 }
 
 // pickSlot 在没有指定槽位时决定用哪一个。

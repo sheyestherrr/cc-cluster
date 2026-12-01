@@ -39,8 +39,8 @@ func (a *app) panel(ctx context.Context) error {
 			{"新建槽位", a.wizardSlot},
 			{"网关：新建、启动、停止、预览配置", a.menuGateway},
 			{"节点与订阅：导入订阅、添加节点、刷新", a.menuNode},
-			{"环境检查", func(ctx context.Context) error { return a.cmdDoctor(ctx, nil) }},
-			{"打开网页界面", func(ctx context.Context) error { return a.cmdWeb(ctx, nil) }},
+			{"环境检查", func(ctx context.Context) error { return a.runCmd(ctx, "doctor") }},
+			{"打开网页界面", func(ctx context.Context) error { return a.runCmd(ctx, "web") }},
 		}
 		done, err := a.runMenu(ctx, "选择操作：", items)
 		if done {
@@ -94,7 +94,7 @@ func (a *app) panelDataDir() error {
 	if err != nil || !ok {
 		return errCancelled
 	}
-	return a.cmdInit(nil)
+	return a.runCmd(context.Background(), "init")
 }
 
 // panelStatus 打印网关与槽位的现状。连不上 Docker 时只说明原因，面板照常可用。
@@ -138,7 +138,7 @@ func (a *app) menuSlot(ctx context.Context) error {
 			return eng.SlotHold(ctx, id, reason)
 		}},
 		{"解除手动断网", func(ctx context.Context) error { return eng.SlotRelease(id) }},
-		{"查看挂载的目录", func(ctx context.Context) error { return a.slotMounts([]string{id}) }},
+		{"查看挂载的目录", func(ctx context.Context) error { return a.runCmd(ctx, "slot", "mounts", id) }},
 		{"移除挂载", func(ctx context.Context) error {
 			sl, err := st.Slot(id)
 			if err != nil {
@@ -155,7 +155,7 @@ func (a *app) menuSlot(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return a.slotUnmount([]string{id, sl.Mounts[i].Target})
+			return a.runCmd(ctx, "slot", "unmount", id, sl.Mounts[i].Target)
 		}},
 		{"删除槽位（保留 HOME 与身份，以同名重新创建时可沿用）", func(ctx context.Context) error {
 			ok, err := a.confirm("确认删除槽位 "+id+"？", false)
@@ -303,34 +303,34 @@ func (a *app) menuGateway(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return a.cmdGateway(ctx, []string{"up", id})
+			return a.runCmd(ctx, "gateway", "up", id)
 		}},
 		{"停止网关", func(ctx context.Context) error {
 			id, err := a.pickGateway(ctx)
 			if err != nil {
 				return err
 			}
-			args := []string{"down", id}
+			args := []string{"gateway", "down", id}
 			if ok, err := a.confirm("仍有运行中的槽位时是否也停止？（这些槽位将断网）", false); err != nil {
 				return err
 			} else if ok {
 				args = append(args, "--force")
 			}
-			return a.cmdGateway(ctx, args)
+			return a.runCmd(ctx, args...)
 		}},
 		{"预览核心配置（隐藏凭据）", func(ctx context.Context) error {
 			id, err := a.pickGateway(ctx)
 			if err != nil {
 				return err
 			}
-			return a.cmdRender([]string{id})
+			return a.runCmd(ctx, "render", id)
 		}},
 		{"删除网关", func(ctx context.Context) error {
 			id, err := a.pickGateway(ctx)
 			if err != nil {
 				return err
 			}
-			return a.cmdGateway(ctx, []string{"rm", id})
+			return a.runCmd(ctx, "gateway", "rm", id)
 		}},
 	}
 	_, err := a.runMenu(ctx, "网关", items)
@@ -436,17 +436,17 @@ func (a *app) menuNode(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return a.cmdSub(ctx, []string{"test", id})
+			return a.runCmd(ctx, "sub", "test", id)
 		}},
 		{"刷新订阅", func(ctx context.Context) error {
 			id, err := a.pickSub(ctx)
 			if err != nil {
 				return err
 			}
-			return a.cmdSub(ctx, []string{"refresh", id})
+			return a.runCmd(ctx, "sub", "refresh", id)
 		}},
-		{"列出节点", func(ctx context.Context) error { return a.nodeList(nil) }},
-		{"列出订阅", func(ctx context.Context) error { return a.cmdSub(ctx, []string{"list"}) }},
+		{"列出节点", func(ctx context.Context) error { return a.runCmd(ctx, "node", "list") }},
+		{"列出订阅", func(ctx context.Context) error { return a.runCmd(ctx, "sub", "list") }},
 	}
 	_, err := a.runMenu(ctx, "节点与订阅", items)
 	return err

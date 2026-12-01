@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 	"github.com/sheyestherrr/cc-cluster/internal/update"
 	"github.com/sheyestherrr/cc-cluster/internal/web"
@@ -37,84 +39,86 @@ const (
 // 数据目录里只有网页服务自己的运行记录和日志会随它重启而重写。
 // 镜像的设置只有明说了 --images 才换：换了之后运行中的槽位会变成“配置待应用”，
 // 持续检测跳过它们，要等网关重启、worker 重建，所以留给使用者挑时间。
-func (a *app) cmdUpdate(ctx context.Context, args []string) error {
-	fs := a.newFlags("update", "update [--check] [--version 版本] [--images]")
-	check := fs.Bool("check", false, "仅检查更新，不安装")
-	want := fs.String("version", "", "安装指定版本（如 v0.0.3），默认为最新正式版")
-	images := fs.Bool("images", false, "同时将镜像设置更新至该版本（需拉取镜像）；运行中的容器重建后生效")
-	if err := parse(fs, args); err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return errUsage
-	}
-	if *want != "" {
-		if *check {
-			return errors.New("--check 与 --version 不能同时使用")
-		}
-		if err := update.ValidVersion(*want); err != nil {
-			return err
-		}
-	}
-	cl := newUpdateClient()
-	fromSource := !update.IsRelease(Version)
-
-	target := *want
-	if target == "" {
-		cctx, cancel := context.WithTimeout(ctx, updateCheckTimeout)
-		res, err := cl.Check(cctx, Version)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("检查更新失败：%w", err)
-		}
-		target = res.Latest.Version
-		switch {
-		case fromSource:
-			fmt.Fprintf(a.out, "当前为源码构建（%s），最新正式版为 %s。\n", Version, target)
-		case !res.Newer:
-			fmt.Fprintf(a.out, "已是最新版本（%s）。\n", Version)
-			target = Version
-		default:
-			fmt.Fprintf(a.out, "当前版本 %s，最新版本 %s。\n", Version, target)
-			for _, r := range res.Releases {
-				a.printRelease(r)
+func (a *app) updateCmd() *cobra.Command {
+	cmd := noTimeout(&cobra.Command{
+		Use:     "update",
+		Aliases: []string{"upgrade"},
+		Short:   "更新 cc-cluster 至最新版本",
+		Args:    noArgs,
+	})
+	check := cmd.Flags().Bool("check", false, "仅检查更新，不安装")
+	want := cmd.Flags().String("version", "", "安装指定版本（如 v0.0.3），默认为最新正式版")
+	images := cmd.Flags().Bool("images", false, "同时将镜像设置更新至该版本（需拉取镜像）；运行中的容器重建后生效")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		ctx := cmd.Context()
+		if *want != "" {
+			if *check {
+				return errors.New("--check 与 --version 不能同时使用")
+			}
+			if err := update.ValidVersion(*want); err != nil {
+				return err
 			}
 		}
-	}
-	if *check {
-		if !fromSource && target != Version {
-			fmt.Fprintf(a.out, "执行以下命令更新：\n  %s\n", a.selfCommand("update"))
-		}
-		return nil
-	}
-	if fromSource {
-		return errors.New("源码构建的版本无法自动更新，请更新源码后重新构建")
-	}
+		cl := newUpdateClient()
+		fromSource := !update.IsRelease(Version)
 
-	exe, exeErr := updateTarget()
-	if target != Version {
-		if exeErr != nil {
-			return fmt.Errorf("无法确定 cc-cluster 的安装路径：%w", exeErr)
+		target := *want
+		if target == "" {
+			cctx, cancel := context.WithTimeout(ctx, updateCheckTimeout)
+			res, err := cl.Check(cctx, Version)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("检查更新失败：%w", err)
+			}
+			target = res.Latest.Version
+			switch {
+			case fromSource:
+				fmt.Fprintf(a.out, "当前为源码构建（%s），最新正式版为 %s。\n", Version, target)
+			case !res.Newer:
+				fmt.Fprintf(a.out, "已是最新版本（%s）。\n", Version)
+				target = Version
+			default:
+				fmt.Fprintf(a.out, "当前版本 %s，最新版本 %s。\n", Version, target)
+				for _, r := range res.Releases {
+					a.printRelease(r)
+				}
+			}
 		}
-		fmt.Fprintf(a.out, "正在下载 %s.tar.gz …\n", update.AssetName(target, runtime.GOOS, runtime.GOARCH))
-		dctx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
-		staged, err := cl.Stage(dctx, target, exe)
-		cancel()
-		if err == nil {
-			err = staged.Commit()
+		if *check {
+			if !fromSource && target != Version {
+				fmt.Fprintf(a.out, "执行以下命令更新：\n  %s\n", a.selfCommand("update"))
+			}
+			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("更新失败，未做任何更改：%w", err)
+		if fromSource {
+			return errors.New("源码构建的版本无法自动更新，请更新源码后重新构建")
 		}
-		fmt.Fprintf(a.out, "已更新至 %s（%s）。\n槽位、节点、订阅与设置未改动，运行中的容器不受影响。\n", target, exe)
-	} else if *want != "" {
-		fmt.Fprintf(a.out, "当前版本已是 %s，无需更新。\n", Version)
+
+		exe, exeErr := updateTarget()
+		if target != Version {
+			if exeErr != nil {
+				return fmt.Errorf("无法确定 cc-cluster 的安装路径：%w", exeErr)
+			}
+			fmt.Fprintf(a.out, "正在下载 %s.tar.gz …\n", update.AssetName(target, runtime.GOOS, runtime.GOARCH))
+			dctx, cancel := context.WithTimeout(ctx, updateDownloadTimeout)
+			staged, err := cl.Stage(dctx, target, exe)
+			cancel()
+			if err == nil {
+				err = staged.Commit()
+			}
+			if err != nil {
+				return fmt.Errorf("更新失败，未做任何更改：%w", err)
+			}
+			fmt.Fprintf(a.out, "已更新至 %s（%s）。\n槽位、节点、订阅与设置未改动，运行中的容器不受影响。\n", target, exe)
+		} else if *want != "" {
+			fmt.Fprintf(a.out, "当前版本已是 %s，无需更新。\n", Version)
+		}
+		if exeErr == nil {
+			a.restartWeb(ctx, exe, target)
+		}
+		return a.updateImages(ctx, target, *images)
 	}
-	if exeErr == nil {
-		a.restartWeb(ctx, exe, target)
-	}
-	return a.updateImages(ctx, target, *images)
+	return cmd
 }
 
 // printRelease 打印一个版本的更新说明（发布页上写的那一段的中文部分）。

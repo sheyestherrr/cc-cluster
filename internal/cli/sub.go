@@ -9,29 +9,34 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 )
 
-// cmdSub 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
-func (a *app) cmdSub(ctx context.Context, args []string) error {
-	sub, rest, err := a.subcommand("sub", "add|list|nodes|note|show|set|enable|disable|test|auto-test|report|refresh|rm", args)
-	if err != nil {
-		return err
+// subCmd 管理订阅：远程的订阅地址，或者贴进来的订阅内容与分享链接。
+func (a *app) subCmd() *cobra.Command {
+	return group("sub", "订阅：远程订阅地址，或本地的订阅内容与分享链接",
+		a.subAddCmd(), a.subListCmd(), a.subNodesCmd(), a.noteCmd(engine.KindSub, "订阅"), a.subShowCmd(),
+		a.subSetCmd(), a.subEnableCmd(true), a.subEnableCmd(false), a.subTestCmd(), a.subAutoTestCmd(),
+		a.subReportCmd(), a.subRefreshCmd(), a.subRmCmd())
+}
+
+func (a *app) subEnableCmd(enabled bool) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "enable <订阅>",
+		Short: "启用订阅",
+		Long:  "启用订阅：恢复自动刷新与定期测试，节点重新出现在节点池中。",
+		Args:  exactArgs(1),
 	}
-	switch sub {
-	case "add":
-		return a.subAdd(ctx, rest)
-	case "enable", "disable":
-		enabled := sub == "enable"
-		usage := map[bool]string{
-			true:  "sub enable <订阅>    启用订阅：恢复自动刷新与定期测试，节点重新出现在节点池中",
-			false: "sub disable <订阅>   停用订阅：不自动刷新、不参加定期测试，节点不出现在节点池中；已添加的节点不受影响",
-		}[enabled]
-		id, err := parseWithID(a.newFlags("sub "+sub, usage), rest)
-		if err != nil {
-			return err
-		}
-		eng, _, err := a.open(ctx, false)
+	if !enabled {
+		cmd.Use = "disable <订阅>"
+		cmd.Short = "停用订阅"
+		cmd.Long = "停用订阅：不自动刷新、不参加定期测试，节点不出现在节点池中；仍可手动刷新与测试，已添加的节点不受影响。"
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		id := args[0]
+		eng, _, err := a.open(cmd.Context(), false)
 		if err != nil {
 			return err
 		}
@@ -44,65 +49,81 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			fmt.Fprintf(a.out, "已停用订阅 %s：不再自动刷新与定期测试，仍可手动刷新与测试；可执行 cc-cluster sub enable %s 恢复\n", id, id)
 		}
 		return nil
-	case "note":
-		return a.setNote(engine.KindSub, "sub", "订阅", rest)
-	case "show":
-		// 输出到终端，可重定向到文件，修改后用 sub set --url-file 或 --file 写回。
-		id, err := parseWithID(a.newFlags("sub show", "sub show <订阅>    输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）"), rest)
-		if err != nil {
-			return err
-		}
-		_, st, err := a.open(ctx, false)
-		if err != nil {
-			return err
-		}
-		s, err := st.Sub(id)
-		if err != nil {
-			return err
-		}
-		if s.Local() {
-			fmt.Fprintln(a.out, strings.TrimRight(s.Content, "\n"))
-		} else {
-			fmt.Fprintln(a.out, s.URL)
-		}
-		return nil
-	case "list", "ls":
-		if err := parse(a.newFlags("sub list", "sub list"), rest); err != nil {
-			return err
-		}
-		_, st, err := a.open(ctx, false)
-		if err != nil {
-			return err
-		}
-		subs, err := st.Subs()
-		if err != nil {
-			return err
-		}
-		w := a.table()
-		fmt.Fprintln(w, "订阅\t来源\t节点数\t最近更新\t自动刷新\t状态\t备注")
-		for _, s := range subs {
-			source, every := "远程", engine.EveryText(s)
+	}
+	return cmd
+}
+
+func (a *app) subShowCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "show <订阅>",
+		Short: "输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）",
+		Long:  "输出远程订阅的地址或本地订阅的内容（含令牌或节点密码）。可重定向到文件，修改后用 sub set --url-file 或 --file 写回。",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, st, err := a.open(cmd.Context(), false)
+			if err != nil {
+				return err
+			}
+			s, err := st.Sub(args[0])
+			if err != nil {
+				return err
+			}
 			if s.Local() {
-				source, every = "本地", "-"
+				fmt.Fprintln(a.out, strings.TrimRight(s.Content, "\n"))
+			} else {
+				fmt.Fprintln(a.out, s.URL)
 			}
-			status := "正常"
-			if s.LastError != "" {
-				status = fmt.Sprintf("%s 刷新失败：%s", s.CheckedAt.Local().Format("01-02 15:04"), s.LastError)
+			return nil
+		},
+	}
+}
+
+func (a *app) subListCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "list",
+		Aliases: []string{"ls"},
+		Short:   "列出订阅",
+		Args:    noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, st, err := a.open(cmd.Context(), false)
+			if err != nil {
+				return err
 			}
-			if s.Off {
-				status = "已停用；" + status
+			subs, err := st.Subs()
+			if err != nil {
+				return err
 			}
-			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.ID, source, len(s.Proxies), s.FetchedAt.Local().Format("2006-01-02 15:04:05"), every, status, orDash(s.Note))
-		}
-		return w.Flush()
-	case "nodes":
-		fs := a.newFlags("sub nodes", "sub nodes <订阅> [--landing 落地]")
-		landingID := fs.String("landing", "", "显示经该落地测得的整条链路的结果（默认显示节点自身的结果）")
-		id, err := parseWithID(fs, rest)
-		if err != nil {
-			return err
-		}
-		_, st, err := a.open(ctx, false)
+			w := a.table()
+			fmt.Fprintln(w, "订阅\t来源\t节点数\t最近更新\t自动刷新\t状态\t备注")
+			for _, s := range subs {
+				source, every := "远程", engine.EveryText(s)
+				if s.Local() {
+					source, every = "本地", "-"
+				}
+				status := "正常"
+				if s.LastError != "" {
+					status = fmt.Sprintf("%s 刷新失败：%s", s.CheckedAt.Local().Format("01-02 15:04"), s.LastError)
+				}
+				if s.Off {
+					status = "已停用；" + status
+				}
+				fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", s.ID, source, len(s.Proxies), s.FetchedAt.Local().Format("2006-01-02 15:04:05"), every, status, orDash(s.Note))
+			}
+			return w.Flush()
+		},
+	}
+}
+
+func (a *app) subNodesCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "nodes <订阅>",
+		Short: "列出订阅中的节点（按综合推荐排序）",
+		Args:  exactArgs(1),
+	}
+	landingID := cmd.Flags().String("landing", "", "显示经该落地测得的整条链路的结果（默认显示节点自身的结果）")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		id := args[0]
+		_, st, err := a.open(cmd.Context(), false)
 		if err != nil {
 			return err
 		}
@@ -136,21 +157,28 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(a.out, "按综合推荐排序；可执行 %s --speed %d 测试延迟最低的 %d 个节点的速度，每个节点最多下载 50 MB\n", test, engine.DefaultSpeedTop, engine.DefaultSpeedTop)
 		return nil
-	case "test":
-		fs := a.newFlags("sub test", "sub test <订阅> [参数]")
-		var opt engine.SpeedOptions
-		var names multi
-		fs.StringVar(&opt.URL, "url", "", "延迟测试访问的地址（默认 "+engine.DefaultDelayURL+"）")
-		fs.DurationVar(&opt.Timeout, "timeout", 0, "单个节点的超时时间，超时视为不可用（默认 5s，指定 --landing 时为 8s）")
-		fs.StringVar(&opt.Network, "egress-network", "", "发起测试的 Docker 网络，应与网关的出口网络相同（默认 <容器名前缀>-egress）")
-		fs.StringVar(&opt.Landing, "landing", "", "经该落地测试整条链路，用于选择中转：节点自身可用不代表能转发到落地")
-		fs.IntVar(&opt.Top, "speed", 0, fmt.Sprintf("测试全部节点的延迟后，再测试延迟最低的 N 个节点的速度（最多 %d 个）；每个节点最多下载 50 MB、最长 10 秒", engine.MaxSpeedNodes))
-		fs.Var(&names, "name", "只测试该节点的延迟与速度，可重复指定；不能与 --speed 同时使用")
-		fs.StringVar(&opt.SpeedURL, "speed-url", "", "测速地址（默认 "+engine.DefaultSpeedURL+"，无法访问时改用 "+engine.FallbackSpeedURL+" 重测一次；指定后不再改用其他地址）")
-		id, err := parseWithID(fs, rest)
-		if err != nil {
-			return err
-		}
+	}
+	return cmd
+}
+
+func (a *app) subTestCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "test <订阅>",
+		Short: "测试订阅中节点的延迟，可同时测试速度",
+		Args:  exactArgs(1),
+	}
+	var opt engine.SpeedOptions
+	var names multi
+	fs := cmd.Flags()
+	fs.StringVar(&opt.URL, "url", "", "延迟测试访问的地址（默认 "+engine.DefaultDelayURL+"）")
+	fs.DurationVar(&opt.Timeout, "timeout", 0, "单个节点的超时时间，超时视为不可用（默认 5s，指定 --landing 时为 8s）")
+	fs.StringVar(&opt.Network, "egress-network", "", "发起测试的 Docker 网络，应与网关的出口网络相同（默认 <容器名前缀>-egress）")
+	fs.StringVar(&opt.Landing, "landing", "", "经该落地测试整条链路，用于选择中转：节点自身可用不代表能转发到落地")
+	fs.IntVar(&opt.Top, "speed", 0, fmt.Sprintf("测试全部节点的延迟后，再测试延迟最低的 N 个节点的速度（最多 %d 个）；每个节点最多下载 50 MB、最长 10 秒", engine.MaxSpeedNodes))
+	fs.Var(&names, "name", "只测试该节点的延迟与速度，可重复指定；不能与 --speed 同时使用")
+	fs.StringVar(&opt.SpeedURL, "speed-url", "", "测速地址（默认 "+engine.DefaultSpeedURL+"，无法访问时改用 "+engine.FallbackSpeedURL+" 重测一次；指定后不再改用其他地址）")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		ctx, id := cmd.Context(), args[0]
 		opt.Names = names
 		speed := opt.Top > 0 || len(names) > 0
 		switch {
@@ -219,15 +247,21 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(a.out)
 		return nil
-	case "report":
-		fs := a.newFlags("sub report", "sub report <订阅> --name 名称    出口预评估：经该节点探测出口 IP 与时区，并查询第三方评估")
-		name := fs.String("name", "", "订阅中的节点名称")
-		var opt engine.ExitOptions
-		fs.StringVar(&opt.Network, "egress-network", "", "发起评估的 Docker 网络，应与网关的出口网络相同（默认 <容器名前缀>-egress）")
-		id, err := parseWithID(fs, rest)
-		if err != nil {
-			return err
-		}
+	}
+	return cmd
+}
+
+func (a *app) subReportCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "report <订阅>",
+		Short: "出口预评估：经订阅中的节点探测出口 IP 与时区，并查询第三方评估",
+		Args:  exactArgs(1),
+	}
+	name := cmd.Flags().String("name", "", "订阅中的节点名称")
+	var opt engine.ExitOptions
+	cmd.Flags().StringVar(&opt.Network, "egress-network", "", "发起评估的 Docker 网络，应与网关的出口网络相同（默认 <容器名前缀>-egress）")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		ctx, id := cmd.Context(), args[0]
 		if *name == "" {
 			return fmt.Errorf("请用 --name 指定订阅中的节点名称；可用 sub nodes %s 查看", id)
 		}
@@ -261,32 +295,46 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintln(a.out, "24 小时内将该节点添加为落地时沿用以上结果；未指定 --tz 时采用以上时区")
 		return nil
-	case "refresh":
-		id, err := parseWithID(a.newFlags("sub refresh", "sub refresh <订阅>"), rest)
-		if err != nil {
-			return err
-		}
-		eng, _, err := a.open(ctx, false)
-		if err != nil {
-			return err
-		}
-		res, err := eng.SubRefresh(ctx, id)
-		if err != nil {
-			return err
-		}
-		a.printRefresh(id, res)
-		return nil
-	case "set":
-		fs := a.newFlags("sub set", "sub set <订阅> [--url-file 文件 | --file 文件] [--append] [--every 间隔]")
-		urlFile := fs.String("url-file", "", urlFileHelp)
-		file := fs.String("file", "", contentFileHelp)
-		appendTo := fs.Bool("append", false, "将 --file 中的分享链接追加到本地订阅的现有内容之后，而非整体替换")
-		every := fs.String("every", "", "远程订阅自动刷新的间隔，例如 12h、30m；off 表示关闭自动刷新。自动刷新仅在 cc-cluster web 或 cc-cluster watch 运行期间执行")
-		id, err := parseWithID(fs, rest)
-		if err != nil {
-			return err
-		}
+	}
+	return cmd
+}
+
+func (a *app) subRefreshCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "refresh <订阅>",
+		Short: "刷新订阅",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, id := cmd.Context(), args[0]
+			eng, _, err := a.open(ctx, false)
+			if err != nil {
+				return err
+			}
+			res, err := eng.SubRefresh(ctx, id)
+			if err != nil {
+				return err
+			}
+			a.printRefresh(id, res)
+			return nil
+		},
+	}
+}
+
+func (a *app) subSetCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "set <订阅>",
+		Short: "修改订阅的来源或自动刷新的间隔",
+		Args:  exactArgs(1),
+	}
+	fs := cmd.Flags()
+	urlFile := fs.String("url-file", "", urlFileHelp)
+	file := fs.String("file", "", contentFileHelp)
+	appendTo := fs.Bool("append", false, "将 --file 中的分享链接追加到本地订阅的现有内容之后，而非整体替换")
+	every := fs.String("every", "", "远程订阅自动刷新的间隔，例如 12h、30m；off 表示关闭自动刷新。自动刷新仅在 cc-cluster web 或 cc-cluster watch 运行期间执行")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		ctx, id := cmd.Context(), args[0]
 		var interval time.Duration
+		var err error
 		if *every != "" && *every != "off" {
 			if interval, err = time.ParseDuration(*every); err != nil || interval <= 0 {
 				return fmt.Errorf("--every 的值 %q 无效，应为 12h、30m 等时间间隔，或 off", *every)
@@ -319,69 +367,82 @@ func (a *app) cmdSub(ctx context.Context, args []string) error {
 			}
 		}
 		return nil
-	case "auto-test":
-		fs := a.newFlags("sub auto-test", "sub auto-test [间隔|off]    定期测试订阅节点的间隔，例如 1h、6h；off 表示关闭；不带参数时显示当前设置")
-		if err := parse(fs, rest); err != nil {
-			return err
-		}
-		if fs.NArg() > 1 {
-			fs.Usage()
-			return errUsage
-		}
-		eng, _, err := a.open(ctx, false)
-		if err != nil {
-			return err
-		}
-		switch v := fs.Arg(0); v {
-		case "":
-		case "off":
-			if err := eng.SetSubTestEvery(0); err != nil {
-				return err
-			}
-		default:
-			every, err := time.ParseDuration(v)
-			if err != nil || every <= 0 {
-				return fmt.Errorf("间隔 %q 无效，应为 1h、6h 等时间间隔，或 off", v)
-			}
-			if err := eng.SetSubTestEvery(every); err != nil {
-				return err
-			}
-		}
-		if every := eng.SubTestEvery(); every > 0 {
-			fmt.Fprintf(a.out, "定期测试：%s测试一次各订阅全部节点的延迟，出口 IP 每个节点每天至多取一次；仅在 cc-cluster web 或 cc-cluster watch 运行期间执行\n", engine.SubTestEveryText(every))
-		} else {
-			fmt.Fprintln(a.out, "定期测试：已关闭；可执行 cc-cluster sub auto-test 1h 开启")
-		}
-		return nil
-	case "rm":
-		id, err := parseWithID(a.newFlags("sub rm", "sub rm <订阅>"), rest)
-		if err != nil {
-			return err
-		}
-		eng, _, err := a.open(ctx, false)
-		if err != nil {
-			return err
-		}
-		return eng.SubRemove(id)
 	}
-	fmt.Fprintf(a.errw, "未知的 sub 子命令 %q\n", sub)
-	return errUsage
+	return cmd
 }
 
-func (a *app) subAdd(ctx context.Context, args []string) error {
-	fs := a.newFlags("sub add", "sub add <订阅> [--url-file 文件 | --file 文件] [--note 备注]")
-	urlFile := fs.String("url-file", "", urlFileHelp)
-	file := fs.String("file", "", contentFileHelp)
-	note := fs.String("note", "", noteHelp)
-	id, err := parseWithID(fs, args)
-	if err != nil {
-		return err
+func (a *app) subAutoTestCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "auto-test [间隔|off]",
+		Short: "定期测试订阅节点的间隔，例如 1h、6h；off 表示关闭；不带参数时显示当前设置",
+		Args:  posArgs(0, 1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			eng, _, err := a.open(cmd.Context(), false)
+			if err != nil {
+				return err
+			}
+			v := ""
+			if len(args) > 0 {
+				v = args[0]
+			}
+			switch v {
+			case "":
+			case "off":
+				if err := eng.SetSubTestEvery(0); err != nil {
+					return err
+				}
+			default:
+				every, err := time.ParseDuration(v)
+				if err != nil || every <= 0 {
+					return fmt.Errorf("间隔 %q 无效，应为 1h、6h 等时间间隔，或 off", v)
+				}
+				if err := eng.SetSubTestEvery(every); err != nil {
+					return err
+				}
+			}
+			if every := eng.SubTestEvery(); every > 0 {
+				fmt.Fprintf(a.out, "定期测试：%s测试一次各订阅全部节点的延迟，出口 IP 每个节点每天至多取一次；仅在 cc-cluster web 或 cc-cluster watch 运行期间执行\n", engine.SubTestEveryText(every))
+			} else {
+				fmt.Fprintln(a.out, "定期测试：已关闭；可执行 cc-cluster sub auto-test 1h 开启")
+			}
+			return nil
+		},
 	}
-	in, err := a.subInput(*urlFile, *file, true)
-	if err != nil {
-		return err
+}
+
+func (a *app) subRmCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "rm <订阅>",
+		Short: "删除订阅",
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			eng, _, err := a.open(cmd.Context(), false)
+			if err != nil {
+				return err
+			}
+			return eng.SubRemove(args[0])
+		},
 	}
-	return a.addSub(ctx, id, strings.TrimSpace(*note), in)
+}
+
+func (a *app) subAddCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "add <订阅>",
+		Short: "添加订阅",
+		Long:  "添加订阅。远程订阅用 --url-file 指定保存地址的文件，本地订阅用 --file 指定内容；都未指定时在终端中询问订阅地址。",
+		Args:  exactArgs(1),
+	}
+	urlFile := cmd.Flags().String("url-file", "", urlFileHelp)
+	file := cmd.Flags().String("file", "", contentFileHelp)
+	note := cmd.Flags().String("note", "", noteHelp)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		in, err := a.subInput(*urlFile, *file, true)
+		if err != nil {
+			return err
+		}
+		return a.addSub(cmd.Context(), args[0], strings.TrimSpace(*note), in)
+	}
+	return cmd
 }
 
 const (
