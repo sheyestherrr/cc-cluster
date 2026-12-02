@@ -766,7 +766,7 @@ func (a *app) slotCmd() *cobra.Command {
 	return group("slot", "工作槽位",
 		a.slotAddCmd(), a.slotListCmd(), a.noteCmd(engine.KindSlot, "槽位", objSlot), a.slotSetCmd(), a.slotUpCmd(),
 		a.slotStopCmd(), a.slotHoldCmd(), a.slotReleaseCmd(), a.slotRmCmd(), a.slotExecCmd(), a.enterCmd("enter"),
-		a.slotMountsCmd(), a.slotMountCmd(), a.slotUnmountCmd())
+		a.slotMountsCmd(), a.slotMountCmd(), a.slotUnmountCmd(), a.slotSessionsCmd())
 }
 
 func (a *app) slotListCmd() *cobra.Command {
@@ -801,7 +801,11 @@ func (a *app) slotUpCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		res, err := eng.SlotUp(ctx, id, engine.UpOptions{Recreate: *recreate})
+		opt := engine.UpOptions{Recreate: *recreate}
+		if *recreate {
+			opt.BeforeRecreate = func(ctx context.Context) error { return a.confirmInterrupt(ctx, eng, id, "重建 worker ") }
+		}
+		res, err := eng.SlotUp(ctx, id, opt)
 		if err != nil {
 			return err
 		}
@@ -821,6 +825,9 @@ func (a *app) slotStopCmd() *cobra.Command {
 			ctx := cmd.Context()
 			eng, _, err := a.open(ctx, true)
 			if err != nil {
+				return err
+			}
+			if err := a.confirmInterrupt(ctx, eng, args[0], "停止槽位"); err != nil {
 				return err
 			}
 			return eng.SlotStop(ctx, args[0])

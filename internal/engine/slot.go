@@ -564,6 +564,8 @@ func (e *Engine) AddSlot(ctx context.Context, sl model.Slot, opt SlotOptions) (o
 type UpOptions struct {
 	// Recreate 允许在 worker 容器的设置与期望不一致时删掉重建（容器内的进程会结束）。
 	Recreate bool
+	// BeforeRecreate 在确定要重建、旧的 worker 仍在运行时调用（例如提示将中断的会话）；返回错误则不重建。
+	BeforeRecreate func(ctx context.Context) error
 	// skipBackupCheck 不验证候选中转能否接通落地（刚换完中转、已经验证过时）。
 	skipBackupCheck bool
 	// sameExit 不为空时，链路出口必须仍是这个地址，否则不接线（节点的连接改变后重新核对时）。
@@ -688,7 +690,7 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 	e.refreshExitReport(ctx, rt, link, &landing, chainIP, false)
 	p.landings[id] = landing
 
-	wc, err := e.ensureWorker(ctx, slot, ident, landing, opt.Recreate)
+	wc, err := e.ensureWorker(ctx, slot, ident, landing, opt)
 	if err != nil {
 		return res, err
 	}
@@ -861,7 +863,8 @@ func legacyWorkerDigest(p workerParams, ident model.Identity, extra map[string][
 }
 
 // ensureWorker 确保 worker 容器存在并在运行。容器以 --network none 启动，此时没有网络。
-func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.Identity, landing model.Node, recreate bool) (dockerapi.Container, error) {
+func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.Identity, landing model.Node, opt UpOptions) (dockerapi.Container, error) {
+	recreate := opt.Recreate
 	var none dockerapi.Container
 	name := e.WorkerContainer(slot.ID)
 	image := slot.Image
@@ -934,6 +937,11 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 				Msg: fmt.Sprintf("槽位 %s 的 worker 容器与当前配置不一致；重建将结束容器内的进程", slot.ID),
 				CLI: fmt.Sprintf("，确认后请执行 slot up %s --recreate", slot.ID),
 				Web: "，确认后请在该槽位的菜单中选择“重建 worker 并接线”",
+			}
+		}
+		if c.State.Running && opt.BeforeRecreate != nil {
+			if err := opt.BeforeRecreate(ctx); err != nil {
+				return none, err
 			}
 		}
 		e.logf("重建 worker 容器 %s", name)

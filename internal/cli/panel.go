@@ -129,7 +129,12 @@ func (a *app) menuSlot(ctx context.Context) error {
 	}
 	items := []menuItem{
 		{"启动 / 重新接线", func(ctx context.Context) error { return a.upSlot(ctx, eng, id) }},
-		{"停止（保留 HOME 与身份）", func(ctx context.Context) error { return eng.SlotStop(ctx, id) }},
+		{"停止（保留 HOME 与身份）", func(ctx context.Context) error {
+			if err := a.confirmInterrupt(ctx, eng, id, "停止槽位"); err != nil {
+				return err
+			}
+			return eng.SlotStop(ctx, id)
+		}},
 		{"立即断网并保持", func(ctx context.Context) error {
 			reason, err := a.ask("原因（选填）", "")
 			if err != nil {
@@ -173,7 +178,11 @@ func (a *app) menuSlot(ctx context.Context) error {
 func (a *app) upSlot(ctx context.Context, eng *engine.Engine, id string) error {
 	res, err := eng.SlotUp(ctx, id, engine.UpOptions{})
 	if err != nil && strings.Contains(err.Error(), "--recreate") {
-		ok, cerr := a.confirm("槽位 "+id+" 的 worker 与当前配置不一致，需要重建：HOME 保留，容器内正在运行的进程将结束。是否继续？", false)
+		msg := "槽位 " + id + " 的 worker 与当前配置不一致，需要重建：HOME 保留，容器内正在运行的进程将结束。"
+		if note := interruptNote(ctx, eng, id); note != "" {
+			msg += "其中有 " + note + "（对话记录保留）。"
+		}
+		ok, cerr := a.confirm(msg+"是否继续？", false)
 		if cerr != nil || !ok {
 			return errCancelled
 		}
