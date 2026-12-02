@@ -4,6 +4,44 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.9
+
+命令行改用新的参数解析并支持 Tab 补全，网关可加上或去掉中转，worker 镜像由 1.84 GB 减至 1.07 GB，槽内安装 Claude Code 时可选用 npm，新增旧版本镜像的清理与“.git 只读”选项。
+
+- **不兼容：命令行的写法**：长参数只接受双横线的写法，`-data-dir`、`-yes` 这类单横线的写法不再有效，请改为 `--data-dir`、`--yes`（文档与安装脚本原本均为双横线）。位置参数多于用法时报错，不再忽略多出的部分。其他变化：`--data-dir` 可以写在命令之后；只用于归类的命令（如 `slot`、`node`）不带子命令时显示帮助，退出码为 0；`slot exec <槽位>` 之后的内容原样作为命令，命令自身的选项不必写在 `--` 之后。
+- **命令补全**：按 Tab 补全子命令、参数名，以及槽位、节点、网关、订阅、通知渠道的名称，候选附说明或备注。`cc-cluster completion install` 为当前 shell（bash、zsh、fish）启用，修改启动文件前先列出内容并询问；安装脚本在最后执行这一步，设置 `CC_CLUSTER_NO_COMPLETION=1` 时跳过。
+- **网关加上或去掉中转**：`cc-cluster gateway unset-transit <网关>` 去掉中转（连同备用中转），各槽位直连自己的出口；去掉前验证网关能直连各槽位的落地，无法连接时不去掉（`--skip-check` 跳过验证）。`gateway set-transit` 也可为不带中转的网关加上中转，自动创建的 `direct`、`direct-N` 网关除外。网页中，不带中转的网关详情显示“设置中转”，“更换中转”对话框可选“不经中转”。两者均在线生效，之后重新核对已就绪槽位的出口。
+- **worker 镜像**：底包改为 `node:24-bookworm-slim`，另装编译原生模块所需的 build-essential 与 python3，大小由 1.84 GB 减至 1.07 GB（未压缩）。不再包含 MySQL、PostgreSQL、ImageMagick 等库的开发头文件，ImageMagick、mercurial、subversion 与手册页（`man`）；需要时以发布的 worker 镜像为基础另建镜像，用 `slot set <槽位> --image` 指定。
+- **安装 Claude Code**：槽内首次安装时选择安装方式：npm（默认）或官方安装脚本，两者安装的是同一个程序。用 npm 安装时，槽内 npm 的全局安装目录设为 `~/.local`。已安装的槽位不受影响。
+- **清理旧版本镜像**：`cc-cluster images prune` 或网页“系统”页的“清理旧版本镜像”，确认后删除本项目发布的、版本比当前设置旧的网关镜像与 worker 镜像。各槽位单独指定的与本机任何容器（含已停止的）在用的镜像不删除。`cc-cluster doctor` 报告可删除的数量，`update --images` 成功后提示清理。同一台机器上另有数据目录、其网关已停止时，它使用的旧版本镜像也会被删除。
+- **.git 只读**：读写挂载的项目中，槽内可以改写 `.git/hooks` 与 `.git/config`，之后在宿主上执行 `git` 时，其中配置的命令以宿主用户的权限运行。按槽位的“.git 只读”（`slot add --git-readonly`、`slot set <槽位> --git-readonly`，网页中为新建槽位与“修改配置”中的开关）将每个读写挂载的目录本身及其下一级目录中已存在的 `.git` 再以只读方式挂载，默认关闭；开启后槽内无法提交。已有槽位在重建 worker 后生效。
+- **说明**：README 的“注意事项”增加两条：docker 组的权限相当于宿主的 root；读写挂载的项目可被用来在宿主上执行代码。
+
+升级：
+
+1. 执行 `cc-cluster update`。从 v0.0.8 更新时不提示启用命令补全，请执行 `cc-cluster completion install`。
+2. 在槽位空闲时执行 `cc-cluster update --images`，然后将各网关停止后重新启动，并重建各槽位的 worker：命令行为 `cc-cluster gateway down <网关> --force`、`cc-cluster gateway up <网关>`、`cc-cluster slot up <槽位> --recreate`，网页中为网关的停止与启动、槽位的“重建 worker 并接线”。槽位的 HOME（含已安装的 Claude Code）与身份保留。之后可执行 `cc-cluster images prune` 删除旧版本的镜像。不更新镜像时可继续使用 v0.0.8 的镜像。
+3. 将脚本中单横线的长参数改为双横线。
+
+---
+
+The command line moves to a new argument parser and gains Tab completion, gateways can add or remove their transit, the worker image shrinks from 1.84 GB to 1.07 GB, Claude Code can be installed in a slot with npm, and old images can be cleaned up and `.git` mounted read-only.
+
+- **Breaking: command-line syntax**: long flags only accept the double-dash form; single-dash forms such as `-data-dir` and `-yes` no longer work, use `--data-dir` and `--yes` instead (the docs and install script already use double dashes). Extra positional arguments are now an error instead of being ignored. Also: `--data-dir` may come after the command; grouping commands such as `slot` and `node` show help and exit 0 when run without a subcommand; everything after `slot exec <slot>` is passed through as the command, so its own options no longer need to follow `--`.
+- **Shell completion**: Tab completes subcommands, flag names, and the names of slots, nodes, gateways, subscriptions and notification channels, with descriptions or notes. `cc-cluster completion install` enables it for the current shell (bash, zsh, fish), listing what will be added to the startup file and asking first; the install script runs it at the end and skips it when `CC_CLUSTER_NO_COMPLETION=1` is set.
+- **Add or remove a gateway's transit**: `cc-cluster gateway unset-transit <gateway>` removes the transit (including backups) so each slot connects to its exit directly; it first checks that the gateway can reach every slot's landing directly and refuses if not (`--skip-check` skips the check). `gateway set-transit` can now also add a transit to a gateway without one, except the automatically created `direct` and `direct-N` gateways. In the web UI, a gateway without a transit shows 设置中转 (set transit), and the 更换中转 (change transit) dialog offers 不经中转 (no transit). Both take effect online and then recheck the exits of ready slots.
+- **Worker image**: the base is now `node:24-bookworm-slim` plus build-essential and python3 for building native modules, reducing the size from 1.84 GB to 1.07 GB (uncompressed). Development headers for MySQL, PostgreSQL, ImageMagick and other libraries, ImageMagick itself, mercurial, subversion and man pages (`man`) are no longer included; if you need them, build an image on top of the released worker image and set it with `slot set <slot> --image`.
+- **Installing Claude Code**: the first install in a slot asks for the method: npm (default) or the official install script; both install the same program. With npm, the slot's npm global prefix is set to `~/.local`. Slots that already have Claude Code are unaffected.
+- **Clean up old images**: `cc-cluster images prune` or 清理旧版本镜像 (clean up old images) on the 系统 (system) page deletes, after confirmation, released gateway and worker images older than the current setting. Images set for individual slots or used by any container on the host (including stopped ones) are kept. `cc-cluster doctor` reports how many can be deleted, and `update --images` suggests the cleanup when it succeeds. If another data directory on the same host has a stopped gateway, the old image it uses is deleted too.
+- **Read-only .git**: in a project mounted read-write, the slot can rewrite `.git/hooks` and `.git/config`, and commands configured there run with the host user's privileges the next time `git` runs on the host. The per-slot .git 只读 (read-only .git) option (`slot add --git-readonly`, `slot set <slot> --git-readonly`, or the switch when creating a slot and in 修改配置 (edit configuration) in the web UI) mounts the existing `.git` in each read-write mount and in its immediate subdirectories again as read-only. It is off by default; when on, commits cannot be made in the slot. For existing slots it takes effect after the worker is recreated.
+- **Docs**: the README's notes add two items: membership in the docker group is equivalent to root on the host, and projects mounted read-write can be used to run code on the host.
+
+To upgrade:
+
+1. Run `cc-cluster update`. Updating from v0.0.8 does not suggest enabling completion, so run `cc-cluster completion install`.
+2. While the slots are idle, run `cc-cluster update --images`, then stop and start each gateway and recreate each slot's worker: `cc-cluster gateway down <gateway> --force`, `cc-cluster gateway up <gateway>` and `cc-cluster slot up <slot> --recreate` on the command line, or stopping and starting the gateway and 重建 worker 并接线 (recreate worker and connect) for each slot in the web UI. Slot HOMEs (including installed Claude Code) and identities are kept. Then run `cc-cluster images prune` to delete the old images. You can keep using the v0.0.8 images if you do not update them.
+3. Change single-dash long flags in your scripts to double dashes.
+
 ## v0.0.8
 
 订阅列表改为表格、订阅可停用，操作结果统一以提示条显示，延迟改为在已建立的连接上计时，以及 root 用户与 `~/` 挂载目录的报错修复。
