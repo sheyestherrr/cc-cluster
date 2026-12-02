@@ -225,6 +225,17 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 	if err := a.offerClaudeInstall(docker, worker, st, req); err != nil {
 		return err
 	}
+	// 该目录有后台会话时先让使用者选择接回还是新建；给了 claude 的参数时按参数执行，不询问。
+	attach := false
+	if req.Claude && a.interactive && len(req.Command) == 0 && eng.HasClaudeJobs(req.Slot) {
+		args, err := a.pickClaudeSession(inside, func() ([]engine.ClaudeSession, error) {
+			return eng.ClaudeSessions(ctx, req.Slot, inside, false)
+		})
+		if err != nil {
+			return err
+		}
+		req.Command, attach = args, len(args) > 0 && args[0] == "attach"
+	}
 
 	// 开启了宿主桥接：确保该槽的宿主 tmux 在运行（第一个 session 的工作目录就是这次进入的目录）。
 	// 桥接起不来不妨碍进入槽位，只是槽内用不了 tmux 工具。
@@ -242,9 +253,10 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 	switch {
 	case req.Claude:
 		command = append([]string{"claude"}, req.Command...)
-		if bridged {
+		if bridged && !attach {
 			// 只在这一次启动里告诉 Claude Code 有这个 MCP 服务器，不改它自己的配置文件。
 			// 放在用户给的参数之后：这个选项可以带多个值，放在前面会把紧跟着的提示词也当成配置文件。
+			// 接回的会话沿用它启动时的配置，claude attach 不接受这个选项。
 			command = append(command, "--mcp-config", engine.TmuxMCPConfig)
 		}
 	case len(req.Command) > 0:
@@ -380,4 +392,58 @@ func (a *app) offerClaudeInstall(docker, worker string, st *store.Store, req ent
 		return fmt.Errorf("安装 Claude Code 失败：%w", err)
 	}
 	return nil
+}
+
+// claudeStates 是后台会话状态的名称，与 claude agents 的分组一致。
+var claudeStates = map[string]string{
+	"working": "运行中",
+	"blocked": "等待输入",
+	"done":    "已完成",
+	"failed":  "失败",
+	"stopped": "已停止",
+}
+
+// pickClaudeSession 在目录 dir（容器内路径）有后台会话时，让使用者选择新建会话、接回其中一个或打开会话列表，
+// 返回传给 claude 的参数；新建时为空。list 列出该目录的会话，查询失败不妨碍进入，按新建处理。
+func (a *app) pickClaudeSession(dir string, list func() ([]engine.ClaudeSession, error)) ([]string, error) {
+	sessions, err := list()
+	if err != nil {
+		return nil, nil
+	}
+	var bg []engine.ClaudeSession
+	for _, s := range sessions {
+		if s.Background() {
+			bg = append(bg, s)
+		}
+	}
+	if len(bg) == 0 {
+		return nil, nil
+	}
+	items := []string{"新建会话"}
+	for _, s := range bg {
+		name := s.Name
+		if name == "" {
+			name = s.ID
+		}
+		if r := []rune(name); len(r) > 40 {
+			name = string(r[:39]) + "…"
+		}
+		state := claudeStates[s.State]
+		if state == "" {
+			state = s.State
+		}
+		items = append(items, fmt.Sprintf("接回 %s（%s）", name, state))
+	}
+	items = append(items, "打开会话列表")
+	fmt.Fprintf(a.out, "目录 %s 有 %d 个后台会话。\n", dir, len(bg))
+	i, err := a.choose("选择操作：", items, 0)
+	switch {
+	case err != nil:
+		return nil, err
+	case i == 0:
+		return nil, nil
+	case i == len(items)-1:
+		return []string{"agents", "--cwd", dir}, nil
+	}
+	return []string{"attach", bg[i-1].ID}, nil
 }

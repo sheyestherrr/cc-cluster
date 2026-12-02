@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
@@ -96,5 +97,51 @@ func TestRunTerminal(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("终端断开后用了 %v 才返回", d)
+	}
+}
+
+func TestPickClaudeSession(t *testing.T) {
+	sessions := []engine.ClaudeSession{
+		{ID: "aa11", Name: strings.Repeat("长", 41), Kind: "background", State: "working", PID: 7},
+		{ID: "bb22", Name: "t2", Kind: "background", State: "failed"},
+		{Name: "app-83", Kind: "interactive", PID: 9},
+	}
+	run := func(input string, list []engine.ClaudeSession, listErr error) ([]string, string, error) {
+		t.Helper()
+		var out bytes.Buffer
+		a := &app{out: &out, errw: &out, in: newReader(strings.NewReader(input)), interactive: true}
+		args, err := a.pickClaudeSession("/w/app", func() ([]engine.ClaudeSession, error) { return list, listErr })
+		return args, out.String(), err
+	}
+	// 直接回车：新建会话。只列后台会话，名称过长时截断。
+	args, out, err := run("\n", sessions, nil)
+	if err != nil || args != nil {
+		t.Fatalf("默认：args=%v err=%v", args, err)
+	}
+	for _, want := range []string{"目录 /w/app 有 2 个后台会话", "1) 新建会话", "2) 接回 " + strings.Repeat("长", 39) + "…（运行中）", "3) 接回 t2（失败）", "4) 打开会话列表"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("输出缺少 %q：\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "app-83") {
+		t.Errorf("前台会话不应列出：\n%s", out)
+	}
+	if args, _, _ = run("3\n", sessions, nil); strings.Join(args, " ") != "attach bb22" {
+		t.Errorf("接回：%v", args)
+	}
+	if args, _, _ = run("4\n", sessions, nil); strings.Join(args, " ") != "agents --cwd /w/app" {
+		t.Errorf("会话列表：%v", args)
+	}
+	if _, _, err = run("0\n", sessions, nil); !errors.Is(err, errCancelled) {
+		t.Errorf("取消：%v", err)
+	}
+	// 没有后台会话、查询失败：不询问，新建会话。
+	for _, c := range []struct {
+		list []engine.ClaudeSession
+		err  error
+	}{{sessions[2:], nil}, {nil, errors.New("claude 未运行")}} {
+		if args, out, err := run("", c.list, c.err); args != nil || out != "" || err != nil {
+			t.Errorf("不应询问：args=%v out=%q err=%v", args, out, err)
+		}
 	}
 }
