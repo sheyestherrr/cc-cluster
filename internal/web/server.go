@@ -419,6 +419,7 @@ func (s *Server) Handler(port int) http.Handler {
 		limit, _ := strconv.Atoi(c.r.URL.Query().Get("limit"))
 		return c.eng.ConnLog(c.id, time.Now(), hoursParam(c.r), limit)
 	})
+	api("GET /api/slots/{id}/sessions", true, s.slotSessions)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 	})
@@ -1454,4 +1455,42 @@ func (s *Server) slotUp(c *call) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"exit": res.ExitSummary()}, nil
+}
+
+// claudeSession 是槽内的一个 Claude Code 会话。
+type claudeSession struct {
+	ID         string `json:"id,omitempty"` // 后台会话的短 ID
+	Name       string `json:"name"`
+	Background bool   `json:"background"`
+	State      string `json:"state,omitempty"` // 后台会话：working、blocked、done、failed、stopped
+	Running    bool   `json:"running"`
+	// Interrupt 表示停止或重建 worker 会中断它（见 engine.ClaudeSession.Interruptible）。
+	Interrupt bool   `json:"interrupt"`
+	Cwd       string `json:"cwd"`
+	StartedAt string `json:"started_at,omitempty"`
+}
+
+// slotSessions 列出槽内的 Claude Code 会话（不含已完成的后台会话）；worker 未运行时为空。
+func (s *Server) slotSessions(c *call) (any, error) {
+	status, err := c.eng.SlotStatus(c.ctx, c.id)
+	if err != nil {
+		return nil, err
+	}
+	out := []claudeSession{}
+	if status.State == engine.StateAbsent || status.State == engine.StateStopped {
+		return out, nil
+	}
+	sessions, err := c.eng.ClaudeSessions(c.ctx, c.id, "", false)
+	if err != nil {
+		return nil, fmt.Errorf("无法列出槽位 %s 中的 Claude Code 会话：%w", c.id, err)
+	}
+	for _, x := range sessions {
+		cs := claudeSession{ID: x.ID, Name: x.Name, Background: x.Background(), State: x.State,
+			Running: x.Running(), Interrupt: x.Interruptible(), Cwd: x.Cwd}
+		if x.StartedAt > 0 {
+			cs.StartedAt = time.UnixMilli(x.StartedAt).Format(time.RFC3339)
+		}
+		out = append(out, cs)
+	}
+	return out, nil
 }

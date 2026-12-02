@@ -388,6 +388,22 @@ export interface Traffic {
   slots: Record<string, SlotLive>;
 }
 
+/** 槽内的一个 Claude Code 会话：后台会话可以接回，前台会话是已打开的终端。 */
+export interface ClaudeSession {
+  /** 后台会话的短 ID（claude attach 用）。 */
+  id?: string;
+  name: string;
+  background: boolean;
+  /** 后台会话的状态：working、blocked、done、failed、stopped。 */
+  state?: string;
+  running: boolean;
+  /** 停止或重建 worker 会中断它：正在执行或等待确认的后台会话，以及前台会话。 */
+  interrupt: boolean;
+  /** 启动会话的目录（槽内路径）。 */
+  cwd: string;
+  started_at?: string;
+}
+
 /** 一条当前的连接。看得到目标、流量和时长，看不到 HTTPS 的路径与内容。 */
 export interface Conn {
   id: string;
@@ -629,6 +645,7 @@ export const api = {
   notifyTest: (target: string) => post(`notify/${id(target)}/test`),
   setNotifyRounds: (rounds: number) => post("settings/notify-rounds", { rounds }),
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
+  slotSessions: (slot: string) => get<ClaudeSession[]>(`slots/${id(slot)}/sessions`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
   slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),
 };

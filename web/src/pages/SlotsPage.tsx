@@ -13,6 +13,7 @@ import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
 import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
+import { interruptNote, SlotSessions } from "@/components/SlotSessions";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
 import { SlotTraffic } from "@/components/SlotTraffic";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,17 @@ import { usePolling } from "@/lib/live";
 import { routeHash } from "@/lib/route";
 import { dotTone, isRunning, isWired } from "@/lib/slot-state";
 import { formatBytes, rateText, relativeTime } from "@/lib/utils";
+
+/** 停止或重建 worker 之前，说明将中断的 Claude Code 会话；没有或查询失败时为空。 */
+async function sessionsNote(s: Slot): Promise<string> {
+  if (s.state === "absent" || s.state === "stopped") return "";
+  try {
+    const note = interruptNote(await api.slotSessions(s.id));
+    return note ? `其中有 ${note}，对话记录保留。` : "";
+  } catch {
+    return "";
+  }
+}
 
 interface Props {
   state: State | null;
@@ -127,12 +139,16 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const traffic = usePolling(api.traffic, 5000);
 
   const actions: Actions = {
-    up: (s, recreate = false) => {
+    up: async (s, recreate = false) => {
       const up = () => run(s, recreate ? "重建中…" : "启动中…", () => api.slotUp(s.id, recreate), (r) => `${s.id} 已接线，出口 ${r.data.exit}`);
       if (!recreate) return void up();
-      confirm({ title: `重建槽位 ${s.id} 的 worker？`, text: "将删除并重新创建 worker 容器，槽内正在运行的程序会中断。HOME 与身份保留。", action: "重建", onConfirm: up });
+      const note = await sessionsNote(s);
+      confirm({ title: `重建槽位 ${s.id} 的 worker？`, text: `将删除并重新创建 worker 容器，槽内正在运行的程序会中断。HOME 与身份保留。${note}`, action: "重建", onConfirm: up });
     },
-    stop: (s) => confirm({ title: `停止槽位 ${s.id}？`, text: "将停止 worker 容器并断开接线，槽内正在运行的程序会中断。", action: "停止", onConfirm: () => run(s, "停止中…", () => api.slotStop(s.id), `已停止 ${s.id}`) }),
+    stop: async (s) => {
+      const note = await sessionsNote(s);
+      confirm({ title: `停止槽位 ${s.id}？`, text: `将停止 worker 容器并断开接线，槽内正在运行的程序会中断。${note}`, action: "停止", onConfirm: () => run(s, "停止中…", () => api.slotStop(s.id), `已停止 ${s.id}`) });
+    },
     hold: (s) => run(s, "断网中…", () => api.slotHold(s.id, "通过网页界面手动断网"), `已断开 ${s.id} 的网络`),
     release: (s) => run(s, "解除中…", () => api.slotRelease(s.id), `已解除 ${s.id} 的手动断网，启动后恢复网络`),
     enter: setEntering,
@@ -614,6 +630,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
 
         {tab === "ops" && (
           <div className="platform-detail-tabpanel platform-ops-tabpanel">
+            <SlotSessions s={s} />
             <SlotForwards s={s} />
             <div className="platform-drawer-section-head">
               <h4>运维操作</h4>
