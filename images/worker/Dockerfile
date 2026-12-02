@@ -4,6 +4,10 @@
 # （https://github.com/anthropics/claude-code/tree/main/.devcontainer 的 Dockerfile）：
 # 同样以 Node 官方镜像为底，带 git、gh、jq、fzf、zsh 等日常工具。本文件是重新编写的，没有复制原文。
 #
+# 底包用 slim 版，另装 build-essential 与 python3，够 npm 编译原生模块（node-gyp）。
+# 完整版 node:24-bookworm 比它大约 1 GB，多出的是各种库的开发头文件（MySQL、PostgreSQL、
+# ImageMagick 等）、ImageMagick 本身与 mercurial、subversion。slim 版不带手册页，因此也不装 man-db。
+#
 # 与官方开发容器有意不同的地方：
 #   - 不装 iptables / ipset / iproute2 / dnsutils / aggregate，也没有 init-firewall.sh 与 sudo。
 #     官方用它们在容器内部做域名白名单，需要容器自己有 NET_ADMIN 与 NET_RAW；
@@ -25,7 +29,7 @@
 #
 # 需要别的工具链时，以此为基础另建镜像，再用 slot add --image 指定。
 # 自定义镜像至少要有 /bin/sh、sleep、rm、ln；想让时区生效还需要 tzdata。
-ARG BASE_IMAGE=node:24-bookworm
+ARG BASE_IMAGE=node:24-bookworm-slim
 
 FROM ${BASE_IMAGE} AS tmux-build
 ARG TMUX_VERSION=
@@ -44,8 +48,8 @@ RUN mkdir -p /out \
 FROM ${BASE_IMAGE}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash ca-certificates curl fzf gh git gnupg2 jq less locales man-db nano \
-        openssh-client procps ripgrep tmux tzdata unzip vim zsh \
+        bash build-essential ca-certificates curl file fzf gh git gnupg2 jq less locales nano \
+        netbase openssh-client procps python3 ripgrep tmux tzdata unzip vim wget zsh \
     && rm -rf /var/lib/apt/lists/* \
     && sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
     && locale-gen \
