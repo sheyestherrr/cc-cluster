@@ -980,7 +980,7 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 		}
 	}
 	// 每次都执行：容器可能在管理器之外被重启过，而 Docker 每次启动都会重新生成 resolv.conf。
-	if err := e.settleWorker(ctx, name, tz); err != nil {
+	if err := e.settleWorker(ctx, name, tz, slot.GitReadOnly); err != nil {
 		_ = e.dk.ContainerStop(ctx, name, 0)
 		return none, fmt.Errorf("worker 容器 %s 启动后的整理失败，已停止该容器：%w", name, err)
 	}
@@ -1021,9 +1021,13 @@ func (e *Engine) seedWorker(ctx context.Context, name string, slot model.Slot, i
 }
 
 // settleWorker 在运行中的 worker 里以容器内的 root 身份执行 workerSettleScript。
-func (e *Engine) settleWorker(ctx context.Context, name, tz string) error {
+func (e *Engine) settleWorker(ctx context.Context, name, tz string, gitReadOnly bool) error {
+	env := []string{"CC_DNS=" + workerDNS, "CC_TZ=" + tz}
+	if gitReadOnly {
+		env = append(env, "CC_NO_BG_ISOLATION=1")
+	}
 	res, err := e.dk.Exec(ctx, name, []string{"/bin/sh", "-c", workerSettleScript},
-		dockerapi.ExecOptions{User: "0:0", Env: []string{"CC_DNS=" + workerDNS, "CC_TZ=" + tz}})
+		dockerapi.ExecOptions{User: "0:0", Env: env})
 	if err != nil {
 		return err
 	}

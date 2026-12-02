@@ -1259,6 +1259,11 @@ func TestEndToEnd(t *testing.T) {
 		canWrite := func(p string) string {
 			return e.wsh("b", "touch "+p+" 2>/dev/null && echo rw || echo ro")
 		}
+		// 开启时写入 Claude Code 的托管设置，关掉后台会话的工作树隔离（工作树要写 .git）。
+		bgIsolation := func() string {
+			return e.wsh("b", "cat /etc/claude-code/managed-settings.d/worktree.json 2>/dev/null || echo absent")
+		}
+		const noIsolation = `^\{"worktree": \{"bgIsolation": "none"\}\}$`
 		set := func(on bool) {
 			t.Helper()
 			_, _, err := e.eng.SetSlot(e.ctx, "b", engine.SlotEdit{GitReadOnly: &on})
@@ -1273,6 +1278,7 @@ func TestEndToEnd(t *testing.T) {
 			}
 		}
 		e.expect("关闭时槽内可以写入钩子", `^rw$`, canWrite(proj+"/.git/hooks/pre-commit"))
+		e.expect("关闭时没有关掉后台会话隔离的托管设置", `^absent$`, bgIsolation())
 		must(t, os.Remove(filepath.Join(proj, ".git", "hooks", "pre-commit")))
 
 		set(true)
@@ -1288,6 +1294,7 @@ func TestEndToEnd(t *testing.T) {
 		e.expect("工作树的 .git 文件只读", `^ro$`, e.wsh("b", "{ echo x >> "+wt+"/.git; } 2>/dev/null && echo rw || echo ro"))
 		e.expect("项目中的其他文件可写", `^rw$`, canWrite(proj+"/main.go"))
 		e.expect("更深层级的仓库不在其内", `^rw$`, canWrite(work+"/deep/x/.git/x"))
+		e.expect("开启后写入关掉后台会话隔离的托管设置", noIsolation, bgIsolation())
 		e.expect("开启后仍从自己的落地出站", seenB, e.w("b", "get", ipTarget, "80"))
 		if b, _ := os.ReadFile(filepath.Join(proj, ".git", "config")); string(b) != "[core]\n" {
 			t.Fatalf("宿主上的 .git/config 被改动: %q", b)
@@ -1330,6 +1337,7 @@ func TestEndToEnd(t *testing.T) {
 		set(false)
 		recreate()
 		e.expect("关闭并重建后可以写入", `^rw$`, canWrite(proj+"/.git/hooks/pre-commit"))
+		e.expect("关闭并重建后托管设置已删除", `^absent$`, bgIsolation())
 		must(t, os.RemoveAll(filepath.Join(proj, ".git")))
 		must(t, os.Remove(filepath.Join(wt, ".git")))
 		must(t, os.RemoveAll(filepath.Join(work, "deep")))

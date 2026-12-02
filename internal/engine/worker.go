@@ -334,12 +334,22 @@ func mergeGroup(base []byte, ident model.Identity, slot model.Slot) []byte {
 //   - 删除 /.dockerenv：这个文件是"我在 Docker 容器里"的直接标记。
 //   - 把 Docker 生成的 /etc/resolv.conf 改写成只有一行 nameserver。
 //   - 镜像里有对应的时区数据时，设置 /etc/localtime 与 /etc/timezone。
+//   - 槽位开启“.git 只读”时，写入 Claude Code 的托管设置，关掉后台会话的工作树隔离；关闭时删除。
+//     后台会话默认先在 .claude/worktrees/ 新建工作树（要写 .git），失败后 Claude Code 拒绝修改文件。
+//     托管设置在容器自己的 /etc 中，只作用于该槽内的 Claude Code，不改 HOME 与项目文件；写不进去不影响启动。
 const workerSettleScript = `set -e
 rm -f /.dockerenv
 printf 'nameserver %s\n' "$CC_DNS" > /etc/resolv.conf
 if [ -n "$CC_TZ" ] && [ -e "/usr/share/zoneinfo/$CC_TZ" ]; then
 	ln -sfn "/usr/share/zoneinfo/$CC_TZ" /etc/localtime
 	printf '%s\n' "$CC_TZ" > /etc/timezone
+fi
+d=/etc/claude-code/managed-settings.d
+if [ -n "$CC_NO_BG_ISOLATION" ]; then
+	{ mkdir -p "$d" && printf '%s\n' '{"worktree": {"bgIsolation": "none"}}' > "$d/worktree.json"; } || true
+else
+	rm -f "$d/worktree.json" 2>/dev/null || true
+	rmdir "$d" /etc/claude-code 2>/dev/null || true
 fi
 `
 
