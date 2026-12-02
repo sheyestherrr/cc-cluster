@@ -209,6 +209,31 @@ func (c *Client) ImageExists(ctx context.Context, ref string) (bool, error) {
 	return err == nil, err
 }
 
+// ImageSummary 是镜像列表里的一项。
+type ImageSummary struct {
+	ID       string   `json:"Id"`
+	RepoTags []string `json:"RepoTags"`
+	// Created 是创建时间（Unix 秒）；Size 含与其他镜像共享的层。
+	Created int64 `json:"Created"`
+	Size    int64 `json:"Size"`
+}
+
+// ImageList 列出名称匹配 reference 的镜像（Docker 的 reference 过滤，可含通配符，例如 "repo/name-*"）。
+func (c *Client) ImageList(ctx context.Context, reference string) ([]ImageSummary, error) {
+	f, err := json.Marshal(map[string][]string{"reference": {reference}})
+	if err != nil {
+		return nil, err
+	}
+	var out []ImageSummary
+	err = c.do(ctx, http.MethodGet, "/images/json", url.Values{"filters": {string(f)}}, nil, &out)
+	return out, err
+}
+
+// ImageRemove 删除一个镜像名。镜像另有其他名称时只去掉这个名称；仍有容器（含已停止的）使用时守护进程拒绝，不强制删除。
+func (c *Client) ImageRemove(ctx context.Context, ref string) error {
+	return c.do(ctx, http.MethodDelete, "/images/"+ref, nil, nil, nil)
+}
+
 // splitImageRef 把镜像名拆成仓库和标签（或摘要）；没有写标签时是 latest。
 func splitImageRef(ref string) (repo, tag string) {
 	if name, digest, ok := strings.Cut(ref, "@"); ok {

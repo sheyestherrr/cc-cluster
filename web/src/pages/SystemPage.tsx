@@ -1,6 +1,6 @@
 // 系统：数据目录、出口评估的开关、运行环境检查与操作记录。
 // 卡片、键值格与数据表的样式取自 Resin（MIT）webui 的样式表，内容是本项目的。
-import { CheckCircle2, Loader2, Pencil, RefreshCw, Stethoscope, XCircle } from "lucide-react";
+import { CheckCircle2, Loader2, Pencil, RefreshCw, Stethoscope, Trash2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Field, FormGrid, SwitchItem } from "@/components/Form";
 import { NotifyPanel } from "@/components/NotifyPanel";
@@ -10,9 +10,9 @@ import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
 import { useErrorToast, useToast } from "@/components/ui/toast";
-import { api, errorText, type Check, type Op, type State } from "@/lib/api";
+import { api, errorText, type Check, type OldImages, type Op, type State } from "@/lib/api";
 import { opDetail, opName } from "@/lib/ops";
-import { clockTime, cn, imageName } from "@/lib/utils";
+import { bytesText, clockTime, cn, dateText, imageName } from "@/lib/utils";
 import { SUB_TEST_HINT, subTestOptions } from "@/pages/PoolPage";
 
 interface Props {
@@ -53,6 +53,7 @@ export function SystemPage({ state, loadError, refresh }: Props) {
   const [images, setImages] = useState<{ gateway: string; worker: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [imagesError, setImagesError] = useState("");
+  const [pruning, setPruning] = useState(false);
   const toast = useToast();
 
   const saveImages = async () => {
@@ -126,9 +127,14 @@ export function SystemPage({ state, loadError, refresh }: Props) {
       <div className="grid items-stretch gap-3.5 min-[1400px]:grid-cols-2">
         <Card className="panel">
           <PanelHead title="集群" hint="版本、镜像与数据目录">
-            <Button variant="outline" size="sm" disabled={!state} onClick={() => state && (setImagesError(""), setImages({ gateway: state.cluster.gateway_image, worker: state.cluster.worker_image }))}>
-              <Pencil />更换镜像
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" size="sm" disabled={!state} onClick={() => state && (setImagesError(""), setImages({ gateway: state.cluster.gateway_image, worker: state.cluster.worker_image }))}>
+                <Pencil />更换镜像
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setPruning(true)}>
+                <Trash2 />清理旧版本镜像
+              </Button>
+            </div>
           </PanelHead>
           <div className="kv-grid two">
             <KV k="版本" v={state?.version} />
@@ -248,6 +254,8 @@ export function SystemPage({ state, loadError, refresh }: Props) {
         </FormGrid>
       </Dialog>
 
+      <PruneDialog open={pruning} onClose={() => setPruning(false)} onDone={() => void loadOps()} />
+
       <Card className="panel">
         <PanelHead title="致谢" hint="用到的开源项目" />
         <div className="text-[13px] leading-6 text-fg-2">
@@ -257,5 +265,95 @@ export function SystemPage({ state, loadError, refresh }: Props) {
         </div>
       </Card>
     </Page>
+  );
+}
+
+/** 清理旧版本镜像：打开时查找一次，确认后删除列出的镜像。 */
+function PruneDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
+  const [found, setFound] = useState<OldImages | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const toast = useToast();
+
+  useEffect(() => {
+    if (!open) return;
+    setFound(null);
+    setError("");
+    let live = true;
+    api.oldImages().then(
+      (r) => live && setFound(r),
+      (e) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open]);
+
+  const images = found?.images ?? [];
+  const prune = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api.pruneImages(images.map((i) => i.ref));
+      onDone();
+      onClose();
+      toast(`已删除 ${r.data.removed.length} 个镜像`);
+    } catch (e) {
+      // 部分镜像未删除时重新查找，列表与实际一致。
+      setError(errorText(e));
+      onDone();
+      api.oldImages().then(setFound, () => {});
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="清理旧版本镜像"
+      error={error}
+      busy={busy}
+      description="删除本项目发布的、版本比当前设置旧的网关镜像与 worker 镜像。各槽位单独指定的镜像，以及本机任何容器（含已停止的）在用的镜像不在其中：运行中的网关与 worker 仍使用旧版本时，先将网关停止后重新启动、重建 worker。"
+      className="mid"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>取消</Button>
+          <Button variant="destructive" disabled={busy || !images.length} onClick={() => void prune()}>
+            {busy ? "删除中…" : images.length ? `删除 ${images.length} 个镜像` : "删除"}
+          </Button>
+        </>
+      }
+    >
+      {!found && !error && <div className="empty-box plain"><p>查找中…</p></div>}
+      {found?.notes.map((n) => <div key={n} className="callout callout-warning"><span>{n}</span></div>)}
+      {found && !images.length && <div className="empty-box plain"><p>没有可删除的旧版本镜像。</p></div>}
+      {!!images.length && (
+        <>
+          <div className="data-table-wrap !mt-0">
+            <table className="data-table compact">
+              <thead>
+                <tr>
+                  <th>镜像</th>
+                  <th>大小</th>
+                  <th>创建时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {images.map((i) => (
+                  <tr key={i.ref}>
+                    <td className="cell-main mono break-all">{i.ref}</td>
+                    <td className="mono whitespace-nowrap">{bytesText(i.size)}</td>
+                    <td className="mono cell-sub whitespace-nowrap">{dateText(i.created)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="field-hint">大小含与其他镜像共享的层，实际释放的空间可能更少。同一台机器上另有数据目录、其网关已停止时，它使用的旧版本镜像也会被删除，再次启动前需重新拉取。</p>
+        </>
+      )}
+    </Dialog>
   );
 }

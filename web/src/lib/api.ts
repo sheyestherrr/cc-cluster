@@ -357,6 +357,19 @@ export interface Check {
   detail: string;
 }
 
+/** 可删除的旧版本镜像。size 含与其他镜像共享的层。 */
+export interface OldImage {
+  ref: string;
+  size: number;
+  created: string;
+}
+
+export interface OldImages {
+  images: OldImage[];
+  /** 当前设置不是本项目发布的版本、无法判断新旧时的说明。 */
+  notes: string[];
+}
+
 /** 一个槽位此刻的流量：速率是最近两次采样之间的平均（字节每秒），up / down 是接线以来的累计字节。 */
 export interface SlotLive {
   up_bps: number;
@@ -589,6 +602,8 @@ export const api = {
   setExitReportAuto: (auto: boolean) => post("settings/exit-report", { auto }),
   setSubTestEvery: (minutes: number) => post("settings/sub-test", { minutes }),
   setImages: (gateway_image: string, worker_image: string) => post("settings/images", { gateway_image, worker_image }),
+  oldImages: () => get<OldImages>("images/old"),
+  pruneImages: (refs: string[]) => post<{ removed: string[] }>("images/prune", { refs }),
   gatewayUp: (gw: string) => post(`gateways/${id(gw)}/up`),
   gatewayDown: (gw: string, force: boolean) => post(`gateways/${id(gw)}/down`, { force }),
   removeGateway: (gw: string) => del(`gateways/${id(gw)}`),

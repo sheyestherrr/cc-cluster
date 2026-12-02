@@ -244,6 +244,43 @@ func TestImagePull(t *testing.T) {
 	}
 }
 
+func TestImageListAndRemove(t *testing.T) {
+	var got []string
+	c := fakeDaemon(t, "1.44", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path+" "+r.URL.Query().Get("filters"))
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`[{"Id":"sha256:1","RepoTags":["r/x-gateway:v0.0.1"],"Created":5,"Size":7}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"Untagged":"r/x-gateway:v0.0.1"}]`))
+	}))
+	imgs, err := c.ImageList(context.Background(), "r/x-*")
+	if err != nil || len(imgs) != 1 || imgs[0].RepoTags[0] != "r/x-gateway:v0.0.1" || imgs[0].Size != 7 || imgs[0].Created != 5 {
+		t.Fatalf("镜像列表不对: %+v %v", imgs, err)
+	}
+	if err := c.ImageRemove(context.Background(), "r/x-gateway:v0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !strings.HasSuffix(got[0], `/images/json {"reference":["r/x-*"]}`) || !strings.HasPrefix(got[1], "DELETE ") || !strings.HasSuffix(got[1], "/images/r/x-gateway:v0.0.1 ") {
+		t.Fatalf("请求不对: %q", got)
+	}
+}
+
+func TestContainerListAll(t *testing.T) {
+	var q string
+	c := fakeDaemon(t, "1.44", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.RawQuery
+		_, _ = w.Write([]byte(`[{"Id":"abc","Image":"img:1","ImageID":"sha256:9"}]`))
+	}))
+	out, err := c.ContainerList(context.Background(), nil)
+	if err != nil || len(out) != 1 || out[0].Image != "img:1" || out[0].ImageID != "sha256:9" {
+		t.Fatalf("列表结果不对: %+v %v", out, err)
+	}
+	if strings.Contains(q, "filters") || !strings.Contains(q, "all=1") {
+		t.Fatalf("不带标签时应列出全部容器（含已停止的）: %s", q)
+	}
+}
+
 func TestContainerListFiltersByLabel(t *testing.T) {
 	var filters string
 	c := fakeDaemon(t, "1.44", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

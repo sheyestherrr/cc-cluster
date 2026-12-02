@@ -354,6 +354,9 @@ func TestImageVersion(t *testing.T) {
 			t.Errorf("%s 应认作发布的镜像（%s），得到 %q %v", ref, want, got, ok)
 		}
 	}
+	if kind, v, ok := ParseImage(w); !ok || kind != "worker" || v != "v0.0.3" {
+		t.Errorf("ParseImage 应给出种类与版本: %q %q %v", kind, v, ok)
+	}
 	// 自己构建的、别人的、按摘要固定的、滚动标签的都不算，更新时不碰。
 	for _, ref := range []string{"", "cc-cluster-gateway:dev", "ghcr.io/someone/cc-cluster-gateway:v0.0.3", ImageRepo + "gateway", ImageRepo + "gateway:latest", ImageRepo + "other:v0.0.3", ImageRepo + "gateway@sha256:abcd", ImageRepo + "gateway:v0.0.3@sha256:abcd"} {
 		if got, ok := ImageVersion(ref); ok {

@@ -12,6 +12,7 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/netplan"
+	"github.com/sheyestherrr/cc-cluster/internal/update"
 )
 
 // 槽位状态。只有 StateReady 允许进入。
@@ -206,6 +207,19 @@ func (e *Engine) Doctor(ctx context.Context) []Check {
 	add("网关镜像 "+gwImage, hasGW && err == nil, imageDetail(hasGW, err, imageHint(gwImage)))
 	hasW, err := e.dk.ImageExists(ctx, e.cl.WorkerImage)
 	add("worker 镜像 "+e.cl.WorkerImage, hasW && err == nil, imageDetail(hasW, err, imageHint(e.cl.WorkerImage)))
+	// 镜像设置是本项目发布的版本时才能判断新旧。可删除的旧版本镜像只提示，不算未通过。
+	_, gwRelease := update.ImageVersion(gwImage)
+	_, wRelease := update.ImageVersion(e.cl.WorkerImage)
+	if gwRelease || wRelease {
+		switch old, _, err := e.OldImages(ctx); {
+		case err != nil:
+			add("旧版本镜像", false, err.Error())
+		case len(old) == 0:
+			add("旧版本镜像", true, "没有可删除的旧版本镜像")
+		default:
+			add("旧版本镜像", true, fmt.Sprintf("%d 个可删除；执行 cc-cluster images prune，或在网页界面的“系统”页点击“清理旧版本镜像”", len(old)))
+		}
+	}
 	if !hasGW {
 		add("容器内网络能力", false, "未找到网关镜像，已跳过")
 		return out

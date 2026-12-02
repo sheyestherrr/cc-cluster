@@ -225,6 +225,7 @@ func (a *app) updateImages(ctx context.Context, v string, change bool) error {
 	c = eng.Cluster()
 	fmt.Fprintf(a.out, "镜像设置已更新：\n  网关    %s\n  worker  %s\n", c.GatewayImage, c.WorkerImage)
 	fmt.Fprintln(a.out, "运行中的容器仍使用原镜像，所在槽位显示“配置待应用”，持续检测暂停。重启网关、重建 worker 后生效（HOME 与身份保留）。")
+	fmt.Fprintf(a.out, "之后可执行 %s 删除不再使用的旧版本镜像。\n", a.selfCommand("images prune"))
 	return nil
 }
 

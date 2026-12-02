@@ -13,18 +13,24 @@ func Images(v string) (gateway, worker string) {
 // ImageVersion 认出本项目发布的、带版本号的镜像：ref 是其中之一时返回它的版本。
 // 自己构建的、别处来的、按摘要固定的、用 latest 这类滚动标签的都返回假，更新时不碰它们。
 func ImageVersion(ref string) (string, bool) {
+	_, v, ok := ParseImage(ref)
+	return v, ok
+}
+
+// ParseImage 与 ImageVersion 相同，另外返回镜像的种类：gateway 或 worker。
+func ParseImage(ref string) (kind, version string, ok bool) {
 	rest, ok := strings.CutPrefix(ref, ImageRepo)
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	name, tag, ok := strings.Cut(rest, ":")
 	if !ok || (name != "gateway" && name != "worker") {
-		return "", false
+		return "", "", false
 	}
 	if _, ok := parseVersion(tag); !ok {
-		return "", false
+		return "", "", false
 	}
-	return tag, true
+	return name, tag, true
 }
 
 // ImagesVersion 看设置里的两个镜像：其中有本项目发布的、但不是 v 这个版本的，就返回它现在的版本。

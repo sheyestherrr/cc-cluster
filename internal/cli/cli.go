@@ -171,6 +171,66 @@ func (a *app) imagesCmd() *cobra.Command {
 		}
 		return nil
 	}
+	cmd.AddCommand(a.imagesPruneCmd())
+	return cmd
+}
+
+// imagesPruneCmd 删除不再使用的旧版本镜像。
+func (a *app) imagesPruneCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "删除不再使用的旧版本镜像",
+		Long: "删除本项目发布的、版本比当前设置旧的网关镜像与 worker 镜像。\n" +
+			"各槽位单独指定的镜像，以及本机任何容器（含已停止的）在用的镜像不删除：运行中的网关与 worker 仍使用旧版本时，先将网关停止后重新启动、重建 worker。\n" +
+			"同一台机器上另有数据目录、其网关已停止时，它使用的旧版本镜像也会被删除，再次启动前需重新拉取。",
+		Args: noArgs,
+	}
+	yes := cmd.Flags().Bool("yes", false, "不询问，直接删除")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		ctx := cmd.Context()
+		eng, _, err := a.open(ctx, true)
+		if err != nil {
+			return err
+		}
+		old, notes, err := eng.OldImages(ctx)
+		if err != nil {
+			return err
+		}
+		for _, n := range notes {
+			fmt.Fprintln(a.out, n)
+		}
+		if len(old) == 0 {
+			fmt.Fprintln(a.out, "没有可删除的旧版本镜像")
+			return nil
+		}
+		w := a.table()
+		fmt.Fprintln(w, "镜像\t大小\t创建时间")
+		refs := make([]string, len(old))
+		for i, o := range old {
+			refs[i] = o.Ref
+			fmt.Fprintf(w, "%s\t%s\t%s\n", o.Ref, bytesText(o.Size), o.Created.Local().Format("2006-01-02"))
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		if !*yes {
+			if !a.interactive {
+				return errors.New("未删除任何镜像；确认删除以上镜像时加 --yes")
+			}
+			ok, err := a.confirm(fmt.Sprintf("删除以上 %d 个镜像？", len(old)), false)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errCancelled
+			}
+		}
+		removed, err := eng.PruneImages(ctx, refs)
+		if len(removed) > 0 {
+			fmt.Fprintf(a.out, "已删除 %d 个镜像（大小含与其他镜像共享的层，实际释放的空间可能更少）\n", len(removed))
+		}
+		return err
+	}
 	return cmd
 }
 

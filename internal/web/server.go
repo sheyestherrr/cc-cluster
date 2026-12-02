@@ -227,6 +227,30 @@ func (s *Server) Handler(port int) http.Handler {
 		}
 		return nil, c.eng.SetImages(in.GatewayImage, in.WorkerImage)
 	})
+	api("GET /api/images/old", true, func(c *call) (any, error) {
+		old, notes, err := c.eng.OldImages(c.ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]map[string]any, len(old))
+		for i, o := range old {
+			out[i] = map[string]any{"ref": o.Ref, "size": o.Size, "created": o.Created}
+		}
+		return map[string]any{"images": out, "notes": orEmpty(notes)}, nil
+	})
+	api("POST /api/images/prune", true, func(c *call) (any, error) {
+		var in struct {
+			Refs []string `json:"refs"`
+		}
+		if err := c.body(&in); err != nil {
+			return nil, err
+		}
+		removed, err := c.eng.PruneImages(c.ctx, in.Refs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"removed": orEmpty(removed)}, nil
+	})
 
 	// 备注：四类对象同一种写法，note 为空表示清掉。
 	for kind, prefix := range map[string]string{

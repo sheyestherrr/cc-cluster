@@ -201,20 +201,27 @@ type ContainerSummary struct {
 	Names  []string          `json:"Names"`
 	State  string            `json:"State"`
 	Labels map[string]string `json:"Labels"`
+	// Image 是创建时指定的镜像名，ImageID 是它当时对应的镜像。
+	Image   string `json:"Image"`
+	ImageID string `json:"ImageID"`
 }
 
-// ContainerList 列出带有全部给定标签的容器，包括已停止的。
+// ContainerList 列出带有全部给定标签的容器，包括已停止的。labels 为空时列出本机全部容器。
 func (c *Client) ContainerList(ctx context.Context, labels map[string]string) ([]ContainerSummary, error) {
-	var sel []string
-	for k, v := range labels {
-		sel = append(sel, k+"="+v)
-	}
-	f, err := json.Marshal(map[string][]string{"label": sel})
-	if err != nil {
-		return nil, err
+	q := url.Values{"all": {"1"}}
+	if len(labels) > 0 {
+		var sel []string
+		for k, v := range labels {
+			sel = append(sel, k+"="+v)
+		}
+		f, err := json.Marshal(map[string][]string{"label": sel})
+		if err != nil {
+			return nil, err
+		}
+		q.Set("filters", string(f))
 	}
 	var out []ContainerSummary
-	err = c.do(ctx, http.MethodGet, "/containers/json", url.Values{"all": {"1"}, "filters": {string(f)}}, nil, &out)
+	err := c.do(ctx, http.MethodGet, "/containers/json", q, nil, &out)
 	return out, err
 }
 
