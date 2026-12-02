@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -236,41 +238,76 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 		}
 	}
 
-	argv := []string{"docker", "exec", "-i"}
-	if a.interactive {
-		argv = append(argv, "-t")
-	}
-	argv = append(argv, "-w", inside, worker)
+	var command []string
 	switch {
 	case req.Claude:
-		argv = append(argv, "claude")
-		argv = append(argv, req.Command...)
+		command = append([]string{"claude"}, req.Command...)
 		if bridged {
 			// 只在这一次启动里告诉 Claude Code 有这个 MCP 服务器，不改它自己的配置文件。
 			// 放在用户给的参数之后：这个选项可以带多个值，放在前面会把紧跟着的提示词也当成配置文件。
-			argv = append(argv, "--mcp-config", engine.TmuxMCPConfig)
+			command = append(command, "--mcp-config", engine.TmuxMCPConfig)
 		}
 	case len(req.Command) > 0:
-		argv = append(argv, req.Command...)
+		command = req.Command
 	default:
-		argv = append(argv, sl.Shell, "-l")
+		command = []string{sl.Shell, "-l"}
 	}
 	if a.interactive {
-		// 终端交给 docker 命令行处理：本进程被它替换。整个程序只在这里和下面用到 docker 命令行。
-		return syscall.Exec(docker, argv, os.Environ())
+		// 终端交给 docker 命令行处理，本进程留下来等它结束：终端断开时代为结束槽内由它启动的进程（见 engine.TerminalCommand）。
+		wrapped, file := engine.TerminalCommand(command)
+		args := append([]string{"exec", "-i", "-t", "-w", inside, worker}, wrapped...)
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM)
+		defer signal.Stop(sigs)
+		return runTerminal(docker, args, sigs, func(hangup bool) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_ = eng.EndTerminal(ctx, req.Slot, file, hangup)
+		})
 	}
 	// 没有终端时（脚本、管道）作为子进程运行，输出照常转交。
-	cmd := exec.CommandContext(ctx, docker, argv[1:]...)
+	cmd := exec.CommandContext(ctx, docker, append([]string{"exec", "-i", "-w", inside, worker}, command...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.out, a.errw
-	if err := cmd.Run(); err != nil {
-		var ee *exec.ExitError
-		// 被信号终止时退出码为 -1，按普通错误处理。
-		if errors.As(err, &ee) && ee.ExitCode() > 0 {
-			return cmdExit(ee.ExitCode())
-		}
+	return childExit(cmd.Run())
+}
+
+// terminalGrace 是终端断开后等 docker 命令行自行退出的时间，超过后将其结束。
+var terminalGrace = 5 * time.Second
+
+// runTerminal 运行持有终端的 docker 命令行并等它结束，之后调用 end：正常结束时 hangup 为假；
+// 先收到 sigs（终端断开或被要求结束）时 hangup 为真，随后等 docker 命令行退出，退出码为 129。
+func runTerminal(docker string, args []string, sigs <-chan os.Signal, end func(hangup bool)) error {
+	cmd := exec.Command(docker, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return nil
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		end(false)
+		return childExit(err)
+	case <-sigs:
+		end(true)
+		select {
+		case <-done:
+		case <-time.After(terminalGrace):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		return cmdExit(128 + int(syscall.SIGHUP))
+	}
+}
+
+// childExit 把子进程的结果换成命令的结果：以非零退出码结束时原样作为退出码。
+func childExit(err error) error {
+	var ee *exec.ExitError
+	// 被信号终止时退出码为 -1，按普通错误处理。
+	if errors.As(err, &ee) && ee.ExitCode() > 0 {
+		return cmdExit(ee.ExitCode())
+	}
+	return err
 }
 
 // pickMountRoot 从 candidates（可以作为挂载根的目录，由近到远）里决定把哪一级挂进槽位。

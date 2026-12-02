@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
@@ -60,5 +62,39 @@ func TestOfferClaudeInstall(t *testing.T) {
 	}
 	if got, err = run("", true); err != nil || got != "" {
 		t.Fatalf("已安装：err=%v args=%q", err, got)
+	}
+}
+
+func TestRunTerminal(t *testing.T) {
+	docker := filepath.Join(t.TempDir(), "docker")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(docker, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls []bool
+	end := func(hangup bool) { calls = append(calls, hangup) }
+
+	// 正常结束：退出码原样返回，只做清理。
+	write("exit 3")
+	if err := runTerminal(docker, nil, make(chan os.Signal), end); err != cmdExit(3) || len(calls) != 1 || calls[0] {
+		t.Fatalf("正常结束：err=%v calls=%v", err, calls)
+	}
+
+	// 终端断开：先结束槽内的进程，docker 命令行不退出时在宽限时间后被结束，退出码 129。
+	old := terminalGrace
+	terminalGrace = 100 * time.Millisecond
+	defer func() { terminalGrace = old }()
+	write("exec sleep 30")
+	calls = nil
+	sigs := make(chan os.Signal, 1)
+	sigs <- syscall.SIGHUP
+	start := time.Now()
+	if err := runTerminal(docker, nil, sigs, end); err != cmdExit(129) || len(calls) != 1 || !calls[0] {
+		t.Fatalf("终端断开：err=%v calls=%v", err, calls)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("终端断开后用了 %v 才返回", d)
 	}
 }
