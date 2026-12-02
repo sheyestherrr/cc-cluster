@@ -16,11 +16,12 @@ One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre
 - **清理旧版本镜像**：`cc-cluster images prune` 或网页“系统”页的“清理旧版本镜像”，确认后删除本项目发布的、版本比当前设置旧的网关镜像与 worker 镜像。各槽位单独指定的与本机任何容器（含已停止的）在用的镜像不删除。`cc-cluster doctor` 报告可删除的数量，`update --images` 成功后提示清理。同一台机器上另有数据目录、其网关已停止时，它使用的旧版本镜像也会被删除。
 - **.git 只读**：读写挂载的项目中，槽内可以改写 `.git/hooks` 与 `.git/config`，之后在宿主上执行 `git` 时，其中配置的命令以宿主用户的权限运行。按槽位的“.git 只读”（`slot add --git-readonly`、`slot set <槽位> --git-readonly`，网页中为新建槽位与“修改配置”中的开关）将每个读写挂载的目录本身及其下一级目录中已存在的 `.git` 再以只读方式挂载，默认关闭；开启后槽内无法提交。已有槽位在重建 worker 后生效。
 - **说明**：README 的“注意事项”增加两条：docker 组的权限相当于宿主的 root；读写挂载的项目可被用来在宿主上执行代码。
+- 修复：worker 的 `/tmp`、`/var/tmp` 不能执行程序，`go test`、`go run` 等因此失败。二者原是内存中的 tmpfs（Docker 默认不允许在其中执行程序），现改用镜像自带的目录：可以执行，文件在磁盘上，不再计入槽位的内存限额，重建 worker 时清空。已有槽位在重建 worker 后生效，此前不要求重建。
 
 升级：
 
 1. 执行 `cc-cluster update`。从 v0.0.8 更新时不提示启用命令补全，请执行 `cc-cluster completion install`。
-2. 在槽位空闲时执行 `cc-cluster update --images`，然后将各网关停止后重新启动，并重建各槽位的 worker：命令行为 `cc-cluster gateway down <网关> --force`、`cc-cluster gateway up <网关>`、`cc-cluster slot up <槽位> --recreate`，网页中为网关的停止与启动、槽位的“重建 worker 并接线”。槽位的 HOME（含已安装的 Claude Code）与身份保留。之后可执行 `cc-cluster images prune` 删除旧版本的镜像。不更新镜像时可继续使用 v0.0.8 的镜像。
+2. 在槽位空闲时执行 `cc-cluster update --images`，然后将各网关停止后重新启动，并重建各槽位的 worker：命令行为 `cc-cluster gateway down <网关> --force`、`cc-cluster gateway up <网关>`、`cc-cluster slot up <槽位> --recreate`，网页中为网关的停止与启动、槽位的“重建 worker 并接线”。槽位的 HOME（含已安装的 Claude Code）与身份保留。之后可执行 `cc-cluster images prune` 删除旧版本的镜像。不更新镜像时可继续使用 v0.0.8 的镜像，已有槽位无需重建，`/tmp` 的修复在下次重建 worker 时生效。
 3. 将脚本中单横线的长参数改为双横线。
 
 ---
@@ -35,11 +36,12 @@ The command line moves to a new argument parser and gains Tab completion, gatewa
 - **Clean up old images**: `cc-cluster images prune` or 清理旧版本镜像 (clean up old images) on the 系统 (system) page deletes, after confirmation, released gateway and worker images older than the current setting. Images set for individual slots or used by any container on the host (including stopped ones) are kept. `cc-cluster doctor` reports how many can be deleted, and `update --images` suggests the cleanup when it succeeds. If another data directory on the same host has a stopped gateway, the old image it uses is deleted too.
 - **Read-only .git**: in a project mounted read-write, the slot can rewrite `.git/hooks` and `.git/config`, and commands configured there run with the host user's privileges the next time `git` runs on the host. The per-slot .git 只读 (read-only .git) option (`slot add --git-readonly`, `slot set <slot> --git-readonly`, or the switch when creating a slot and in 修改配置 (edit configuration) in the web UI) mounts the existing `.git` in each read-write mount and in its immediate subdirectories again as read-only. It is off by default; when on, commits cannot be made in the slot. For existing slots it takes effect after the worker is recreated.
 - **Docs**: the README's notes add two items: membership in the docker group is equivalent to root on the host, and projects mounted read-write can be used to run code on the host.
+- Fix: programs could not be run from `/tmp` and `/var/tmp` in a worker, which broke `go test`, `go run` and the like. Both were in-memory tmpfs mounts (Docker mounts tmpfs with execution disabled by default); they now use the image's own directories: executable, on disk, no longer counted against the slot's memory limit, and cleared when the worker is recreated. Existing slots get the fix after the worker is recreated; recreation is not required before then.
 
 To upgrade:
 
 1. Run `cc-cluster update`. Updating from v0.0.8 does not suggest enabling completion, so run `cc-cluster completion install`.
-2. While the slots are idle, run `cc-cluster update --images`, then stop and start each gateway and recreate each slot's worker: `cc-cluster gateway down <gateway> --force`, `cc-cluster gateway up <gateway>` and `cc-cluster slot up <slot> --recreate` on the command line, or stopping and starting the gateway and 重建 worker 并接线 (recreate worker and connect) for each slot in the web UI. Slot HOMEs (including installed Claude Code) and identities are kept. Then run `cc-cluster images prune` to delete the old images. You can keep using the v0.0.8 images if you do not update them.
+2. While the slots are idle, run `cc-cluster update --images`, then stop and start each gateway and recreate each slot's worker: `cc-cluster gateway down <gateway> --force`, `cc-cluster gateway up <gateway>` and `cc-cluster slot up <slot> --recreate` on the command line, or stopping and starting the gateway and 重建 worker 并接线 (recreate worker and connect) for each slot in the web UI. Slot HOMEs (including installed Claude Code) and identities are kept. Then run `cc-cluster images prune` to delete the old images. You can keep using the v0.0.8 images if you do not update them; existing slots then need no recreation, and the `/tmp` fix applies the next time the worker is recreated.
 3. Change single-dash long flags in your scripts to double dashes.
 
 ## v0.0.8
