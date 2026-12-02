@@ -16,7 +16,7 @@ type ClaudeSession struct {
 	ID        string `json:"id"`        // 后台会话的短 ID（claude attach 用）
 	SessionID string `json:"sessionId"` // 对话的完整 ID（claude --resume 用）
 	Name      string `json:"name"`
-	Kind      string `json:"kind"`   // background（后台会话）或 interactive（前台会话）
+	Kind      string `json:"kind"`   // background（后台会话）或 interactive（交互式会话）
 	State     string `json:"state"`  // 后台会话：working、blocked、done、failed、stopped
 	Status    string `json:"status"` // 进程在运行时：busy、waiting、idle
 	PID       int    `json:"pid"`
@@ -24,11 +24,17 @@ type ClaudeSession struct {
 	StartedAt int64  `json:"startedAt"` // Unix 毫秒
 }
 
-// Background 表示后台会话（可以 claude attach 接回）。
+// Background 表示后台会话（可以 claude attach 附加）。
 func (s ClaudeSession) Background() bool { return s.Kind == "background" }
 
-// Running 表示会话的进程正在运行：停止或重建 worker 会中断它。
+// Running 表示会话的进程正在运行。
 func (s ClaudeSession) Running() bool { return s.PID > 0 }
+
+// Interruptible 表示停止或重建 worker 会中断它：正在执行或等待确认的后台会话，以及交互式会话（已打开的终端）。
+// 空闲的后台会话不算，停止后照常可以附加。
+func (s ClaudeSession) Interruptible() bool {
+	return s.Running() && (!s.Background() || s.Status == "busy" || s.Status == "waiting")
+}
 
 // HasClaudeJobs 表示槽位 HOME 中有后台会话的记录（~/.claude/jobs 非空）。
 // 没有时不必进容器查询后台会话，省下一次启动 Claude Code 的时间。

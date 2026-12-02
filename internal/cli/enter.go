@@ -225,7 +225,7 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 	if err := a.offerClaudeInstall(docker, worker, st, req); err != nil {
 		return err
 	}
-	// 该目录有后台会话时先让使用者选择接回还是新建；给了 claude 的参数时按参数执行，不询问。
+	// 该目录有后台会话时先让使用者选择附加还是新建；给了 claude 的参数时按参数执行，不询问。
 	attach := false
 	if req.Claude && a.interactive && len(req.Command) == 0 && eng.HasClaudeJobs(req.Slot) {
 		args, err := a.pickClaudeSession(inside, func() ([]engine.ClaudeSession, error) {
@@ -256,7 +256,7 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 		if bridged && !attach {
 			// 只在这一次启动里告诉 Claude Code 有这个 MCP 服务器，不改它自己的配置文件。
 			// 放在用户给的参数之后：这个选项可以带多个值，放在前面会把紧跟着的提示词也当成配置文件。
-			// 接回的会话沿用它启动时的配置，claude attach 不接受这个选项。
+			// 附加的会话沿用它启动时的配置，claude attach 不接受这个选项。
 			command = append(command, "--mcp-config", engine.TmuxMCPConfig)
 		}
 	case len(req.Command) > 0:
@@ -403,7 +403,7 @@ var claudeStates = map[string]string{
 	"stopped": "已停止",
 }
 
-// pickClaudeSession 在目录 dir（容器内路径）有后台会话时，让使用者选择新建会话、接回其中一个或打开会话列表，
+// pickClaudeSession 在目录 dir（容器内路径）有后台会话时，让使用者选择新建会话、附加到其中一个或打开 agent view（claude agents），
 // 返回传给 claude 的参数；新建时为空。list 列出该目录的会话，查询失败不妨碍进入，按新建处理。
 func (a *app) pickClaudeSession(dir string, list func() ([]engine.ClaudeSession, error)) ([]string, error) {
 	sessions, err := list()
@@ -432,9 +432,9 @@ func (a *app) pickClaudeSession(dir string, list func() ([]engine.ClaudeSession,
 		if state == "" {
 			state = s.State
 		}
-		items = append(items, fmt.Sprintf("接回 %s（%s）", name, state))
+		items = append(items, fmt.Sprintf("附加到 %s（%s）", name, state))
 	}
-	items = append(items, "打开会话列表")
+	items = append(items, "打开 agent view（claude agents）")
 	fmt.Fprintf(a.out, "目录 %s 有 %d 个后台会话。\n", dir, len(bg))
 	i, err := a.choose("选择操作：", items, 0)
 	switch {

@@ -388,7 +388,7 @@ export interface Traffic {
   slots: Record<string, SlotLive>;
 }
 
-/** 槽内的一个 Claude Code 会话：后台会话可以接回，前台会话是已打开的终端。 */
+/** 槽内的一个 Claude Code 会话：后台会话可以附加，交互式会话是已打开的终端。 */
 export interface ClaudeSession {
   /** 后台会话的短 ID（claude attach 用）。 */
   id?: string;
@@ -397,7 +397,7 @@ export interface ClaudeSession {
   /** 后台会话的状态：working、blocked、done、failed、stopped。 */
   state?: string;
   running: boolean;
-  /** 停止或重建 worker 会中断它：正在执行或等待确认的后台会话，以及前台会话。 */
+  /** 停止或重建 worker 会中断它：正在执行或等待确认的后台会话，以及交互式会话。 */
   interrupt: boolean;
   /** 启动会话的目录（槽内路径）。 */
   cwd: string;

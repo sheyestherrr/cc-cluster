@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// 样本取自 Claude Code 2.1.334 的 claude agents --json（后台会话与终端已断开的前台会话）。
+// 样本取自 Claude Code 2.1.334 的 claude agents --json（后台会话与终端已断开的交互式会话）。
 func TestParseClaudeSessions(t *testing.T) {
 	out := `[
   {"pid": 118, "id": "9e717f68", "cwd": "/w/app", "kind": "background", "startedAt": 1796225661085,
@@ -26,7 +26,7 @@ func TestParseClaudeSessions(t *testing.T) {
 		t.Errorf("已结束的后台会话：%+v", s)
 	}
 	if s := got[2]; s.Background() || !s.Running() || s.ID != "" {
-		t.Errorf("前台会话：%+v", s)
+		t.Errorf("交互式会话：%+v", s)
 	}
 	if _, err := parseClaudeSessions([]byte("Error: unknown option")); err == nil {
 		t.Error("不是 JSON 时应报错")

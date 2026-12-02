@@ -37,7 +37,7 @@ func TestOfferClaudeInstall(t *testing.T) {
 		return string(b), err
 	}
 
-	// claude 两次直接回车：安装，方式为默认的 npm，先设全局前缀。
+	// claude 两次直附加车：安装，方式为默认的 npm，先设全局前缀。
 	got, err := run("\n\n", true)
 	if err != nil || !strings.Contains(got, `npm config set prefix "$HOME/.local" && npm install -g @anthropic-ai/claude-code@latest`) {
 		t.Fatalf("默认方式：err=%v args=%q", err, got)
@@ -113,24 +113,24 @@ func TestPickClaudeSession(t *testing.T) {
 		args, err := a.pickClaudeSession("/w/app", func() ([]engine.ClaudeSession, error) { return list, listErr })
 		return args, out.String(), err
 	}
-	// 直接回车：新建会话。只列后台会话，名称过长时截断。
+	// 直附加车：新建会话。只列后台会话，名称过长时截断。
 	args, out, err := run("\n", sessions, nil)
 	if err != nil || args != nil {
 		t.Fatalf("默认：args=%v err=%v", args, err)
 	}
-	for _, want := range []string{"目录 /w/app 有 2 个后台会话", "1) 新建会话", "2) 接回 " + strings.Repeat("长", 39) + "…（运行中）", "3) 接回 t2（失败）", "4) 打开会话列表"} {
+	for _, want := range []string{"目录 /w/app 有 2 个后台会话", "1) 新建会话", "2) 附加到 " + strings.Repeat("长", 39) + "…（运行中）", "3) 附加到 t2（失败）", "4) 打开 agent view（claude agents）"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("输出缺少 %q：\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "app-83") {
-		t.Errorf("前台会话不应列出：\n%s", out)
+		t.Errorf("交互式会话不应列出：\n%s", out)
 	}
 	if args, _, _ = run("3\n", sessions, nil); strings.Join(args, " ") != "attach bb22" {
-		t.Errorf("接回：%v", args)
+		t.Errorf("附加：%v", args)
 	}
 	if args, _, _ = run("4\n", sessions, nil); strings.Join(args, " ") != "agents --cwd /w/app" {
-		t.Errorf("会话列表：%v", args)
+		t.Errorf("agent view：%v", args)
 	}
 	if _, _, err = run("0\n", sessions, nil); !errors.Is(err, errCancelled) {
 		t.Errorf("取消：%v", err)

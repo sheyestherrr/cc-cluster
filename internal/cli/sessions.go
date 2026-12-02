@@ -11,22 +11,21 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 )
 
-// interruptible 统计停止或重建 worker 时会被中断的 Claude Code 会话：
-// 正在执行或等待确认的后台会话，以及前台会话（已打开的终端）。空闲的后台会话不计入，停止后照常可以接回。
+// interruptible 统计停止或重建 worker 时会被中断的后台会话与交互式会话（见 engine.ClaudeSession.Interruptible）。
 func interruptible(sessions []engine.ClaudeSession) (bg, fg int) {
 	for _, s := range sessions {
 		switch {
-		case !s.Running():
-		case !s.Background():
-			fg++
-		case s.Status == "busy" || s.Status == "waiting":
+		case !s.Interruptible():
+		case s.Background():
 			bg++
+		default:
+			fg++
 		}
 	}
 	return bg, fg
 }
 
-// interruptNote 说明槽内将被中断的会话，如“1 个正在执行的后台会话、1 个前台会话”；没有时为空。
+// interruptNote 说明槽内将被中断的会话，如“1 个正在执行的后台会话、1 个交互式会话”；没有时为空。
 // worker 未运行、槽内没有安装 Claude Code 或查询失败时同样为空。
 func interruptNote(ctx context.Context, eng *engine.Engine, slot string) string {
 	sessions, err := eng.ClaudeSessions(ctx, slot, "", false)
@@ -39,7 +38,7 @@ func interruptNote(ctx context.Context, eng *engine.Engine, slot string) string 
 		parts = append(parts, fmt.Sprintf("%d 个正在执行的后台会话", bg))
 	}
 	if fg > 0 {
-		parts = append(parts, fmt.Sprintf("%d 个前台会话", fg))
+		parts = append(parts, fmt.Sprintf("%d 个交互式会话", fg))
 	}
 	return strings.Join(parts, "、")
 }
@@ -68,7 +67,7 @@ func (a *app) slotSessionsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "sessions <槽位>",
 		Short:             "列出槽内的 Claude Code 会话",
-		Long:              "列出槽内的 Claude Code 会话：后台会话（可以接回）与前台会话（已打开的终端）。worker 需在运行中。",
+		Long:              "列出槽内的 Claude Code 会话：后台会话（可以附加）与交互式会话（已打开的终端）。worker 需在运行中。",
 		Args:              exactArgs(1),
 		ValidArgsFunction: a.completeArgs(objSlot),
 	}
@@ -97,7 +96,7 @@ func (a *app) slotSessionsCmd() *cobra.Command {
 		w := a.table()
 		fmt.Fprintln(w, "ID\t类型\t状态\t启动时间\t目录\t名称")
 		for _, s := range sessions {
-			kind, state := "前台", "运行中"
+			kind, state := "交互式", "运行中"
 			if s.Background() {
 				kind, state = "后台", claudeStates[s.State]
 				if state == "" {
@@ -113,7 +112,7 @@ func (a *app) slotSessionsCmd() *cobra.Command {
 		if err := w.Flush(); err != nil {
 			return err
 		}
-		fmt.Fprintf(a.out, "接回后台会话：在该目录执行 cc-cluster claude %s，在列表中选择\n", id)
+		fmt.Fprintf(a.out, "附加到后台会话：cc-cluster claude %s <目录> -- attach <ID>；或在该目录执行 cc-cluster claude %s 后选择\n", id, id)
 		return nil
 	}
 	return cmd

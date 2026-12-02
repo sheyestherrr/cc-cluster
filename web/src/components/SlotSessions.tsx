@@ -1,4 +1,4 @@
-// 槽位详情“运维”页签里的 Claude Code 会话：后台会话可以在终端中接回，前台会话是已打开的终端。
+// 槽位详情“运维”页签里的 Claude Code 会话：后台会话可以在终端中附加，交互式会话是已打开的终端。
 import { CopyButton } from "@/components/CopyButton";
 import { ErrorBox, Tag } from "@/components/PageHeader";
 import { api, type ClaudeSession, type Slot } from "@/lib/api";
@@ -23,11 +23,11 @@ function hostDir(s: Slot, dir: string): string {
 
 const quote = (p: string) => (/^[\w./~-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 
-/** 停止或重建 worker 将中断的会话，如“1 个正在执行的后台会话、1 个前台会话”；没有时为空。 */
+/** 停止或重建 worker 将中断的会话，如“1 个正在执行的后台会话、1 个交互式会话”；没有时为空。 */
 export function interruptNote(sessions: ClaudeSession[]): string {
   const bg = sessions.filter((c) => c.interrupt && c.background).length;
   const fg = sessions.filter((c) => c.interrupt && !c.background).length;
-  return [bg && `${bg} 个正在执行的后台会话`, fg && `${fg} 个前台会话`].filter(Boolean).join("、");
+  return [bg && `${bg} 个正在执行的后台会话`, fg && `${fg} 个交互式会话`].filter(Boolean).join("、");
 }
 
 export function SlotSessions({ s }: { s: Slot }) {
@@ -38,7 +38,7 @@ export function SlotSessions({ s }: { s: Slot }) {
     <>
       <div className="platform-drawer-section-head">
         <h4>Claude Code 会话</h4>
-        <p>后台会话在终端关闭后继续运行，可以在终端中接回；前台会话随终端关闭而结束。在 Claude Code 中按 ← 或输入 /bg 可将当前会话转到后台。停止或重建 worker 会中断正在执行的会话，对话记录保留。</p>
+        <p>后台会话在终端关闭后继续运行，可以在终端中附加；交互式会话随终端关闭而结束。在 Claude Code 中按 ← 或输入 /bg 可将当前会话转入后台。停止或重建 worker 会中断正在执行的会话，对话记录保留。</p>
       </div>
       {error && <ErrorBox text={error} />}
       {!running ? (
@@ -54,7 +54,7 @@ export function SlotSessions({ s }: { s: Slot }) {
                 <div className="platform-op-copy min-w-0">
                   <h5 className="flex min-w-0 items-center gap-2">
                     <span className="truncate">{c.name || c.id}</span>
-                    <Tag>{c.background ? "后台" : "前台"}</Tag>
+                    <Tag>{c.background ? "后台" : "交互式"}</Tag>
                     {c.background && c.state && <Tag tone={stateTone[c.state]}>{sessionStates[c.state] ?? c.state}</Tag>}
                   </h5>
                   <p className="platform-op-hint">
@@ -63,7 +63,7 @@ export function SlotSessions({ s }: { s: Slot }) {
                   </p>
                 </div>
                 {c.background && c.id && (
-                  <CopyButton text={`cc-cluster claude ${s.id} ${quote(hostDir(s, c.cwd))} -- attach ${c.id}`} label="复制接回命令" variant="outline" />
+                  <CopyButton text={`cc-cluster claude ${s.id} ${quote(hostDir(s, c.cwd))} -- attach ${c.id}`} label="复制附加命令" variant="outline" />
                 )}
               </div>
             );
