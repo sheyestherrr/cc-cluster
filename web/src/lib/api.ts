@@ -128,6 +128,16 @@ export interface Gateway {
   slots: string[];
 }
 
+/** 设置或去掉网关的中转之后的结果。 */
+export interface TransitChange {
+  /** 网关在运行，新配置已经生效。 */
+  reloaded: boolean;
+  /** 重新核对过的槽位。 */
+  rechecked: string[];
+  /** 未通过核对的槽位及原因。 */
+  failed: Record<string, string> | null;
+}
+
 export type Role = "transit" | "landing";
 export const roleText: Record<Role, string> = { transit: "中转", landing: "落地" };
 
@@ -571,9 +581,11 @@ export const api = {
   removeNode: (node: string) => del(`nodes/${id(node)}`),
 
   addGateway: (gw: { id: string; note?: string; transit: string; backups?: string[]; pool: string }) => post("gateways", gw),
-  /** 更换网关的中转：第一个是主用的，其余是候选。 */
+  /** 设置网关的中转：第一个是主用的，其余是候选。网关不经中转时由此加上中转。 */
   setTransits: (gw: string, transits: string[], skipCheck = false) =>
-    post<{ reloaded: boolean; rechecked: string[]; failed: Record<string, string> | null }>(`gateways/${id(gw)}/transits`, { transits, skip_check: skipCheck }),
+    post<TransitChange>(`gateways/${id(gw)}/transits`, { transits, skip_check: skipCheck }),
+  /** 去掉网关的中转，改为不经中转。 */
+  unsetTransit: (gw: string, skipCheck = false) => request<TransitChange>("DELETE", `gateways/${id(gw)}/transits${skipCheck ? "?skip_check=1" : ""}`),
   setExitReportAuto: (auto: boolean) => post("settings/exit-report", { auto }),
   setSubTestEvery: (minutes: number) => post("settings/sub-test", { minutes }),
   setImages: (gateway_image: string, worker_image: string) => post("settings/images", { gateway_image, worker_image }),

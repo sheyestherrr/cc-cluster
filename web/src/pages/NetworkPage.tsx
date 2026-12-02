@@ -7,6 +7,7 @@ import { useActions } from "@/components/Actions";
 import { AddNodeDialog, useResetOnOpen } from "@/components/AddNodeDialog";
 import { EditNodeDialog } from "@/components/EditNodeDialog";
 import { ExitCard } from "@/components/ExitCard";
+import { isAutoDirect } from "@/components/ExitPicker";
 import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
@@ -435,7 +436,7 @@ function GatewayDetail({ g, state, busy, a, alerts, back, refresh }: DetailCommo
         subtitle="转发、网络与槽位。"
         actions={
           <>
-            {g.transit && <Button variant="outline" onClick={() => setChanging(true)}><Waypoints />更换中转</Button>}
+            {(g.transit || !isAutoDirect(g)) && <Button variant="outline" onClick={() => setChanging(true)}><Waypoints />{g.transit ? "更换中转" : "设置中转"}</Button>}
             <GatewayToggle g={g} a={a} busy={busy} size="default" />
             <Menu items={gatewayMenu(g, a)} disabled={!!busy} />
           </>
@@ -512,19 +513,27 @@ function GatewayDetail({ g, state, busy, a, alerts, back, refresh }: DetailCommo
   );
 }
 
-/** 更换一个网关的中转：按点选的顺序，第一个是主用的，其余是备用。 */
+/**
+ * 设置一个网关的中转：按点选的顺序，第一个是主用的，其余是备用。网关不经中转时由此加上中转；
+ * 已有中转时也可去掉，改为不经中转。
+ */
 function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; g: Gateway; state: State; onClose: () => void; onChanged: () => Promise<void> }) {
   const toast = useToast();
   const { notify } = useActions();
   const transits = state.nodes.filter((n) => n.role === "transit");
   const [picked, setPicked] = useState<string[]>([]);
+  const [direct, setDirect] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [skipCheck, setSkipCheck] = useState(false);
   // 默认经该网关第一个槽位的落地测试，与使用时的线路一致。
   const t = useTransitTest(state, open, state.slots.find((s) => s.gateway === g.id)?.landing ?? firstLanding(state), g.id);
+  // 槽位所用的出口多于一个时，不经中转会让槽内 TXT、SRV 等查询失败（核心不知道该从哪个出口发出）。
+  const exits = new Set(state.slots.filter((s) => s.gateway === g.id).map((s) => s.landing)).size;
+  const verb = g.transit ? "更换" : "设置";
   useResetOnOpen(open, () => {
     setPicked([g.transit ?? "", ...(g.transit_backups ?? [])].filter(Boolean));
+    setDirect(false);
     setError("");
     setSkipCheck(false);
   });
@@ -533,14 +542,15 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
     setSaving(true);
     setError("");
     try {
-      const r = (await api.setTransits(g.id, picked, skipCheck)).data;
+      const r = (direct ? await api.unsetTransit(g.id, skipCheck) : await api.setTransits(g.id, picked, skipCheck)).data;
+      const done = direct ? `网关 ${g.id} 已改为不经中转` : `网关 ${g.id} 的中转已${verb}`;
       const failed = Object.keys(r.failed ?? {});
       await onChanged();
       onClose();
-      if (!r.reloaded) toast(`网关 ${g.id} 的中转已更换，下次启动时生效。`);
+      if (!r.reloaded) toast(`${done}，下次启动时生效。`);
       // 未通过核对需要后续处理：留在页面上，不放进短暂的提示条。
-      else if (failed.length) notify({ tone: "warning", text: `网关 ${g.id} 的中转已更换，但槽位 ${failed.join("、")} 更换后未通过出口核对，请排查后重新启动这些槽位。` });
-      else toast(`网关 ${g.id} 的中转已更换并生效，已重新核对 ${r.rechecked.length} 个槽位的出口。`);
+      else if (failed.length) notify({ tone: "warning", text: `${done}，但槽位 ${failed.join("、")} 未通过出口核对，请排查后重新启动这些槽位。` });
+      else toast(`${done}并生效，已重新核对 ${r.rechecked.length} 个槽位的出口。`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -552,25 +562,52 @@ function TransitDialog({ open, g, state, onClose, onChanged }: { open: boolean; 
     <Dialog
       open={open}
       onClose={onClose}
-      title={`更换 ${g.id} 的中转`}
+      title={`${verb} ${g.id} 的中转`}
       error={error}
       busy={saving}
       form
-      description="排在首位的为主用，其余为备用：主用不可用时核心自动切换到下一个，恢复后切回。更换中转不改变出口，出口由各槽位的落地决定。网关运行时立即生效，并重新核对已接线槽位的出口。"
+      description={
+        direct
+          ? "去掉全部中转（含备用），各槽位直连自己的出口，出口不变。网关运行时立即生效，并重新核对已接线槽位的出口。"
+          : "排在首位的为主用，其余为备用：主用不可用时核心自动切换到下一个，恢复后切回。中转不改变出口，出口由各槽位的落地决定。网关运行时立即生效，并重新核对已接线槽位的出口。"
+      }
       className="mid"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button onClick={save} disabled={saving || picked.length === 0}>{saving ? "更换中…" : "更换"}</Button>
+          <Button onClick={save} disabled={saving || (!direct && picked.length === 0)}>
+            {saving ? `${direct ? "去掉" : verb}中…` : direct ? "去掉中转" : verb}
+          </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3">
-        <TransitTestBar t={t} state={state} />
-        <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} lines={t.lines} landing={t.landing} />
-        <p className="field-hint !mt-0">更换时逐个验证该网关各槽位的落地能否连通，任一失败则不更换。</p>
+        {g.transit && (
+          <Field label="线路" wide>
+            <Select aria-label="线路" value={direct ? "direct" : "transit"} disabled={saving} onChange={(e) => setDirect(e.target.value === "direct")}>
+              <option value="transit">经中转</option>
+              <option value="direct">不经中转（各槽位直连自己的出口）</option>
+            </Select>
+          </Field>
+        )}
+        {direct ? (
+          <>
+            <p className="field-hint !mt-0">去掉前逐个验证网关能否直连各槽位的落地，任一失败则不去掉：有的落地只接受来自中转的连接。</p>
+            {exits > 1 && (
+              <div className="callout callout-warning">
+                <span>该网关的槽位使用 {exits} 个不同的出口：不经中转时，槽内 TXT、SRV 等类型的域名查询失败，按域名访问不受影响。</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <TransitTestBar t={t} state={state} />
+            <TransitList transits={transits} picked={picked} setPicked={setPicked} disabled={saving} lines={t.lines} landing={t.landing} />
+            <p className="field-hint !mt-0">{verb}时逐个验证该网关各槽位的落地能否连通，任一失败则不{verb}。</p>
+          </>
+        )}
         <SwitchItem label="跳过落地连通性验证" hint="仅在落地暂时无法连接时使用。" checked={skipCheck} onChange={setSkipCheck} />
-        <SubTransitAdder state={state} active={open} refresh={onChanged} onAdded={(id) => setPicked([...picked, id])} t={t} />
+        {!direct && <SubTransitAdder state={state} active={open} refresh={onChanged} onAdded={(id) => setPicked([...picked, id])} t={t} />}
       </div>
     </Dialog>
   );
