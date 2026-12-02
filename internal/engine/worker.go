@@ -134,10 +134,8 @@ func workerSpec(p workerParams) dockerapi.ContainerSpec {
 		Mounts:      mounts,
 		CapDrop:     []string{"ALL"},
 		SecurityOpt: []string{"no-new-privileges"},
-		Tmpfs: map[string]string{
-			"/tmp":     "rw,nosuid,nodev,mode=1777",
-			"/var/tmp": "rw,nosuid,nodev,mode=1777",
-		},
+		// /tmp 与 /var/tmp 用镜像自带的目录：可以执行程序，文件在磁盘上，不计入内存限额。
+		// v0.0.9 之前二者是 tmpfs（根文件系统只读时留下的），Docker 默认给它加了 noexec，go test 等因此失败；见 legacyTmpfs。
 		Sysctls: map[string]string{"net.ipv6.conf.all.disable_ipv6": "1"},
 		// 私有的 cgroup 命名空间：否则 /proc/self/cgroup 里能看到带容器 ID 的 /docker/<id>。
 		CgroupnsMode: "private",

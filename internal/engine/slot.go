@@ -847,6 +847,19 @@ func workerSpecDigest(p workerParams, ident model.Identity, extra map[string][]b
 	return workerSpec(p), workerDigest(workerSpec(noGit), ident, extra)
 }
 
+// legacyTmpfs 是 v0.0.9 之前 worker 的 /tmp 与 /var/tmp：内存中的 tmpfs，Docker 默认给它加了 noexec。
+var legacyTmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,mode=1777", "/var/tmp": "rw,nosuid,nodev,mode=1777"}
+
+// legacyWorkerDigest 是同一配置按 v0.0.9 之前的规格（带 legacyTmpfs）算出的摘要。这样创建的容器仍可使用，
+// 升级后不要求重建；使用者要求重建时才重建，改用镜像自带的 /tmp。
+// 须在 spec.Labels 写入摘要之前调用：workerSpec 的标签与 p.Labels 是同一个 map。
+func legacyWorkerDigest(p workerParams, ident model.Identity, extra map[string][]byte) string {
+	p.GitDirs = nil
+	spec := workerSpec(p)
+	spec.HostConfig.Tmpfs = legacyTmpfs
+	return workerDigest(spec, ident, extra)
+}
+
 // ensureWorker 确保 worker 容器存在并在运行。容器以 --network none 启动，此时没有网络。
 func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.Identity, landing model.Node, recreate bool) (dockerapi.Container, error) {
 	var none dockerapi.Container
@@ -899,6 +912,7 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 		p.Labels[labelGitReadOnly] = "1"
 		p.GitDirs = gitDirs(slot.Mounts)
 	}
+	legacy := legacyWorkerDigest(p, ident, extra)
 	spec, digest := workerSpecDigest(p, ident, extra)
 	spec.Labels[labelSpec] = digest
 	if len(p.GitDirs) > 0 {
@@ -909,10 +923,12 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 	if err != nil {
 		return none, err
 	}
-	stale := ok && c.Config.Labels[labelSpec] != digest
+	// 按 v0.0.9 之前的规格创建的容器（/tmp 为 tmpfs）：不算不一致，使用者要求重建时才重建。
+	legacyOnly := ok && c.Config.Labels[labelSpec] == legacy
+	stale := ok && c.Config.Labels[labelSpec] != digest && !legacyOnly
 	// 只读挂载的 .git 与现在的不同（挂载的目录中新建或删除了仓库）：不计入摘要、不要求重建，使用者要求重建时才重建。
 	gitChanged := ok && recreate && c.Config.Labels[labelGitDirs] != spec.Labels[labelGitDirs]
-	if stale || gitChanged {
+	if stale || gitChanged || (recreate && legacyOnly) {
 		if !recreate {
 			return none, &Guided{
 				Msg: fmt.Sprintf("槽位 %s 的 worker 容器与当前配置不一致；重建将结束容器内的进程", slot.ID),

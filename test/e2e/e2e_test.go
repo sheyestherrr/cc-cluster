@@ -447,6 +447,7 @@ func TestEndToEnd(t *testing.T) {
 		e.expect("系统目录写不动", `^denied denied$`, e.wsh("a", "for d in /etc /usr; do touch $d/.probe 2>/dev/null && echo wrote || echo denied; done | tr '\\n' ' ' | sed 's/ $//'"))
 		e.expect("HOME 可写", `^ok$`, e.wsh("a", "touch /home/kevin/.probe && echo ok"))
 		e.expect("/.dockerenv 已删除", `^gone$`, e.wsh("a", "test -e /.dockerenv && echo present || echo gone"))
+		e.expect("/tmp、/var/tmp 不是单独的挂载，其中的程序可以运行", `^ran ran 0$`, e.wsh("a", "echo $(for d in /tmp /var/tmp; do printf '#!/bin/sh\\necho ran\\n' > $d/x && chmod +x $d/x && $d/x; rm -f $d/x; done) $(grep -cE ' /(var/)?tmp ' /proc/self/mountinfo)"))
 		e.expect("cgroup 路径里没有容器 ID", `^0$`, e.wsh("a", "grep -c docker /proc/self/cgroup"))
 		e.expect("身份文件不是挂载进来的", `^0$`, e.wsh("a", "grep -cE ' /etc/(passwd|group|machine-id) ' /proc/self/mountinfo"))
 		e.expect("主机名解析到 127.0.1.1", `^127\.0\.1\.1\s+`+identA.Hostname+`$`, e.wsh("a", "grep 127.0.1.1 /etc/hosts"))

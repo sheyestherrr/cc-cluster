@@ -432,6 +432,25 @@ func TestWorkerDigestTracksChanges(t *testing.T) {
 	}
 }
 
+// 参照值是 v0.0.8 的代码对 testParams 算出的摘要，即 v0.0.8 创建的 worker 记下的标签。
+// legacyWorkerDigest 必须与之相同，否则这些容器升级后被要求重建。
+func TestLegacyWorkerDigest(t *testing.T) {
+	p := testParams()
+	if got := legacyWorkerDigest(p, p.Ident, nil); got != "092eade6261882ac5a3b9a21e53d075a" {
+		t.Fatalf("与 v0.0.8 的摘要不同: %s", got)
+	}
+	if got := legacyWorkerDigest(p, p.Ident, map[string][]byte{"etc/x": []byte("1")}); got != "157ccadba508d0e3ad5dce0d2d2a968e" {
+		t.Fatalf("带附加文件时与 v0.0.8 的摘要不同: %s", got)
+	}
+	spec, digest := workerSpecDigest(p, p.Ident, nil)
+	if len(spec.HostConfig.Tmpfs) != 0 {
+		t.Fatalf("/tmp、/var/tmp 应使用镜像自带的目录，不再是 tmpfs: %v", spec.HostConfig.Tmpfs)
+	}
+	if digest == legacyWorkerDigest(p, p.Ident, nil) {
+		t.Fatal("新旧规格的摘要应当不同")
+	}
+}
+
 func TestWorkerDigestGitReadOnly(t *testing.T) {
 	p := testParams()
 	_, plain := workerSpecDigest(p, p.Ident, nil)
