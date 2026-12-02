@@ -720,6 +720,74 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("网关在有无中转之间切换", func(t *testing.T) {
+		e.t = t
+		// main 的落地只在远端网络上，网关直连不到：验证不过，不去掉中转，槽位不受影响。
+		if _, err := e.eng.UnsetGatewayTransit(e.ctx, "main", engine.TransitOptions{}); err == nil || !strings.Contains(err.Error(), "无法直连落地 la（槽位 a 使用中）") {
+			t.Fatalf("直连不到落地时应拒绝并指名: %v", err)
+		}
+		if g, err := e.st.Gateway("main"); err != nil || g.Transit != "transit" {
+			t.Fatalf("验证不过时网关不应改动: %+v %v", g, err)
+		}
+		if a := e.state("a"); a != engine.StateReady {
+			t.Fatalf("验证不过不应影响已就绪的槽位: %s", a)
+		}
+
+		// 落地 lt 是出口网络上的假中转 transit2：网关直连与经中转都能到，目标看到的是它在远端网络的地址。
+		const seenT2 = `^OK SEEN 198\.51\.100\.9$`
+		must(t, e.eng.AddNode(e.ctx, model.Node{ID: "lt", Role: model.RoleLanding, Proxy: map[string]any{"type": "socks5", "server": ipTransit2Egress, "port": 1080}, ExpectExitIP: ipTransit2Remote}))
+		must(t, e.eng.AddGateway(model.Gateway{
+			ID: "flip", EgressNetwork: netEgress, Pool: "10.213.240.0/24",
+			DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: []string{"http://" + ipTarget + "/json"},
+			ConnectURLs: []string{"http://" + ipTarget + "/"},
+		}))
+		_, _, err := e.eng.AddSlot(e.ctx, model.Slot{
+			ID: "f", Gateway: "flip", Landing: "lt", Shell: "/bin/sh", UID: os.Getuid(), GID: os.Getgid(),
+			Mounts: []model.Mount{{Source: e.bin, Target: "/opt/e2e", ReadOnly: true}},
+		}, engine.SlotOptions{})
+		must(t, err)
+		e.up("f", ipTransit2Remote)
+		dialsVia := func() bool {
+			cfg, err := e.eng.Render(e.ctx, "flip", true)
+			must(t, err)
+			return strings.Contains(string(cfg), "dialer-proxy")
+		}
+
+		// 加上中转：先验证中转能接通落地，在线重载后重新核对，出口不变。
+		res, err := e.eng.SetGatewayTransits(e.ctx, "flip", []string{"transit"}, engine.TransitOptions{})
+		must(t, err)
+		if !res.Reloaded || len(res.Failed) != 0 || len(res.Rechecked) != 1 {
+			t.Fatalf("加上中转后的核对结果: %+v", res)
+		}
+		if !dialsVia() {
+			t.Error("加上中转后落地应经中转拨号")
+		}
+		if f := e.state("f"); f != engine.StateReady {
+			t.Fatalf("加上中转后槽位应仍就绪: %s", f)
+		}
+		e.expect("加上中转后 f 的出口不变", seenT2, e.w("f", "get", ipTarget, "80"))
+
+		// 去掉中转：先验证网关能直连落地，在线重载后重新核对，出口不变。
+		res, err = e.eng.UnsetGatewayTransit(e.ctx, "flip", engine.TransitOptions{})
+		must(t, err)
+		if !res.Reloaded || len(res.Failed) != 0 || len(res.Rechecked) != 1 {
+			t.Fatalf("去掉中转后的核对结果: %+v", res)
+		}
+		if g, _ := e.st.Gateway("flip"); g.Transit != "" || dialsVia() {
+			t.Errorf("去掉中转后应直连落地: %+v", g)
+		}
+		if f := e.state("f"); f != engine.StateReady {
+			t.Fatalf("去掉中转后槽位应仍就绪: %s", f)
+		}
+		e.expect("去掉中转后 f 的出口不变", seenT2, e.w("f", "get", ipTarget, "80"))
+		e.expect("A 不受影响", seenA, e.w("a", "get", ipTarget, "80"))
+
+		must(t, e.eng.SlotRemove(e.ctx, "f", true))
+		must(t, e.eng.GatewayDown(e.ctx, "flip", false))
+		must(t, e.eng.RemoveGateway(e.ctx, "flip"))
+		must(t, e.eng.RemoveNode("lt"))
+	})
+
 	t.Run("持续检测", func(t *testing.T) {
 		e.t = t
 		watch := func() map[string]model.Watch {

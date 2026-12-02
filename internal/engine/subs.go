@@ -539,6 +539,21 @@ func (e *Engine) SubRemove(id string) (err error) {
 // DirectGatewayID 是“不经中转”时默认使用的不带中转的网关，由管理器在需要时创建。
 const DirectGatewayID = "direct"
 
+// isAutoDirect 报告名称 id 是否为管理器给不经中转的槽位创建的网关所用的名称（direct、direct-2…）。
+// 网页按同样的规则把这些网关归入“不经中转”。
+func isAutoDirect(id string) bool {
+	n, ok := strings.CutPrefix(id, DirectGatewayID+"-")
+	if !ok {
+		return id == DirectGatewayID
+	}
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return n != ""
+}
+
 // SubExitNotice 是以订阅中的节点作为槽位出口时给使用者的提醒。
 const SubExitNotice = "该槽位的出口为订阅中的节点：出口地址为多人共用；节点已固定，不会自动更换，节点不可用时槽位无网络"
 

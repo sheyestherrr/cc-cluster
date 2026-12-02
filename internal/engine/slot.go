@@ -152,24 +152,32 @@ func (e *Engine) transitChainFailures(ctx context.Context, g model.Gateway, tran
 // chainCheckHint 说明怎样跳过“中转能接通落地”这项验证。
 const chainCheckHint = "可跳过此项验证（命令行加 --skip-check，网页中开启“跳过落地连通性验证”）"
 
-// verifyTransitChains 核对 transits 中的每个中转都能接通网关 g 上各槽位所用的落地；
-// 有接不通的就返回错误并指明是哪一对。网关还没有槽位时无从验证，留到槽位启动时。
-// action 是验证不通过时没有执行的操作（“更换”“修改”），advice 是接不通时的处理办法。
-func (e *Engine) verifyTransitChains(ctx context.Context, g model.Gateway, transits []model.Node, action, advice string) error {
+// gatewayLandings 返回网关 gwID 上各槽位所用的落地（按首次出现的顺序，不重复）及使用各落地的槽位。
+func (e *Engine) gatewayLandings(gwID string) (landings []string, users map[string][]string, err error) {
 	slots, err := e.st.Slots()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	users := map[string][]string{}
-	var landings []string
+	users = map[string][]string{}
 	for _, sl := range slots {
-		if sl.Gateway != g.ID || sl.Landing == "" {
+		if sl.Gateway != gwID || sl.Landing == "" {
 			continue
 		}
 		if _, seen := users[sl.Landing]; !seen {
 			landings = append(landings, sl.Landing)
 		}
 		users[sl.Landing] = append(users[sl.Landing], sl.ID)
+	}
+	return landings, users, nil
+}
+
+// verifyTransitChains 核对 transits 中的每个中转都能接通网关 g 上各槽位所用的落地；
+// 有接不通的就返回错误并指明是哪一对。网关还没有槽位时无从验证，留到槽位启动时。
+// action 是验证不通过时没有执行的操作（“更换”“修改”），advice 是接不通时的处理办法。
+func (e *Engine) verifyTransitChains(ctx context.Context, g model.Gateway, transits []model.Node, action, advice string) error {
+	landings, users, err := e.gatewayLandings(g.ID)
+	if err != nil {
+		return err
 	}
 	if len(landings) == 0 {
 		e.logf("网关 %s 暂无槽位，中转到落地的连通性将在槽位启动时验证", g.ID)
@@ -234,6 +242,7 @@ type TransitChange struct {
 }
 
 // SetGatewayTransits 更换一个网关的中转：transits 的第一个是主用的，其余是候选。
+// 网关原来不经中转时由此加上中转；当前供“不经中转”的槽位使用的网关（见 directGateway）除外。
 // 网关在运行时在线重载，并让换之前已就绪的槽位重新走一遍链路检查与出口核对
 // （出口由落地决定，换中转不应改变它）。
 //
@@ -249,11 +258,12 @@ func (e *Engine) SetGatewayTransits(ctx context.Context, id string, transits []s
 	if err != nil {
 		return res, err
 	}
-	if g.Transit == "" {
-		return res, fmt.Errorf("网关 %s 直连落地，未使用中转；如需中转，请另建带中转的网关", id)
-	}
 	if len(transits) == 0 {
 		return res, errors.New("至少指定一个中转")
+	}
+	if g.Transit == "" && isAutoDirect(g.ID) {
+		// 加上中转会改变其中所有槽位的线路，而这些槽位选的是“不经中转”。
+		return res, fmt.Errorf("网关 %s 供不经中转的槽位使用，不能加中转；槽位需要经中转时，用 slot set <槽位> --gateway <网关> 改用带中转的网关", id)
 	}
 	g.Transit, g.Backups = transits[0], append([]string(nil), transits[1:]...)
 	g.Normalize()
@@ -276,7 +286,106 @@ func (e *Engine) SetGatewayTransits(ctx context.Context, id string, transits []s
 			return res, err
 		}
 	}
+	return e.saveGatewayAndRecheck(ctx, g)
+}
 
+// UnsetGatewayTransit 去掉网关的中转（连同候选），各槽位改为直连自己的落地。
+// 落地由此成为首跳：先解析它们的首跳地址，再逐个测试网关能否直连，有接不通的就不去掉
+// （有的落地只接受来自中转的连接）。之后与 SetGatewayTransits 相同。
+func (e *Engine) UnsetGatewayTransit(ctx context.Context, id string, opt TransitOptions) (res TransitChange, err error) {
+	unlock, err := e.st.Lock()
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
+	defer func() { e.record("gateway.untransit", id, err, "") }()
+	g, err := e.st.Gateway(id)
+	if err != nil {
+		return res, err
+	}
+	if g.Transit == "" {
+		return res, fmt.Errorf("网关 %s 未使用中转", id)
+	}
+	g.Transit, g.Backups = "", nil
+	g.Normalize()
+	if err := g.Validate(); err != nil {
+		return res, err
+	}
+	ids, users, err := e.gatewayLandings(id)
+	if err != nil {
+		return res, err
+	}
+	var landings []model.Node
+	for _, lid := range ids {
+		n, err := e.st.Node(lid)
+		if err != nil {
+			return res, err
+		}
+		// 与 AddSlot 相同：直连时落地就是首跳，需要事先知道它的地址。
+		if _, herr := n.FirstHopIP(); herr != nil {
+			if err := resolveFirstHop(ctx, &n); err != nil {
+				return res, err
+			}
+			if err := e.st.SaveNode(n, false); err != nil {
+				return res, err
+			}
+		}
+		landings = append(landings, n)
+	}
+	if !opt.SkipChainCheck {
+		if err := e.verifyDirectLandings(ctx, g, landings, users); err != nil {
+			return res, err
+		}
+	}
+	return e.saveGatewayAndRecheck(ctx, g)
+}
+
+// verifyDirectLandings 核对网关 g 能直连 landings 中的每个落地；users 是各落地上的槽位。
+func (e *Engine) verifyDirectLandings(ctx context.Context, g model.Gateway, landings []model.Node, users map[string][]string) error {
+	if len(landings) == 0 {
+		e.logf("网关 %s 暂无槽位，直连落地的连通性将在槽位启动时验证", g.ID)
+		return nil
+	}
+	opt := DelayOptions{URL: g.ConnectivityURLs()[0], Network: g.EgressNetwork, Hosts: map[string]string{}}
+	for _, n := range landings {
+		if n.ConnectIPv4 != "" && n.ServerIsDomain() {
+			opt.Hosts[n.Server()] = n.ConnectIPv4
+		}
+	}
+	e.logf("正在验证网关 %s 直连 %d 个落地的连通性", g.ID, len(landings))
+	pending := landings
+	for attempt := 0; attempt < 2 && len(pending) > 0; attempt++ { // 不通的再测一次，与中转的验证相同
+		fragments := make([]map[string]any, len(pending))
+		for i, n := range pending {
+			fragments[i] = n.Proxy
+		}
+		delays, err := e.measureDelays(ctx, fragments, nil, opt)
+		if err != nil {
+			return fmt.Errorf("验证直连落地的连通性时出错，未去掉中转：%w；确认无影响时%s", err, chainCheckHint)
+		}
+		var failed []model.Node
+		for i, d := range delays {
+			if d <= 0 {
+				failed = append(failed, pending[i])
+			}
+		}
+		pending = failed
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	problems := make([]string, len(pending))
+	for i, n := range pending {
+		problems[i] = fmt.Sprintf("%s（槽位 %s 使用中）", exitLabel(n), strings.Join(users[n.ID], "、"))
+	}
+	return fmt.Errorf("未去掉中转：网关 %s 无法直连%s。这些落地可能只接受来自中转的连接，请保留中转；落地仅暂时无法连接、确认无影响时%s",
+		g.ID, strings.Join(problems, "、"), chainCheckHint)
+}
+
+// saveGatewayAndRecheck 保存改了中转的网关。网关在运行时在线重载，并让之前已就绪的槽位
+// 重新走一遍链路检查与出口核对。调用方须持有数据目录的锁。
+func (e *Engine) saveGatewayAndRecheck(ctx context.Context, g model.Gateway) (res TransitChange, err error) {
+	id := g.ID
 	// 先记下现在已接线的槽位，再保存：保存之后它们的摘要就对不上了。
 	var ready []string
 	if c, ok, ierr := e.inspect(ctx, e.GatewayContainer(id)); ierr != nil {
@@ -310,7 +419,7 @@ func (e *Engine) SetGatewayTransits(ctx context.Context, id string, transits []s
 		res.Rechecked = append(res.Rechecked, sid)
 		if _, uerr := e.slotUp(ctx, sid, UpOptions{skipBackupCheck: true}); uerr != nil {
 			res.Failed[sid] = uerr.Error()
-			e.logf("提醒：槽位 %s 更换中转后未通过出口核对：%v", sid, uerr)
+			e.logf("提醒：网关 %s 的中转改变后，槽位 %s 未通过出口核对：%v", id, sid, uerr)
 		}
 	}
 	return res, nil
@@ -1217,8 +1326,8 @@ func (e *Engine) checkChain(ctx context.Context, rt *gatewayRuntime, p *gatewayP
 	if p.transit.Source != nil {
 		hint = fmt.Sprintf("请用 sub test %s --landing %s 测试整条链路，更换为可连通落地的中转", p.transit.Source.Sub, landing.ID)
 	}
-	return fmt.Errorf("中转 %s 自身可用，但经其无法连接落地 %s：该中转可能不允许到落地的连接，或落地不接受来自该中转的连接。%s；也可改为直连落地（使用不带 --transit 的网关）",
-		p.transit.ID, landing.ID, hint)
+	return fmt.Errorf("中转 %s 自身可用，但经其无法连接落地 %s：该中转可能不允许到落地的连接，或落地不接受来自该中转的连接。%s；也可用 gateway unset-transit %s 改为不经中转、直连落地",
+		p.transit.ID, landing.ID, hint, p.gw.ID)
 }
 
 // probeChain 经该槽所用链路在网关回环上的入口访问探测地址，返回出口信息。

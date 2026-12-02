@@ -139,3 +139,78 @@ func TestSlotExitFromSub(t *testing.T) {
 		t.Errorf("undo 后出口节点应已删除: %v", err)
 	}
 }
+
+// 网关在有无中转之间切换：供“不经中转”的槽位使用的网关不能加中转；其余的检查之后要连接 Docker。
+func TestGatewayTransitSwitch(t *testing.T) {
+	eng, st := newTestEngine(t, nil, nil)
+	ctx := context.Background()
+	socks := func(ip string) map[string]any {
+		return map[string]any{"type": "socks5", "server": ip, "port": 1080}
+	}
+	for _, n := range []model.Node{
+		{ID: "home", Role: model.RoleLanding, Proxy: socks("203.0.113.9")},
+		{ID: "hop", Role: model.RoleTransit, Proxy: socks("203.0.113.20")},
+	} {
+		if err := eng.AddNode(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 名称 direct 已被带中转的网关占用：不经中转时改用 direct-2。
+	for _, g := range []model.Gateway{{ID: DirectGatewayID, Transit: "hop"}, {ID: "solo"}} {
+		if err := eng.AddGateway(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gw, land, _, err := eng.PrepareExit("a", "home", nil, "")
+	if err != nil || gw != "direct-2" {
+		t.Fatalf("不经中转应使用 direct-2: %s %v", gw, err)
+	}
+	for id, g := range map[string]string{"a": gw, "b": "solo", "c": DirectGatewayID} {
+		if _, _, err := eng.AddSlot(ctx, model.Slot{ID: id, Gateway: g, Landing: land, UID: 1000, GID: 1000}, SlotOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cases := []struct {
+		what, want string
+		run        func() error
+	}{
+		{"供不经中转的槽位使用的网关加中转", "供不经中转的槽位使用", func() error {
+			_, err := eng.SetGatewayTransits(ctx, "direct-2", []string{"hop"}, TransitOptions{})
+			return err
+		}},
+		{"未指定中转", "至少指定一个中转", func() error {
+			_, err := eng.SetGatewayTransits(ctx, "solo", nil, TransitOptions{})
+			return err
+		}},
+		{"去掉不带中转的网关的中转", "未使用中转", func() error {
+			_, err := eng.UnsetGatewayTransit(ctx, "solo", TransitOptions{})
+			return err
+		}},
+		// 以下通过了检查，接着要在一次性容器里验证各槽位的落地：没有 Docker 时不保存。
+		{"自己建的不带中转的网关加中转", "需要连接 Docker", func() error {
+			_, err := eng.SetGatewayTransits(ctx, "solo", []string{"hop"}, TransitOptions{})
+			return err
+		}},
+		{"去掉中转", "验证直连落地的连通性时出错，未去掉中转", func() error {
+			_, err := eng.UnsetGatewayTransit(ctx, DirectGatewayID, TransitOptions{})
+			return err
+		}},
+	}
+	for _, c := range cases {
+		if err := c.run(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s：应报“%s”，得到 %v", c.what, c.want, err)
+		}
+	}
+	if g, _ := st.Gateway("solo"); g.Transit != "" {
+		t.Errorf("未保存时网关不应改变: %+v", g)
+	}
+	if g, _ := st.Gateway(DirectGatewayID); g.Transit != "hop" {
+		t.Errorf("未保存时网关不应改变: %+v", g)
+	}
+	for id, want := range map[string]bool{"direct": true, "direct-2": true, "direct-12": true, "direct-": false, "direct-a": false, "direct-2a": false, "directs": false, "solo": false} {
+		if isAutoDirect(id) != want {
+			t.Errorf("isAutoDirect(%q) 应为 %v", id, want)
+		}
+	}
+}
