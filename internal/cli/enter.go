@@ -17,8 +17,16 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
 
-// claudeInstall 是 Claude Code 官方的原生安装方式：装进当前用户的 HOME，之后自行更新。
-const claudeInstall = "curl -fsSL https://claude.ai/install.sh | bash"
+// claudeInstallers 是在槽内安装 Claude Code 的方式，第一个为默认。两者装的是同一个原生二进制，
+// 都放在当前用户的 HOME 中（~/.local/bin/claude），之后由 Claude Code 自行更新。
+// 槽内的用户无权写入 /usr/local，npm 的全局前缀先设为 ~/.local（写入 HOME 中的 .npmrc），
+// 否则安装与之后的自动更新都会因权限失败。
+var claudeInstallers = []struct{ label, script string }{
+	{"npm（npm install -g @anthropic-ai/claude-code）",
+		`npm config set prefix "$HOME/.local" && npm install -g @anthropic-ai/claude-code@latest`},
+	{"官方安装脚本（curl -fsSL https://claude.ai/install.sh | bash）",
+		"curl -fsSL https://claude.ai/install.sh | bash"},
+}
 
 // enterRequest 是一次"进入槽位"的全部输入。
 type enterRequest struct {
@@ -307,7 +315,7 @@ func (a *app) offerClaudeInstall(docker, worker string, st *store.Store, req ent
 		}
 		return nil
 	}
-	ok, err := a.confirm(fmt.Sprintf("槽位 %s 尚未安装 Claude Code。是否现在安装？（在槽内执行官方安装脚本，经该槽位的出口下载）", req.Slot), req.Claude)
+	ok, err := a.confirm(fmt.Sprintf("槽位 %s 尚未安装 Claude Code。是否现在安装？（在槽内安装，经该槽位的出口下载）", req.Slot), req.Claude)
 	if err != nil {
 		return err
 	}
@@ -317,7 +325,18 @@ func (a *app) offerClaudeInstall(docker, worker string, st *store.Store, req ent
 		}
 		return nil
 	}
-	cmd := exec.Command(docker, "exec", "-it", worker, "/bin/sh", "-lc", claudeInstall)
+	items := make([]string, len(claudeInstallers))
+	for i, m := range claudeInstallers {
+		items[i] = m.label
+	}
+	i, err := a.choose("选择安装方式：", items, 0)
+	if errors.Is(err, errCancelled) && !req.Claude {
+		return nil // 进入 shell 时取消安装，照常进入
+	}
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(docker, "exec", "-it", worker, "/bin/sh", "-lc", claudeInstallers[i].script)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("安装 Claude Code 失败：%w", err)

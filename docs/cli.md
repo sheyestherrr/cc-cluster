@@ -132,6 +132,8 @@ cc-cluster panel                   # 交互式菜单
 
 槽内的路径与宿主相同：在 `/data/projects/foo` 下进入，槽内的当前目录也是该路径。
 
+**安装 Claude Code**：槽内尚未安装时，`enter`、`claude` 先询问是否安装，再选择安装方式：npm（默认，`npm install -g @anthropic-ai/claude-code`）或官方安装脚本（`curl -fsSL https://claude.ai/install.sh | bash`）。两种方式安装的是同一个程序，经该槽位的出口下载，装在槽位的 HOME 中（`~/.local/bin/claude`），之后由 Claude Code 自行更新。槽内的用户无权写入 `/usr/local`，用 npm 安装时先将槽内 npm 的全局安装目录设为 `~/.local`（写入槽位 HOME 中的 `.npmrc`），此后槽内的 `npm install -g` 也安装到这里。
+
 **在脚本中执行**：不在终端中运行时（脚本、管道），`enter` / `claude` 带命令或参数执行（例如 `cc-cluster claude work -- -p "…"`）与 `slot exec` 的退出码即槽内命令的退出码，管理器不另外输出；管理器自身出错时退出码为 1（用法错误为 2），并在 stderr 输出“错误：…”。
 
 **持续检测**：`cc-cluster watch` 每隔数分钟检测各槽位的连通性与出口；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点。网页界面运行期间自动进行；`watch --once` 仅检测一次。
