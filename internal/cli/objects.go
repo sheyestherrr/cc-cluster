@@ -913,6 +913,7 @@ func (a *app) slotSetCmd() *cobra.Command {
 	pids := fs.Int64("pids", model.DefaultPidsLimit, "进程数上限")
 	fakeDMI := fs.Bool("fake-dmi", false, "以该槽位身份中的机型信息覆盖 DMI；--fake-dmi=false 关闭")
 	fakeProc := fs.Bool("fake-proc", false, "使 /proc/cpuinfo 与 /proc/meminfo 按限额显示；--fake-proc=false 关闭")
+	gitRO := fs.Bool("git-readonly", false, "将挂载的目录本身及其下一级目录中的 .git 以只读方式挂载，防止槽内改写 Git 钩子与配置后在宿主上执行代码；槽内无法提交；--git-readonly=false 关闭")
 	valueKind(fs, "sub", "subref")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx, id := cmd.Context(), args[0]
@@ -948,6 +949,8 @@ func (a *app) slotSetCmd() *cobra.Command {
 				ed.FakeDMI = fakeDMI
 			case "fake-proc":
 				ed.FakeProc = fakeProc
+			case "git-readonly":
+				ed.GitReadOnly = gitRO
 			}
 		})
 		if perr != nil {
@@ -1031,7 +1034,13 @@ func (a *app) slotMountsCmd() *cobra.Command {
 			for _, m := range sl.Mounts {
 				fmt.Fprintf(w, "%s\t%s\t%s\n", m.Source, m.Target, yesNo(m.ReadOnly))
 			}
-			return w.Flush()
+			if err := w.Flush(); err != nil {
+				return err
+			}
+			if sl.GitReadOnly {
+				fmt.Fprintln(a.out, ".git 只读：已开启。读写挂载的目录本身及其下一级目录中的 .git 以只读方式挂载（只包括创建 worker 时已存在的）")
+			}
+			return nil
 		},
 	}
 }
@@ -1086,6 +1095,7 @@ func (a *app) slotAddCmd() *cobra.Command {
 	fs.StringVar(&opt.User, "user", "", "worker 内的用户名；默认为 user")
 	fs.BoolVar(&s.FakeDMI, "fake-dmi", false, "以该槽位身份中的机型信息覆盖 DMI（默认将 DMI 屏蔽为空）")
 	fs.BoolVar(&s.FakeProc, "fake-proc", false, "使 /proc/cpuinfo 与 /proc/meminfo 按 --cpus、--memory 的限额显示（静态内容，不随用量变化）；指定 --cpus 时同时将容器绑定到前 N 个核")
+	fs.BoolVar(&s.GitReadOnly, "git-readonly", false, "将挂载的目录本身及其下一级目录中的 .git 以只读方式挂载，防止槽内改写 Git 钩子与配置后在宿主上执行代码；槽内无法提交")
 	fs.BoolVar(&s.TmuxBridge, "tmux-bridge", false, "开启宿主 tmux 桥接：槽内的 Claude 可经 tmux-mcp 操作宿主上该槽位专用的 tmux（宿主上的命令不受该槽位的网络限制）")
 	fs.StringVar(&s.TmuxTools, "tmux-tools", "", "桥接开放的工具范围，格式为 deny:项,项 或 allow:项,项；默认为 "+model.DefaultTmuxTools)
 	fs.StringVar(&s.Note, "note", "", noteHelp)

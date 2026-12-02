@@ -603,25 +603,26 @@ type gatewayView struct {
 }
 
 type slotView struct {
-	ID         string        `json:"id"`
-	Note       string        `json:"note,omitempty"`
-	Gateway    string        `json:"gateway"`
-	Landing    string        `json:"landing"`
-	State      string        `json:"state"`
-	HoldReason string        `json:"hold_reason,omitempty"`
-	Restorable bool          `json:"restorable,omitempty"`
-	ExitIP     string        `json:"exit_ip,omitempty"`
-	ExitWhere  string        `json:"exit_where,omitempty"`
-	AppliedAt  *time.Time    `json:"applied_at,omitempty"`
-	Hostname   string        `json:"hostname"`
-	User       string        `json:"user"`
-	Home       string        `json:"home"`
-	TZ         string        `json:"tz,omitempty"`
-	Mounts     []model.Mount `json:"mounts"`
-	Memory     int64         `json:"memory_bytes,omitempty"`
-	CPUs       float64       `json:"cpus,omitempty"`
-	FakeDMI    bool          `json:"fake_dmi,omitempty"`
-	FakeProc   bool          `json:"fake_proc,omitempty"`
+	ID          string        `json:"id"`
+	Note        string        `json:"note,omitempty"`
+	Gateway     string        `json:"gateway"`
+	Landing     string        `json:"landing"`
+	State       string        `json:"state"`
+	HoldReason  string        `json:"hold_reason,omitempty"`
+	Restorable  bool          `json:"restorable,omitempty"`
+	ExitIP      string        `json:"exit_ip,omitempty"`
+	ExitWhere   string        `json:"exit_where,omitempty"`
+	AppliedAt   *time.Time    `json:"applied_at,omitempty"`
+	Hostname    string        `json:"hostname"`
+	User        string        `json:"user"`
+	Home        string        `json:"home"`
+	TZ          string        `json:"tz,omitempty"`
+	Mounts      []model.Mount `json:"mounts"`
+	Memory      int64         `json:"memory_bytes,omitempty"`
+	CPUs        float64       `json:"cpus,omitempty"`
+	FakeDMI     bool          `json:"fake_dmi,omitempty"`
+	FakeProc    bool          `json:"fake_proc,omitempty"`
+	GitReadOnly bool          `json:"git_read_only,omitempty"`
 	// TmuxBridge 为真时，槽内可以经宿主 tmux 执行不受该槽网络约束的宿主命令；页面要明确显示。
 	TmuxBridge bool `json:"tmux_bridge,omitempty"`
 	TmuxAlive  bool `json:"tmux_alive,omitempty"`
@@ -723,7 +724,7 @@ func (s *Server) state(c *call) (any, error) {
 			ID: sl.ID, Note: sl.Note, Gateway: sl.Gateway, Landing: sl.Landing, State: st.State, HoldReason: st.HoldReason,
 			ExitIP: st.ExitIP, ExitWhere: st.ExitWhere, Hostname: st.Identity.Hostname,
 			User: st.Identity.UserName(), Home: st.Identity.Home(), TZ: tz,
-			Mounts: sl.Mounts, Memory: sl.MemoryBytes, CPUs: sl.CPUs, FakeDMI: sl.FakeDMI, FakeProc: sl.FakeProc,
+			Mounts: sl.Mounts, Memory: sl.MemoryBytes, CPUs: sl.CPUs, FakeDMI: sl.FakeDMI, FakeProc: sl.FakeProc, GitReadOnly: sl.GitReadOnly,
 			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch,
 			EnterCommand: enterCommand(dataDir, sl.ID),
 			Restorable:   st.Restorable(),
@@ -1349,6 +1350,7 @@ func (s *Server) slotAdd(c *call) (any, error) {
 		TZ       string   `json:"tz"`
 		FakeDMI  bool     `json:"fake_dmi"`
 		FakeProc bool     `json:"fake_proc"`
+		GitRO    bool     `json:"git_read_only"`
 		Tmux     bool     `json:"tmux_bridge"`
 		// 出口为订阅中的节点时给出订阅和其中的节点名，不给 landing；gateway 为空表示不经中转。
 		ExitSub  string `json:"exit_sub"`
@@ -1359,7 +1361,7 @@ func (s *Server) slotAdd(c *call) (any, error) {
 	}
 	sl := model.Slot{
 		ID: in.ID, Note: strings.TrimSpace(in.Note), Gateway: in.Gateway, Landing: in.Landing, UID: os.Getuid(), GID: os.Getgid(),
-		CPUs: in.CPUs, TZ: in.TZ, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc, TmuxBridge: in.Tmux,
+		CPUs: in.CPUs, TZ: in.TZ, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc, GitReadOnly: in.GitRO, TmuxBridge: in.Tmux,
 	}
 	var err error
 	if sl.MemoryBytes, err = model.ParseBytes(in.Memory); err != nil {
@@ -1414,11 +1416,12 @@ func (s *Server) slotSet(c *call) (any, error) {
 		CPUs     *float64 `json:"cpus"`
 		FakeDMI  *bool    `json:"fake_dmi"`
 		FakeProc *bool    `json:"fake_proc"`
+		GitRO    *bool    `json:"git_read_only"`
 	}
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
-	ed := engine.SlotEdit{Gateway: in.Gateway, Landing: in.Landing, TZ: in.TZ, CPUs: in.CPUs, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc}
+	ed := engine.SlotEdit{Gateway: in.Gateway, Landing: in.Landing, TZ: in.TZ, CPUs: in.CPUs, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc, GitReadOnly: in.GitRO}
 	if in.ExitSub != nil {
 		ed.ExitSub = &engine.SubRef{Sub: *in.ExitSub, Name: in.ExitName}
 	}

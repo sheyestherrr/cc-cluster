@@ -589,6 +589,12 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               <h4>挂载的目录</h4>
               <p>槽内路径与宿主相同，~ 下有同名的快捷方式。挂载的增删在重建 worker 后生效。</p>
             </div>
+            {s.git_read_only && (
+              <div className="callout callout-success">
+                <ShieldCheck size={15} />
+                <span>.git 只读已开启：挂载的目录本身及其下一级目录中、创建 worker 时已存在的 .git 以只读方式挂载，槽内无法改写 Git 钩子与配置，也无法提交。之后新建或克隆的仓库在重建 worker 后受保护。可在“修改配置”中关闭。</span>
+              </div>
+            )}
             {s.mounts.length === 0 ? (
               <div className="empty-box plain"><p>未挂载项目目录。在项目目录中执行进入命令时，会询问是否挂载。</p></div>
             ) : (
@@ -662,7 +668,7 @@ function Op({ title, hint, children }: { title: string; hint: string; children: 
   );
 }
 
-const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, tmux_bridge: false });
+const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, git_read_only: false, tmux_bridge: false });
 
 function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[]) => void }) {
   const [slot, setSlot] = useState<SlotInput>(emptySlot);
@@ -735,6 +741,7 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
 
         <FormSection title="项目目录" hint="每行一个本机目录：绝对路径，或以 ~/ 开头（运行 cc-cluster 的用户的主目录）。槽内路径相同，槽内主目录下有同名的快捷方式。不能挂载整个主目录。">
           <Textarea aria-label="挂载的目录" rows={3} spellCheck={false} placeholder="/data/projects" value={mounts} onChange={(e) => setMounts(e.target.value)} />
+          <SwitchItem wide label=".git 只读" hint={slot.git_read_only ? "挂载的目录本身及其下一级目录中的 .git 以只读方式挂载：槽内无法改写 Git 钩子与配置，也无法提交" : "默认关闭：槽内可以提交；槽内改写的 Git 钩子与配置会在宿主上执行 git 时运行"} checked={slot.git_read_only} onChange={(git_read_only) => setSlot({ ...slot, git_read_only })} />
         </FormSection>
 
         <FormSection title="资源与身份" hint="均为选填。">

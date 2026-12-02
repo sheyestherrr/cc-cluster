@@ -44,6 +44,17 @@ func TestSetSlot(t *testing.T) {
 		t.Fatal("修改应写入数据目录")
 	}
 
+	// .git 只读：只改配置，槽位的期望配置摘要随之改变（运行中的槽位显示“配置待应用”）。
+	ident, _, _ := st.Identity("s")
+	plan := &gatewayPlan{gw: model.Gateway{ID: "solo"}, landings: map[string]model.Node{}}
+	d1, _ := eng.slotDigest(sl, ident, plan)
+	if sl, _, err = eng.SetSlot(ctx, "s", SlotEdit{GitReadOnly: &on}); err != nil || !sl.GitReadOnly {
+		t.Fatalf("开启 .git 只读失败: %v %+v", err, sl)
+	}
+	if d2, _ := eng.slotDigest(sl, ident, plan); d2 == d1 {
+		t.Fatal("开启 .git 只读应改变槽位的期望配置摘要")
+	}
+
 	// 与当前相同：不改动，给出说明。
 	if _, warnings, err := eng.SetSlot(ctx, "s", SlotEdit{CPUs: &cpus}); err != nil || len(warnings) != 1 {
 		t.Fatalf("各项相同时应说明未作改动: %v %v", err, warnings)

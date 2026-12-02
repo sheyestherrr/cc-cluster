@@ -25,6 +25,10 @@ const (
 	labelRole    = "cc-cluster.role"
 	labelID      = "cc-cluster.id"
 	labelSpec    = "cc-cluster.spec"
+	// labelGitReadOnly 标出开启了“.git 只读”的 worker。它计入规格摘要：开关改变时槽位要求重建。
+	labelGitReadOnly = "cc-cluster.git-readonly"
+	// labelGitDirs 是创建 worker 时以只读方式挂载的 .git 的摘要（见 gitDirsKey），不计入规格摘要。
+	labelGitDirs = "cc-cluster.git-dirs"
 
 	roleGateway = "gateway"
 	roleWorker  = "worker"

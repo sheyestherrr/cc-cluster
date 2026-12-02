@@ -1246,6 +1246,97 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run(".git只读", func(t *testing.T) {
+		e.t = t
+		// 槽位 b 此时挂载着 work（上一组），其下有 proj-b、proj-c 两个项目。
+		work := filepath.Join(filepath.Dir(e.st.Dir()), "work")
+		proj, wt := filepath.Join(work, "proj-b"), filepath.Join(work, "proj-c")
+		must(t, os.MkdirAll(filepath.Join(proj, ".git", "hooks"), 0o755))
+		must(t, os.WriteFile(filepath.Join(proj, ".git", "config"), []byte("[core]\n"), 0o644))
+		must(t, os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /elsewhere\n"), 0o644)) // 工作树：.git 是文件
+		must(t, os.MkdirAll(filepath.Join(work, "deep", "x", ".git"), 0o755))                   // 更深的层级不处理
+		canWrite := func(p string) string {
+			return e.wsh("b", "touch "+p+" 2>/dev/null && echo rw || echo ro")
+		}
+		set := func(on bool) {
+			t.Helper()
+			_, _, err := e.eng.SetSlot(e.ctx, "b", engine.SlotEdit{GitReadOnly: &on})
+			must(t, err)
+		}
+		recreate := func() {
+			t.Helper()
+			res, err := e.eng.SlotUp(e.ctx, "b", engine.UpOptions{Recreate: true})
+			must(t, err)
+			if res.ExitIP != ipLandB {
+				t.Fatalf("B 的出口是 %s，期望 %s", res.ExitIP, ipLandB)
+			}
+		}
+		e.expect("关闭时槽内可以写入钩子", `^rw$`, canWrite(proj+"/.git/hooks/pre-commit"))
+		must(t, os.Remove(filepath.Join(proj, ".git", "hooks", "pre-commit")))
+
+		set(true)
+		if got := e.state("b"); got != engine.StatePending {
+			t.Errorf("开启后状态应为 pending，得到 %s", got)
+		}
+		if _, err := e.eng.SlotUp(e.ctx, "b", engine.UpOptions{}); err == nil || !strings.Contains(err.Error(), "--recreate") {
+			t.Fatalf("开关改变后应要求重建 worker: %v", err)
+		}
+		recreate()
+		e.expect("钩子目录只读", `^ro$`, canWrite(proj+"/.git/hooks/pre-commit"))
+		e.expect(".git/config 只读", `^ro$`, e.wsh("b", "{ echo '[core] hooksPath = /tmp' >> "+proj+"/.git/config; } 2>/dev/null && echo rw || echo ro"))
+		e.expect("工作树的 .git 文件只读", `^ro$`, e.wsh("b", "{ echo x >> "+wt+"/.git; } 2>/dev/null && echo rw || echo ro"))
+		e.expect("项目中的其他文件可写", `^rw$`, canWrite(proj+"/main.go"))
+		e.expect("更深层级的仓库不在其内", `^rw$`, canWrite(work+"/deep/x/.git/x"))
+		e.expect("开启后仍从自己的落地出站", seenB, e.w("b", "get", ipTarget, "80"))
+		if b, _ := os.ReadFile(filepath.Join(proj, ".git", "config")); string(b) != "[core]\n" {
+			t.Fatalf("宿主上的 .git/config 被改动: %q", b)
+		}
+
+		// worker 创建后新建的仓库：不要求重建（摘要不计入具体的 .git），要求重建时才重建，之后受保护。
+		fresh := filepath.Join(work, "proj-d")
+		must(t, os.MkdirAll(filepath.Join(fresh, ".git"), 0o755))
+		id := func() string {
+			c, err := e.dk.ContainerInspect(e.ctx, e.eng.WorkerContainer("b"))
+			must(t, err)
+			return c.ID
+		}
+		before := id()
+		e.up("b", ipLandB)
+		if got := e.state("b"); got != engine.StateReady || id() != before {
+			t.Fatalf("新建仓库后 slot up 不应要求或自行重建：状态 %s", got)
+		}
+		e.expect("重建之前新仓库尚未受保护", `^rw$`, canWrite(fresh+"/.git/x"))
+		recreate()
+		if id() == before {
+			t.Fatal("要求重建时，只读挂载的 .git 有变化应重建 worker")
+		}
+		e.expect("重建后新仓库也只读", `^ro$`, canWrite(fresh+"/.git/y"))
+		before = id()
+		recreate()
+		if id() != before {
+			t.Error("只读挂载的 .git 没有变化时，要求重建也不应重建")
+		}
+
+		// 已停止的 worker 所挂载的 .git 被删除：启动时直接重建，不在宿主上建出空目录。
+		must(t, e.dk.ContainerStop(e.ctx, e.eng.WorkerContainer("b"), 0))
+		must(t, os.RemoveAll(fresh))
+		e.up("b", ipLandB)
+		if _, err := os.Lstat(fresh); !os.IsNotExist(err) {
+			t.Fatalf("已删除的项目不应被重新建出: %v", err)
+		}
+		e.expect("重建后其余仓库仍只读", `^ro$`, canWrite(proj+"/.git/x"))
+
+		set(false)
+		recreate()
+		e.expect("关闭并重建后可以写入", `^rw$`, canWrite(proj+"/.git/hooks/pre-commit"))
+		must(t, os.RemoveAll(filepath.Join(proj, ".git")))
+		must(t, os.Remove(filepath.Join(wt, ".git")))
+		must(t, os.RemoveAll(filepath.Join(work, "deep")))
+		if got := e.state("b"); got != engine.StateReady {
+			t.Errorf("关闭并重建后应为 ready，得到 %s", got)
+		}
+	})
+
 	t.Run("删除槽位保留HOME与身份", func(t *testing.T) {
 		e.t = t
 		must(t, e.eng.SlotRemove(e.ctx, "b", false))

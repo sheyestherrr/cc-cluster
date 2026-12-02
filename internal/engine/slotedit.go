@@ -28,12 +28,14 @@ type SlotEdit struct {
 	PidsLimit   *int64
 	FakeDMI     *bool
 	FakeProc    *bool
+	GitReadOnly *bool
 }
 
 // Empty 报告是否没有任何修改。
 func (ed SlotEdit) Empty() bool {
 	return ed.Landing == nil && ed.ExitSub == nil && ed.Gateway == nil && ed.Image == nil && ed.TZ == nil && ed.Lang == nil &&
-		ed.MemoryBytes == nil && ed.CPUs == nil && ed.PidsLimit == nil && ed.FakeDMI == nil && ed.FakeProc == nil
+		ed.MemoryBytes == nil && ed.CPUs == nil && ed.PidsLimit == nil && ed.FakeDMI == nil && ed.FakeProc == nil &&
+		ed.GitReadOnly == nil
 }
 
 // SetSlot 修改一个槽位的期望配置，返回修改后的槽位和需要提醒使用者的事项。
@@ -137,6 +139,10 @@ func (e *Engine) SetSlot(ctx context.Context, id string, ed SlotEdit) (out model
 	if ed.FakeProc != nil {
 		set("/proc 显示", sl.FakeProc != *ed.FakeProc)
 		sl.FakeProc = *ed.FakeProc
+	}
+	if ed.GitReadOnly != nil {
+		set(".git 只读", sl.GitReadOnly != *ed.GitReadOnly)
+		sl.GitReadOnly = *ed.GitReadOnly
 	}
 	if len(changed) == 0 {
 		return sl, []string{"各项与当前配置相同，未作改动"}, nil

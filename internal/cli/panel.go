@@ -258,7 +258,7 @@ func (a *app) wizardSlot(ctx context.Context) error {
 		sl.Mounts = []model.Mount{{Source: cwd, Target: cwd}}
 	}
 	var opt engine.SlotOptions
-	if ok, err := a.confirm("是否设置高级选项（用户名、硬件信息覆盖）？", false); err != nil {
+	if ok, err := a.confirm("是否设置高级选项（用户名、硬件信息覆盖、.git 只读）？", false); err != nil {
 		return err
 	} else if ok {
 		if opt.User, err = a.ask("worker 内的用户名（留空则为 user）", ""); err != nil {
@@ -271,6 +271,9 @@ func (a *app) wizardSlot(ctx context.Context) error {
 			if sl.FakeProc, err = a.confirm("是否使 /proc/cpuinfo 与 /proc/meminfo 按上述限额显示（静态内容）？", false); err != nil {
 				return err
 			}
+		}
+		if sl.GitReadOnly, err = a.confirm("是否将挂载的目录中的 .git 设为只读（防止槽内改写 Git 钩子与配置后在宿主上执行代码；槽内无法提交）？", false); err != nil {
+			return err
 		}
 	}
 

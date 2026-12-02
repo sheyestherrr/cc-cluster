@@ -3,12 +3,15 @@ package engine
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 )
 
@@ -426,6 +429,100 @@ func TestWorkerDigestTracksChanges(t *testing.T) {
 	}
 	if a == workerDigest(workerSpec(p), p.Ident, map[string][]byte{"etc/x": []byte("1")}) {
 		t.Fatal("写进容器的额外文件必须改变摘要")
+	}
+}
+
+func TestWorkerDigestGitReadOnly(t *testing.T) {
+	p := testParams()
+	_, plain := workerSpecDigest(p, p.Ident, nil)
+	p.Labels = map[string]string{"k": "v", labelGitReadOnly: "1"}
+	p.GitDirs = []model.Mount{{Source: "/data/proj/.git", Target: "/work/.git", ReadOnly: true}}
+	spec, on := workerSpecDigest(p, p.Ident, nil)
+	if on == plain {
+		t.Fatal("开关改变必须改变摘要")
+	}
+	if m := spec.HostConfig.Mounts; len(m) != 1 || m[0] != (dockerapi.Mount{Type: "bind", Source: "/data/proj/.git", Target: "/work/.git", ReadOnly: true}) {
+		t.Fatalf(".git 应以只读的 bind 挂载（Mounts，不是 Binds）: %+v", m)
+	}
+	if strings.Contains(strings.Join(spec.HostConfig.Binds, " "), ".git") {
+		t.Fatalf(".git 不应出现在 Binds 中（挂载源不存在时 Docker 会建出空目录）: %v", spec.HostConfig.Binds)
+	}
+	p.GitDirs = append(p.GitDirs, model.Mount{Source: "/data/proj/sub/.git", Target: "/work/sub/.git", ReadOnly: true})
+	if _, d := workerSpecDigest(p, p.Ident, nil); d != on {
+		t.Fatal("摘要不应随具体挂载了哪些 .git 变化：新建或删除仓库不应让槽位要求重建")
+	}
+	p.GitDirs = nil
+	if _, d := workerSpecDigest(p, p.Ident, nil); d != on {
+		t.Fatal("没有 .git 时摘要与有时相同")
+	}
+}
+
+func TestGitDirs(t *testing.T) {
+	root := t.TempDir()
+	mk := func(p string) {
+		if err := os.MkdirAll(filepath.Join(root, p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(p string) {
+		if err := os.WriteFile(filepath.Join(root, p), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("proj/.git")      // 挂载的目录本身
+	mk("proj/a/.git")    // 下一级的仓库
+	mk("proj/b")         // 工作树：.git 是文件
+	write("proj/b/.git") //
+	mk("proj/c/d/.git")  // 更深的层级不处理
+	mk("proj/e")         // .git 是符号链接，不处理
+	if err := os.Symlink(filepath.Join(root, "proj/a/.git"), filepath.Join(root, "proj/e/.git")); err != nil {
+		t.Fatal(err)
+	}
+	mk("proj/f/.git") // 由另一个挂载提供的位置
+	mk("other/.git")
+	mk("ro/.git") // 只读的挂载
+	mk("ro/x/.git")
+	mk("plain/x") // 不是仓库
+
+	mounts := []model.Mount{
+		{Source: filepath.Join(root, "proj"), Target: "/w"},
+		{Source: filepath.Join(root, "other"), Target: "/w/f"},
+		{Source: filepath.Join(root, "ro"), Target: "/r", ReadOnly: true},
+		{Source: filepath.Join(root, "plain"), Target: "/p"},
+		{Source: filepath.Join(root, "proj", "a"), Target: "/w/a"}, // 与第一个挂载重叠
+	}
+	got := map[string]string{}
+	for _, g := range gitDirs(mounts) {
+		if !g.ReadOnly {
+			t.Errorf("%s 应只读", g.Target)
+		}
+		if _, dup := got[g.Target]; dup {
+			t.Errorf("%s 重复", g.Target)
+		}
+		rel, _ := filepath.Rel(root, g.Source)
+		got[g.Target] = rel
+	}
+	want := map[string]string{
+		"/w/.git":   "proj/.git",
+		"/w/b/.git": "proj/b/.git",
+		"/w/f/.git": "other/.git",
+		"/w/a/.git": "proj/a/.git",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("得到 %v，应为 %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s 应来自 %s，得到 %q（全部：%v）", k, v, got[k], got)
+		}
+	}
+	key := gitDirsKey(gitDirs(mounts))
+	if key != gitDirsKey(gitDirs(mounts)) {
+		t.Fatal("相同的一组 .git 应得到相同的摘要")
+	}
+	mk("proj/g/.git")
+	if gitDirsKey(gitDirs(mounts)) == key {
+		t.Fatal("新建仓库后摘要应改变：要求重建 worker 时据此重建")
 	}
 }
 

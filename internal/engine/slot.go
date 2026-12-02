@@ -839,6 +839,14 @@ func workerDigest(spec dockerapi.ContainerSpec, ident model.Identity, extra map[
 	return hex.EncodeToString(sum[:])[:32]
 }
 
+// workerSpecDigest 构造 worker 容器并算出它的规格摘要。
+// 摘要不计入具体挂载了哪些 .git（开关本身由标签计入）：否则在挂载的目录中新建或删除一个仓库，槽位就要求重建 worker。
+func workerSpecDigest(p workerParams, ident model.Identity, extra map[string][]byte) (dockerapi.ContainerSpec, string) {
+	noGit := p
+	noGit.GitDirs = nil
+	return workerSpec(p), workerDigest(workerSpec(noGit), ident, extra)
+}
+
 // ensureWorker 确保 worker 容器存在并在运行。容器以 --network none 启动，此时没有网络。
 func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.Identity, landing model.Node, recreate bool) (dockerapi.Container, error) {
 	var none dockerapi.Container
@@ -887,15 +895,24 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 			return none, err
 		}
 	}
-	spec := workerSpec(p)
-	digest := workerDigest(spec, ident, extra)
+	if slot.GitReadOnly {
+		p.Labels[labelGitReadOnly] = "1"
+		p.GitDirs = gitDirs(slot.Mounts)
+	}
+	spec, digest := workerSpecDigest(p, ident, extra)
 	spec.Labels[labelSpec] = digest
+	if len(p.GitDirs) > 0 {
+		spec.Labels[labelGitDirs] = gitDirsKey(p.GitDirs)
+	}
 
 	c, ok, err := e.inspect(ctx, name)
 	if err != nil {
 		return none, err
 	}
-	if ok && c.Config.Labels[labelSpec] != digest {
+	stale := ok && c.Config.Labels[labelSpec] != digest
+	// 只读挂载的 .git 与现在的不同（挂载的目录中新建或删除了仓库）：不计入摘要、不要求重建，使用者要求重建时才重建。
+	gitChanged := ok && recreate && c.Config.Labels[labelGitDirs] != spec.Labels[labelGitDirs]
+	if stale || gitChanged {
 		if !recreate {
 			return none, &Guided{
 				Msg: fmt.Sprintf("槽位 %s 的 worker 容器与当前配置不一致；重建将结束容器内的进程", slot.ID),
@@ -908,6 +925,16 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 			return none, err
 		}
 		ok = false
+	}
+	// 以只读方式挂载的 .git 已被删除（例如删掉了整个项目）时，已停止的容器无法再启动。容器没有在运行，重建不影响进程。
+	if ok && !c.State.Running {
+		if src := missingBindSource(c); src != "" {
+			e.logf("重建 worker 容器 %s：挂载源 %s 已不存在", name, src)
+			if err := e.dk.ContainerRemove(ctx, name); err != nil {
+				return none, err
+			}
+			ok = false
+		}
 	}
 	if !ok {
 		if has, err := e.dk.ImageExists(ctx, image); err != nil {

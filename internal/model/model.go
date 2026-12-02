@@ -349,6 +349,9 @@ type Slot struct {
 	// 覆盖后的内容是创建容器时生成的静态文件，不随实际用量变化。
 	// 设了 CPU 限额时，容器还会被绑到前 N 个核上，/sys 里在线核的范围也按 N 显示。
 	FakeProc bool `json:"fake_proc,omitempty"`
+	// GitReadOnly 把读写挂载的目录本身及其下一级目录中的 .git 以只读方式再挂一次；默认关闭。
+	// 防止槽内改写 Git 钩子与配置后，宿主上执行 git 时运行其中的命令；代价是槽内无法提交。
+	GitReadOnly bool `json:"git_read_only,omitempty"`
 	// TmuxBridge 开启宿主 tmux 桥接：把该槽专用的 tmux socket 目录挂进 worker，
 	// 槽内的 tmux-mcp 经它操作宿主上的 tmux。默认关闭。
 	// 经桥接执行的命令使用宿主的权限和宿主网络，不受该槽的网络约束。

@@ -107,6 +107,8 @@ export interface Slot {
   cpus?: number;
   fake_dmi?: boolean;
   fake_proc?: boolean;
+  /** 读写挂载的目录本身及其下一级目录中的 .git 以只读方式挂载。 */
+  git_read_only?: boolean;
   tmux_bridge?: boolean;
   tmux_alive?: boolean;
   enter_command: string;
@@ -530,6 +532,7 @@ export interface SlotInput {
   tz: string;
   fake_dmi: boolean;
   fake_proc: boolean;
+  git_read_only: boolean;
   tmux_bridge: boolean;
   /** 出口为订阅中的节点时给出这两项，landing 留空；gateway 为空表示不经中转。 */
   exit_sub?: string;
@@ -680,6 +683,7 @@ export interface SlotConfig {
   cpus?: number;
   fake_dmi?: boolean;
   fake_proc?: boolean;
+  git_read_only?: boolean;
 }
 
 /** 一条端口转发：宿主 127.0.0.1 上的 host_port 接到槽内 127.0.0.1 的 port。 */

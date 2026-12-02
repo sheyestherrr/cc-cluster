@@ -16,7 +16,7 @@ export function memoryInput(bytes?: number): string {
   return String(bytes);
 }
 
-type Form = { tz: string; memory: string; cpus: number; fake_dmi: boolean; fake_proc: boolean };
+type Form = { tz: string; memory: string; cpus: number; fake_dmi: boolean; fake_proc: boolean; git_read_only: boolean };
 
 const formOf = (s: Slot): Form => ({
   tz: s.tz ?? "",
@@ -24,6 +24,7 @@ const formOf = (s: Slot): Form => ({
   cpus: s.cpus ?? 0,
   fake_dmi: !!s.fake_dmi,
   fake_proc: !!s.fake_proc,
+  git_read_only: !!s.git_read_only,
 });
 
 /** exit：更换出口（出口与线路）；config：修改其余配置。 */
@@ -51,6 +52,7 @@ export function SlotEditDialog({ slot, mode, state, refresh, onClose, onSaved }:
     if (form.cpus !== before.cpus) changes.cpus = form.cpus;
     if (form.fake_dmi !== before.fake_dmi) changes.fake_dmi = form.fake_dmi;
     if (form.fake_proc !== before.fake_proc) changes.fake_proc = form.fake_proc;
+    if (form.git_read_only !== before.git_read_only) changes.git_read_only = form.git_read_only;
   }
   const unchanged = Object.keys(changes).length === 0;
   const exitMoved = changes.landing !== undefined || changes.exit_sub !== undefined;
@@ -132,6 +134,7 @@ export function SlotEditDialog({ slot, mode, state, refresh, onClose, onSaved }:
           </Field>
           <SwitchItem label="覆盖机型信息" hint={form.fake_dmi ? "使用该槽位自己的机型信息覆盖 DMI" : "屏蔽 DMI 信息"} checked={form.fake_dmi} onChange={(fake_dmi) => setForm({ ...form, fake_dmi })} />
           <SwitchItem label="按限额显示 CPU 与内存" hint={form.fake_proc ? "/proc/cpuinfo 与 meminfo 按上述限额显示（需填写 CPU 或内存）" : "显示宿主的 CPU 与内存"} checked={form.fake_proc} onChange={(fake_proc) => setForm({ ...form, fake_proc })} />
+          <SwitchItem wide label=".git 只读" hint={form.git_read_only ? "挂载的目录本身及其下一级目录中的 .git 以只读方式挂载：槽内无法改写 Git 钩子与配置，也无法提交" : "槽内可以提交；槽内改写的 Git 钩子与配置会在宿主上执行 git 时运行"} checked={form.git_read_only} onChange={(git_read_only) => setForm({ ...form, git_read_only })} />
         </FormGrid>
       </div>
     </Dialog>

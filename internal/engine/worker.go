@@ -2,9 +2,12 @@ package engine
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -45,6 +48,8 @@ type workerParams struct {
 	FakeCPUs  int
 	// TmuxDir 是该槽的宿主 tmux socket 目录；为空表示没有开启桥接。
 	TmuxDir string
+	// GitDirs 是要以只读方式再挂一次的 .git（见 gitDirs），只在槽位开启“.git 只读”时给出。
+	GitDirs []model.Mount
 	Labels  map[string]string
 }
 
@@ -118,9 +123,15 @@ func workerSpec(p workerParams) dockerapi.ContainerSpec {
 		binds = append(binds, p.TmuxDir+":"+p.TmuxDir)
 	}
 
+	var mounts []dockerapi.Mount
+	for _, g := range p.GitDirs {
+		mounts = append(mounts, dockerapi.Mount{Type: "bind", Source: g.Source, Target: g.Target, ReadOnly: true})
+	}
+
 	hc := dockerapi.HostConfig{
 		NetworkMode: "none",
 		Binds:       binds,
+		Mounts:      mounts,
 		CapDrop:     []string{"ALL"},
 		SecurityOpt: []string{"no-new-privileges"},
 		Tmpfs: map[string]string{
@@ -155,6 +166,74 @@ func workerSpec(p workerParams) dockerapi.ContainerSpec {
 		Labels:     p.Labels,
 		HostConfig: hc,
 	}
+}
+
+// gitDirs 列出开启“.git 只读”时要以只读方式再挂一次的 .git：每个读写挂载的目录本身及其下一级目录中的 .git
+// （目录，或工作树、子模块所用的文件）。槽内不能改写其中的钩子与配置，宿主上的 git 也就不会执行槽内写入的命令。
+// 只看创建 worker 时已存在的：之后新建或克隆的仓库在重建 worker 后才受保护。符号链接不处理。
+// 某个位置由更具体的另一个挂载提供时，由那个挂载负责；它是只读的就不必再挂。
+func gitDirs(mounts []model.Mount) []model.Mount {
+	var out []model.Mount
+	seen := map[string]bool{}
+	add := func(i int, src, dst string) {
+		if seen[dst] || ownerMount(mounts, dst) != i {
+			return
+		}
+		if fi, err := os.Lstat(src); err != nil || !(fi.IsDir() || fi.Mode().IsRegular()) {
+			return
+		}
+		seen[dst] = true
+		out = append(out, model.Mount{Source: src, Target: dst, ReadOnly: true})
+	}
+	for i, m := range mounts {
+		if m.ReadOnly {
+			continue
+		}
+		add(i, filepath.Join(m.Source, ".git"), path.Join(m.Target, ".git"))
+		entries, err := os.ReadDir(m.Source)
+		if err != nil {
+			continue
+		}
+		for _, en := range entries {
+			if en.IsDir() && en.Name() != ".git" {
+				add(i, filepath.Join(m.Source, en.Name(), ".git"), path.Join(m.Target, en.Name(), ".git"))
+			}
+		}
+	}
+	return out
+}
+
+// gitDirsKey 是一组只读挂载的 .git 的摘要，用来判断 worker 创建之后挂载的目录中是否新建或删除了仓库。
+func gitDirsKey(dirs []model.Mount) string {
+	h := sha256.New()
+	for _, d := range dirs {
+		fmt.Fprintf(h, "%s\x00%s\n", d.Source, d.Target)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// ownerMount 返回槽内路径 target 实际所在的挂载：目标路径覆盖它的挂载中最具体的一个；没有时为 -1。
+func ownerMount(mounts []model.Mount, target string) int {
+	best := -1
+	for i, m := range mounts {
+		t := path.Clean(m.Target)
+		if (t == "/" || target == t || strings.HasPrefix(target, t+"/")) && (best < 0 || len(t) > len(path.Clean(mounts[best].Target))) {
+			best = i
+		}
+	}
+	return best
+}
+
+// missingBindSource 返回容器的 Mounts 中宿主上已不存在的 bind 挂载源；都在时为空。
+func missingBindSource(c dockerapi.Container) string {
+	for _, m := range c.HostConfig.Mounts {
+		if m.Type == "bind" {
+			if _, err := os.Lstat(m.Source); err != nil {
+				return m.Source
+			}
+		}
+	}
+	return ""
 }
 
 // linkMounts 在槽位的 HOME 里给每个挂载放一个同名的符号链接（~/project → /home/pi/project），

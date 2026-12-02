@@ -28,9 +28,11 @@ type ContainerSpec struct {
 
 // HostConfig 是容器的宿主侧设置。未设置重启策略，即不自动重启。
 type HostConfig struct {
-	NetworkMode    string            `json:"NetworkMode,omitempty"`
-	PidMode        string            `json:"PidMode,omitempty"`
-	Binds          []string          `json:"Binds,omitempty"`
+	NetworkMode string   `json:"NetworkMode,omitempty"`
+	PidMode     string   `json:"PidMode,omitempty"`
+	Binds       []string `json:"Binds,omitempty"`
+	// Mounts 与 Binds 并用。bind 类型的挂载源不存在时创建、启动容器都会失败，不会像 Binds 那样在宿主上以 root 身份建出空目录。
+	Mounts         []Mount           `json:"Mounts,omitempty"`
 	CapDrop        []string          `json:"CapDrop,omitempty"`
 	CapAdd         []string          `json:"CapAdd,omitempty"`
 	SecurityOpt    []string          `json:"SecurityOpt,omitempty"`
@@ -53,6 +55,14 @@ type HostConfig struct {
 	// MaskedPaths 为 nil 时使用 Docker 的默认列表；给出时整体替换默认值。
 	MaskedPaths []string   `json:"MaskedPaths,omitempty"`
 	LogConfig   *LogConfig `json:"LogConfig,omitempty"`
+}
+
+// Mount 是 HostConfig.Mounts 中的一项。
+type Mount struct {
+	Type     string `json:"Type"`
+	Source   string `json:"Source"`
+	Target   string `json:"Target"`
+	ReadOnly bool   `json:"ReadOnly,omitempty"`
 }
 
 // DeviceMapping 把宿主的一个设备节点放进容器。
@@ -104,7 +114,8 @@ type Container struct {
 	} `json:"Config"`
 	HostConfig struct {
 		// Binds 是创建时指定的挂载，写法为 "宿主路径:容器路径[:选项]"。
-		Binds []string `json:"Binds"`
+		Binds  []string `json:"Binds"`
+		Mounts []Mount  `json:"Mounts"`
 	} `json:"HostConfig"`
 	NetworkSettings struct {
 		Networks map[string]EndpointSettings `json:"Networks"`
