@@ -69,7 +69,7 @@ func exitStatus(err error, stderr io.Writer) int {
 // errUsage 表示用法有误，说明已经输出；退出码为 2。
 var errUsage = errors.New("用法错误")
 
-// opTimeout 是一条普通命令的时限；常驻的命令（面板、网页）不受它限制。
+// opTimeout 是一条普通命令的时限；常驻的命令（面板、网页）与在槽内运行使用者命令的（enter、claude、slot exec）不受它限制。
 const opTimeout = 10 * time.Minute
 
 // multi 是可以重复出现的字符串参数。

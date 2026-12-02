@@ -1230,9 +1230,9 @@ func (a *app) printSlots(ctx context.Context, eng *engine.Engine) error {
 }
 
 // slotExecCmd 在槽内执行一条命令。槽位之后的内容原样作为命令，不再解析为参数，
-// 因此命令自己的选项（如 ls -la）不必写在 -- 之后。
+// 因此命令自己的选项（如 ls -la）不必写在 -- 之后。命令运行多久由使用者决定，不设时限。
 func (a *app) slotExecCmd() *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := noTimeout(&cobra.Command{
 		Use:               "exec <槽位> -- <命令> [参数…]",
 		Short:             "在槽位中执行命令",
 		ValidArgsFunction: a.completeArgs(objSlot),
@@ -1245,7 +1245,7 @@ func (a *app) slotExecCmd() *cobra.Command {
 			}
 			return nil
 		},
-	}
+	})
 	cmd.Flags().SetInterspersed(false)
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		ctx, id, command := cmd.Context(), args[0], args[1:]

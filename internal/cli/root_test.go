@@ -103,6 +103,31 @@ func TestUsageErrors(t *testing.T) {
 
 // 槽位之后的内容原样作为命令：-la 之类不当作 cc-cluster 的参数；enter 的命令写在 -- 之后。
 // 这里的数据目录未初始化，命令行解析通过后会在打开数据目录时失败（退出码 1）。
+// 在槽内运行使用者命令的不受 opTimeout 限制：没有终端时它们作为子进程运行，时限一到命令就被中断。
+func TestTimed(t *testing.T) {
+	root := (&app{}).newRoot()
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"slot", "exec", "a", "--", "npm", "install"}, false},
+		{[]string{"slot", "exec", "a", "sleep", "900"}, false},
+		{[]string{"enter", "a", "--", "sleep", "900"}, false},
+		{[]string{"claude", "a", ".", "--", "-p", "hi"}, false},
+		{[]string{"web"}, false},
+		{[]string{"slot", "up", "a"}, true},
+		{[]string{"slot", "list"}, true},
+	} {
+		cmd, _, err := root.Find(c.args)
+		if err != nil {
+			t.Fatalf("%v：%v", c.args, err)
+		}
+		if got := timed(cmd); got != c.want {
+			t.Errorf("%v：timed = %v，应为 %v", c.args, got, c.want)
+		}
+	}
+}
+
 func TestCommandArgsPassThrough(t *testing.T) {
 	dir := t.TempDir()
 	for _, args := range [][]string{

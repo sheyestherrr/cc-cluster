@@ -71,12 +71,13 @@ const enterDetail = `槽位省略时：只有一个槽位就用它，否则列�
 // enterCmd 是 enter 与 claude 命令：进入槽位的 shell，或直接启动 Claude Code。
 // 要在槽内执行的命令写在 -- 之后。
 func (a *app) enterCmd(name string) *cobra.Command {
-	cmd := &cobra.Command{
+	// 有终端时进程被 docker 命令行替换，没有终端时作为子进程运行到槽内的命令结束：都不设时限。
+	cmd := noTimeout(&cobra.Command{
 		Use:               name + " [槽位] [目录] [-- 命令 …]",
 		Short:             "进入槽位的 shell；目录默认为当前目录，不在挂载范围内时提示挂载",
 		Args:              posArgs(0, -1),
 		ValidArgsFunction: a.completeEnter,
-	}
+	})
 	if name == "claude" {
 		cmd.Use = name + " [槽位] [目录] [-- claude 的参数 …]"
 		cmd.Short = "进入槽位并直接启动 Claude Code（首次使用时提示在槽内安装）"
