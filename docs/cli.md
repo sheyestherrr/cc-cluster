@@ -219,6 +219,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `notify add\|list\|test\|rm\|rounds` | [通知渠道](notify.md)：出口变更、槽位无法连接等情况发生时发送通知 |
 | `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估 |
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
+| `images prune [--yes]` | 删除不再使用的旧版本镜像 |
 | `update [--check] [--version 版本] [--images]` | 更新 `cc-cluster` 至最新或指定的版本 |
 | `export [--with-home] <文件>` / `import [--name 前缀] <文件>` | [备份与迁移](#备份与迁移)：导出为一个文件 / 恢复到新的数据目录 |
 | `completion install\|bash\|zsh\|fish` | [命令补全](#命令补全)：为当前 shell 启用 / 输出补全脚本 |
@@ -245,11 +246,18 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 - `--version v0.0.3`：安装指定版本，可用于回退到旧版本。
 - `--images`：同时将镜像设置更新至该版本。两个镜像均拉取成功后才修改设置；只更新本项目发布的镜像，自定义的镜像不变。更新后，运行中的槽位显示“配置待应用”，其持续检测暂停，将网关停止后重新启动并重建 worker 后恢复，建议在槽位空闲时进行。不带此参数时不修改镜像设置；镜像版本低于 `cc-cluster` 的版本时给出提示。
 
+`images prune`：每次 `update --images` 后，旧版本的镜像仍留在本机。该命令列出本项目发布的、版本比当前设置旧的网关镜像与 worker 镜像，确认后删除；`--yes` 不询问。网页界面中为“系统”页的“清理旧版本镜像”，`doctor` 报告可删除的数量。
+
+- 不删除各槽位单独指定的镜像，以及本机任何容器（含已停止的）在用的镜像。运行中的网关与 worker 仍使用旧版本时，先将网关停止后重新启动、重建 worker，再执行清理。
+- 当前的镜像设置不是本项目发布的版本（自己构建或别处来的镜像）时无法判断新旧，不删除这一类镜像。
+- 同一台机器上另有数据目录、其网关已停止时，它使用的旧版本镜像也会被删除；再次启动该网关前需重新拉取（执行 `docker pull <镜像>` 或 `cc-cluster update --images`）。
+- 列出的大小含与其他镜像共享的层，实际释放的空间可能更少。
+
 源码构建的二进制不支持自动更新（`update --check` 仍可用）。二进制所在的目录需可写；安装在系统目录时，请以有权限的用户执行。网页界面每 6 小时检查一次新版本，结果只保存在内存中；启动网页界面时设置环境变量 `CC_CLUSTER_NO_UPDATE_CHECK=1` 可关闭自动检查，此时只在点击“检查更新”时检查。
 
-`slot add` 的常用参数：`--memory 8g`、`--cpus 4`、`--mount 宿主目录[:容器路径[:ro]]`、`--tz Asia/Tokyo`、`--user`（槽内的用户名，默认为 `user`）、`--hostname`、`--env 名=值`、`--fake-dmi`、`--fake-proc`。
+`slot add` 的常用参数：`--memory 8g`、`--cpus 4`、`--mount 宿主目录[:容器路径[:ro]]`、`--tz Asia/Tokyo`、`--user`（槽内的用户名，默认为 `user`）、`--hostname`、`--env 名=值`、`--fake-dmi`、`--fake-proc`、`--git-readonly`（见下文“.git 只读”）。
 
-`slot set <槽位>`：修改已有槽位的配置，HOME、身份与名称不变。可修改的项：`--landing`（改用落地作为出口）、`--sub 订阅:节点名`（改用订阅中的节点作为出口）、`--gateway`（网关；`--gateway ""` 表示不经中转）、`--image`、`--memory`、`--cpus`、`--pids`、`--tz`、`--lang`、`--fake-dmi`、`--fake-proc`；只修改指定的项，`--memory 0`、`--cpus 0` 表示不限，`--fake-dmi=false` 表示关闭。修改只写入配置，执行 `slot up <槽位>` 后生效；提示 worker 与当前配置不一致时加 `--recreate`（重建 worker，槽内正在运行的程序将中断）。
+`slot set <槽位>`：修改已有槽位的配置，HOME、身份与名称不变。可修改的项：`--landing`（改用落地作为出口）、`--sub 订阅:节点名`（改用订阅中的节点作为出口）、`--gateway`（网关；`--gateway ""` 表示不经中转）、`--image`、`--memory`、`--cpus`、`--pids`、`--tz`、`--lang`、`--fake-dmi`、`--fake-proc`、`--git-readonly`；只修改指定的项，`--memory 0`、`--cpus 0` 表示不限，`--fake-dmi=false` 表示关闭。修改只写入配置，执行 `slot up <槽位>` 后生效；提示 worker 与当前配置不一致时加 `--recreate`（重建 worker，槽内正在运行的程序将中断）。
 
 - 更换出口或网关时，槽位立即撤线，槽内无网络，重新启动并通过出口核对后恢复。更换出口后出口 IP 改变，槽内已登录的账号将从新的地址访问。
 - 更换网关时，槽位在新网关的地址池中重新分配网段。
@@ -261,6 +269,13 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 宿主目录可以是绝对路径、相对路径（按当前目录解析，仅限命令行）或以 `~/` 开头的路径（运行 cc-cluster 的用户的主目录；网页中填写与 `--mount=~/…` 这类不经 shell 展开的写法同样适用）。不支持 `~用户名`。
 
 挂载的限制：不能挂载主目录、数据目录、Docker socket，或包含它们的上级目录，也不能挂载数据目录内的任何目录；符号链接按其实际指向的位置判断。每次启动槽位时重新检查，不符合的挂载用 `slot unmount` 去掉后再启动。每个挂载在槽内的 `~` 下有同名的快捷方式；`~` 中已有同名文件时不创建。
+
+**.git 只读。** 读写挂载的项目中，槽内可以改写 `.git/hooks` 与 `.git/config`（`core.hooksPath`、`core.fsmonitor`、过滤器等），之后在宿主上对该项目执行 `git status`、`git commit` 等命令时，其中的命令以宿主用户的权限运行。`slot add --git-readonly`（已有槽位用 `slot set <槽位> --git-readonly`，网页中为新建槽位与“修改配置”中的“.git 只读”）将每个读写挂载的目录本身及其下一级目录中的 `.git` 再以只读方式挂载，默认关闭。
+
+- 代价是槽内无法提交，也无法执行 `git fetch`、切换分支等写入 `.git` 的操作；这些操作在宿主上进行。
+- 只包括创建 worker 时已存在的 `.git`。之后新建或克隆的仓库、更深层级的仓库不受保护，重建 worker（`slot up <槽位> --recreate`）后前者受保护。
+- `Makefile`、`package.json` 中的脚本、`.envrc`、编辑器的任务配置等同样可能在宿主上执行，不在保护范围内；在宿主上运行或加载前请检查槽内的改动。
+- 开关的改变在重建 worker 后生效。
 
 ## 命令补全
 
