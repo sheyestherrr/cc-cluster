@@ -120,6 +120,7 @@ cc-cluster slot stop work          # 停止 worker，保留 HOME 与身份
 cc-cluster slot up work            # 再次启动；worker 或网关重启后也需执行，以重新接线
 cc-cluster up                      # 宿主或 Docker 重启后：重新启动此前已就绪的全部槽位
 cc-cluster forward work 3000       # 将本机 127.0.0.1:3000 转发到槽内的 127.0.0.1:3000，按 Ctrl-C 停止；3000:8080 可另选宿主端口
+cc-cluster slot sessions work      # 列出槽内的 Claude Code 会话：后台会话与交互式会话
 cc-cluster slot set work --memory 8g --cpus 4     # 修改已有槽位的配置（限额、时区、镜像、出口、网关），slot up 后生效
 
 cc-cluster slot hold work --reason "出口异常"     # 立即断网并保持
@@ -134,7 +135,13 @@ cc-cluster panel                   # 交互式菜单
 
 **安装 Claude Code**：槽内尚未安装时，`enter`、`claude` 先询问是否安装，再选择安装方式：npm（默认，`npm install -g @anthropic-ai/claude-code`）或官方安装脚本（`curl -fsSL https://claude.ai/install.sh | bash`）。两种方式安装的是同一个程序，经该槽位的出口下载，装在槽位的 HOME 中（`~/.local/bin/claude`），之后由 Claude Code 自行更新。槽内的用户无权写入 `/usr/local`，用 npm 安装时先将槽内 npm 的全局安装目录设为 `~/.local`（写入槽位 HOME 中的 `.npmrc`），此后槽内的 `npm install -g` 也安装到这里。
 
-**在脚本中执行**：不在终端中运行时（脚本、管道），`enter` / `claude` 带命令或参数执行（例如 `cc-cluster claude work -- -p "…"`）与 `slot exec` 的退出码即槽内命令的退出码，管理器不另外输出；管理器自身出错时退出码为 1（用法错误为 2），并在 stderr 输出“错误：…”。
+**关闭终端与后台会话**：关闭终端（关闭窗口、SSH 断开）时，`enter`、`claude` 在槽内启动的程序随之结束，与普通终端相同；Claude Code 的对话记录保存在槽位的 HOME 中，可在 Claude Code 中用 `/resume` 继续。
+
+- 要在关闭终端后继续运行，在 Claude Code 中于输入框为空时按 `←`，或输入 `/bg`，将当前会话转入后台；也可在槽内执行 `claude --bg "任务"` 直接启动后台会话。后台会话由 Claude Code 的后台服务运行，worker 停止前一直保留。
+- 再次执行 `cc-cluster claude` 时，该目录有后台会话则先列出，可选择新建会话、附加到其中一个，或打开 agent view（`claude agents`）。也可直接附加：`cc-cluster claude <槽位> <目录> -- attach <ID>`。`slot sessions <槽位>` 列出槽内的后台会话与交互式会话及其 ID，网页界面在槽位详情的“运维”页签中列出。
+- 停止或重建 worker 会中断正在执行的后台会话与交互式会话；有终端时，`slot stop`、`slot up --recreate` 与面板先列出将中断的会话并询问，网页界面在确认对话框中写明。worker 再次启动后，被中断的后台会话显示为失败，附加时从对话记录恢复。
+
+**在脚本中执行**：不在终端中运行时（脚本、管道），`enter` / `claude` 带命令或参数执行（例如 `cc-cluster claude work -- -p "…"`）与 `slot exec` 的退出码即槽内命令的退出码，管理器不另外输出；管理器自身出错时退出码为 1（用法错误为 2），并在 stderr 输出“错误：…”。这些命令不设时限。
 
 **持续检测**：`cc-cluster watch` 每隔数分钟检测各槽位的连通性与出口；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点。网页界面运行期间自动进行；`watch --once` 仅检测一次。
 
@@ -212,7 +219,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `sub add\|list\|nodes\|note\|show\|set\|enable\|disable\|test\|auto-test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`enable` / `disable` 启用或停用，`auto-test` 设置定期测试，`report` 评估节点的出口 |
 | `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|unset-transit\|up\|down\|rm` | 网关；`set-transit` 加上或更换中转，`unset-transit` 去掉中转 |
-| `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
+| `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount\|sessions` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录，`sessions` 列出槽内的 Claude Code 会话 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
 | `forward <槽位> <端口>[:<宿主端口>]` | 将宿主 `127.0.0.1` 上的端口转发到槽内的 `127.0.0.1` |
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
@@ -275,6 +282,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 **.git 只读。** 读写挂载的项目中，槽内可以改写 `.git/hooks` 与 `.git/config`（`core.hooksPath`、`core.fsmonitor`、过滤器等），之后在宿主上对该项目执行 `git status`、`git commit` 等命令时，其中的命令以宿主用户的权限运行。`slot add --git-readonly`（已有槽位用 `slot set <槽位> --git-readonly`，网页中为新建槽位与“修改配置”中的“.git 只读”）将每个读写挂载的目录本身及其下一级目录中的 `.git` 再以只读方式挂载，默认关闭。
 
 - 代价是槽内无法提交，也无法执行 `git fetch`、切换分支等写入 `.git` 的操作；这些操作在宿主上进行。
+- Claude Code 的后台会话默认先在 `.claude/worktrees/` 中新建工作树再修改文件，这一步要写 `.git`。开启后，worker 每次启动时在容器内写入 Claude Code 的托管设置（`/etc/claude-code/managed-settings.d/worktree.json`，`worktree.bgIsolation` 为 `none`），后台会话直接修改项目的工作副本；同一项目中同时运行的多个后台会话会修改同一份文件。
 - 只包括创建 worker 时已存在的 `.git`。之后新建或克隆的仓库、更深层级的仓库不受保护，重建 worker（`slot up <槽位> --recreate`）后前者受保护。
 - `Makefile`、`package.json` 中的脚本、`.envrc`、编辑器的任务配置等同样可能在宿主上执行，不在保护范围内；在宿主上运行或加载前请检查槽内的改动。
 - 开关的改变在重建 worker 后生效。
