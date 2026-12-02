@@ -549,16 +549,17 @@ func (a *app) nodeListCmd() *cobra.Command {
 
 func (a *app) gatewayCmd() *cobra.Command {
 	return group("gateway", "网关容器",
-		a.gatewayAddCmd(), a.gatewayListCmd(), a.noteCmd(engine.KindGateway, "网关", objGateway), a.gatewaySetTransitCmd(),
+		a.gatewayAddCmd(), a.gatewayListCmd(), a.noteCmd(engine.KindGateway, "网关", objGateway), a.gatewaySetTransitCmd(), a.gatewayUnsetTransitCmd(),
 		a.gatewayUpCmd(), a.gatewayDownCmd(), a.gatewayRmCmd())
 }
 
 func (a *app) gatewaySetTransitCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set-transit <网关> <主用中转> [备用中转…]",
-		Short: "更换网关的中转，可同时设置备用中转",
-		Long:  "更换网关的中转。其后列出的为备用中转，按顺序使用：主用不可用时自动切换，出口不变。",
-		Args:  posArgs(2, -1),
+		Short: "设置网关的中转，可同时设置备用中转",
+		Long: "设置网关的中转：网关已有中转时更换，不经中转时加上。其后列出的为备用中转，按顺序使用：主用不可用时自动切换，出口不变。\n" +
+			"不经中转的槽位所用的网关（" + engine.DirectGatewayID + "、" + engine.DirectGatewayID + "-2 等）不能加中转。",
+		Args: posArgs(2, -1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 			if len(args) == 0 {
 				return a.objectNames(cmd, objGateway), cobra.ShellCompDirectiveNoFileComp
@@ -579,21 +580,53 @@ func (a *app) gatewaySetTransitCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(a.out, "网关 %s 的中转已更换为 %s", id, transits[0])
+		fmt.Fprintf(a.out, "网关 %s 的中转已设为 %s", id, transits[0])
 		if len(transits) > 1 {
 			fmt.Fprintf(a.out, "（备用：%s；主用不可用时自动切换，出口不变）", strings.Join(transits[1:], "、"))
 		}
-		switch {
-		case !res.Reloaded:
-			fmt.Fprintln(a.out, "；网关未运行，下次启动时生效")
-		case len(res.Failed) > 0:
-			fmt.Fprintf(a.out, "；已生效，但 %d 个槽位更换后未通过出口核对（见上方提醒），请排查后重新执行 slot up\n", len(res.Failed))
-		default:
-			fmt.Fprintf(a.out, "；已生效，已重新核对 %d 个槽位的出口\n", len(res.Rechecked))
-		}
+		a.printTransitChange(res)
 		return nil
 	}
 	return cmd
+}
+
+func (a *app) gatewayUnsetTransitCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "unset-transit <网关>",
+		Short:             "去掉网关的中转，各槽位直连自己的出口",
+		Long:              "去掉网关的中转（连同备用中转），改为不经中转：各槽位直连自己的出口，出口不变。",
+		Args:              exactArgs(1),
+		ValidArgsFunction: a.completeArgs(objGateway),
+	}
+	var topt engine.TransitOptions
+	cmd.Flags().BoolVar(&topt.SkipChainCheck, "skip-check", false, "跳过网关直连各槽位落地的连通性验证（默认验证，任一无法连通则不去掉中转）")
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		ctx := cmd.Context()
+		eng, _, err := a.open(ctx, true)
+		if err != nil {
+			return err
+		}
+		res, err := eng.UnsetGatewayTransit(ctx, args[0], topt)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out, "网关 %s 已改为不经中转", args[0])
+		a.printTransitChange(res)
+		return nil
+	}
+	return cmd
+}
+
+// printTransitChange 接着“网关 X 的中转……”一句输出是否已生效与重新核对的结果。
+func (a *app) printTransitChange(res engine.TransitChange) {
+	switch {
+	case !res.Reloaded:
+		fmt.Fprintln(a.out, "；网关未运行，下次启动时生效")
+	case len(res.Failed) > 0:
+		fmt.Fprintf(a.out, "；已生效，但 %d 个槽位未通过出口核对（见上方提醒），请排查后重新执行 slot up\n", len(res.Failed))
+	default:
+		fmt.Fprintf(a.out, "；已生效，已重新核对 %d 个槽位的出口\n", len(res.Rechecked))
+	}
 }
 
 func (a *app) gatewayListCmd() *cobra.Command {

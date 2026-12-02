@@ -317,7 +317,15 @@ func (s *Server) Handler(port int) http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"reloaded": res.Reloaded, "rechecked": orEmpty(res.Rechecked), "failed": res.Failed}, nil
+		return transitChange(res), nil
+	})
+	// 去掉中转，改为不经中转。
+	api("DELETE /api/gateways/{id}/transits", true, func(c *call) (any, error) {
+		res, err := c.eng.UnsetGatewayTransit(c.ctx, c.id, engine.TransitOptions{SkipChainCheck: c.r.URL.Query().Get("skip_check") == "1"})
+		if err != nil {
+			return nil, err
+		}
+		return transitChange(res), nil
 	})
 	api("DELETE /api/gateways/{id}", true, func(c *call) (any, error) { return nil, c.eng.RemoveGateway(c.ctx, c.id) })
 
@@ -782,6 +790,11 @@ func orEmpty(v []string) []string {
 		return []string{}
 	}
 	return v
+}
+
+// transitChange 是设置或去掉网关的中转之后返回给网页的结果。
+func transitChange(res engine.TransitChange) map[string]any {
+	return map[string]any{"reloaded": res.Reloaded, "rechecked": orEmpty(res.Rechecked), "failed": res.Failed}
 }
 
 // enterCommand 是在终端里进入槽位的命令。
