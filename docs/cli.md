@@ -42,7 +42,7 @@ cc-cluster claude work         # 首次使用时询问是否在槽内安装 Clau
 
 `slot up` 输出的出口地址应为落地的地址。两次探测结果不一致，或与落地设置的预期出口不符时，槽位不会接线。
 
-**不使用中转**：`slot add` 不指定 `--gateway`，槽位经不带中转的网关 `direct` 直连出口；该网关不存在时自动创建。也可以手动创建不带中转的网关：`cc-cluster gateway add solo`（不带 `--transit`）。
+**不使用中转**：`slot add` 不指定 `--gateway`，槽位经不带中转的网关 `direct` 直连出口；该网关不存在时自动创建。也可以手动创建不带中转的网关：`cc-cluster gateway add solo`（不带 `--transit`）。已有的网关可用 `gateway unset-transit` 去掉中转，见下文的“加上或去掉中转”。
 
 **其他协议的节点**：`node add … --file 片段.yaml`，内容为一个代理的 Mihomo 片段（JSON 或 YAML），可从 Mihomo 配置的 `proxies` 列表中复制一项；`name` 与 `udp` 由管理器设置。网页的“添加节点”另可直接粘贴一条分享链接。
 
@@ -152,6 +152,18 @@ cc-cluster gateway set-transit main sg hk                  # 在线更换：第�
 
 `set-transit` 先验证每个中转均可连通该网关各槽位的落地，无法连通时不更换（`--skip-check` 跳过验证）。
 
+**加上或去掉中转**：已有的网关可在有无中转之间切换，无需另建网关、迁移槽位，出口不变。
+
+```sh
+cc-cluster gateway set-transit solo hk        # 为不经中转的网关加上中转
+cc-cluster gateway unset-transit main         # 去掉中转（连同备用中转），各槽位直连自己的出口
+```
+
+- `unset-transit` 先验证网关能否直连各槽位的落地，无法连接时不去掉（`--skip-check` 跳过验证）：有的落地只接受来自中转的连接。
+- 网关运行时立即生效，并重新核对已接线槽位的出口。
+- 网关上的槽位使用多个不同的出口时，不经中转后槽内 TXT、SRV 等类型的域名查询失败，按域名访问不受影响。
+- 不经中转的槽位所用的网关（`direct`、`direct-2` 等）不能加中转；槽位需要经中转时，用 `slot set <槽位> --gateway <网关>` 改用带中转的网关。
+
 ### 修改节点
 
 ```sh
@@ -197,7 +209,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
 | `sub add\|list\|nodes\|note\|show\|set\|enable\|disable\|test\|auto-test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`enable` / `disable` 启用或停用，`auto-test` 设置定期测试，`report` 评估节点的出口 |
 | `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
-| `gateway add\|list\|note\|set-transit\|up\|down\|rm` | 网关 |
+| `gateway add\|list\|note\|set-transit\|unset-transit\|up\|down\|rm` | 网关；`set-transit` 加上或更换中转，`unset-transit` 去掉中转 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录 |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
 | `forward <槽位> <端口>[:<宿主端口>]` | 将宿主 `127.0.0.1` 上的端口转发到槽内的 `127.0.0.1` |
