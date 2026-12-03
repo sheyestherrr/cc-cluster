@@ -574,6 +574,43 @@ func TestEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("槽内自检", func(t *testing.T) {
+		e.t = t
+		// 端到端测试的 worker 用网关镜像（Alpine，没有 tzdata）：TZ 设置了也按 UTC 计时，时区一项应指出这一点；
+		// 其余各项都应通过。
+		check := func(slot string, tz func(detail string) bool) {
+			res, err := e.eng.SlotCheck(e.ctx, slot)
+			must(t, err)
+			if len(res.Items) != 8 {
+				t.Errorf("槽 %s 应有 8 项，实际 %d 项", slot, len(res.Items))
+			}
+			for _, it := range res.Items {
+				switch {
+				case it.Key == "tz":
+					if it.Status != model.CheckFail || !tz(it.Detail) {
+						t.Errorf("槽 %s 的时区一项不符：%s %s", slot, it.Status, it.Detail)
+					}
+				case it.Status != model.CheckPass:
+					t.Errorf("槽 %s 的“%s”应通过，实际 %s：%s", slot, it.Name, it.Status, it.Detail)
+				}
+			}
+			if s, err := e.eng.SlotStatus(e.ctx, slot); err != nil || s.Check == nil || s.Check.At != res.At {
+				t.Errorf("槽 %s 的自检结果应保存下来: %+v %v", slot, s.Check, err)
+			}
+		}
+		// 槽 b 的时区按出口探测结果设置（Europe/Berlin）：只缺时区数据。
+		check("b", func(d string) bool { return strings.Contains(d, "安装 tzdata") && !strings.Contains(d, "slot set") })
+		// 槽 a 的落地指定了 Asia/Tokyo，而探测服务答的出口所在地是 Europe/Berlin：两件事都应指出。
+		check("a", func(d string) bool {
+			return strings.Contains(d, "安装 tzdata") && strings.Contains(d, "slot set a --tz Europe/Berlin")
+		})
+		// 重新接线后，之前的自检结果不再适用。
+		e.up("b", ipLandB)
+		if s, err := e.eng.SlotStatus(e.ctx, "b"); err != nil || s.Check != nil {
+			t.Errorf("重新接线后应清除自检结果: %+v %v", s.Check, err)
+		}
+	})
+
 	t.Run("网关自身的出站限制", func(t *testing.T) {
 		e.t = t
 		e.expect("主路由表没有默认路由", `^0$`, e.gw("ip route show default | wc -l"))

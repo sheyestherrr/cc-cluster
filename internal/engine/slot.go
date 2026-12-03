@@ -713,7 +713,8 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 	}
 
 	// 从 worker 的位置复测：规则映射写错时，这里看到的出口会与该链的出口不同。
-	workerIP, err := e.probeFromWorker(ctx, p.image, wc.Name, append([]string{echoURL}, p.gw.EchoURLs...))
+	workerExit, err := e.probeFromWorker(ctx, p.image, wc.Name, append([]string{echoURL}, p.gw.EchoURLs...))
+	workerIP := workerExit.IP
 	if err != nil || workerIP != chainIP {
 		e.unplumb(ctx, rt, link)
 		_ = e.st.ClearApplied(id)
@@ -740,7 +741,8 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 		AppliedAt: time.Now().UTC(), EchoURLUsed: echoURL,
 		ExitCountry: exit.Country, ExitOrg: exit.Org, ExitTZ: exit.TZ,
 	})
-	_ = e.st.ClearWatch(id) // 重新接线后，之前的检测结果不再适用
+	_ = e.st.ClearWatch(id) // 重新接线后，之前的检测与自检结果不再适用
+	_ = e.st.ClearCheck(id)
 	res.Exit = exit
 	return res, err
 }
@@ -1436,7 +1438,7 @@ func (e *Engine) probeExit(ctx context.Context, container string, port int, urls
 
 // probeFromWorker 让一个不带任何能力的助手进入 worker 的网络命名空间访问探测地址。
 // 它看到的网络与 worker 内的程序完全相同，不依赖 worker 镜像里有没有 curl。
-func (e *Engine) probeFromWorker(ctx context.Context, image, worker string, urls []string) (string, error) {
+func (e *Engine) probeFromWorker(ctx context.Context, image, worker string, urls []string) (exitInfo, error) {
 	var last error
 	seen := map[string]bool{}
 	for _, u := range urls {
@@ -1452,11 +1454,12 @@ func (e *Engine) probeFromWorker(ctx context.Context, image, worker string, urls
 			continue
 		}
 		if info, ok := parseExit(out); ok {
-			return info.IP, nil
+			info.URL = u
+			return info, nil
 		}
 		last = fmt.Errorf("%s 的响应中没有 IP 地址", u)
 	}
-	return "", last
+	return exitInfo{}, last
 }
 
 // ---- 停止、断网、删除 ----

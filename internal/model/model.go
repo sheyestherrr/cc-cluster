@@ -438,6 +438,39 @@ type Watch struct {
 	Notified bool `json:"notified,omitempty"`
 }
 
+// 槽内自检一项的结果。
+const (
+	CheckPass       = "pass"       // 通过
+	CheckFail       = "fail"       // 未通过
+	CheckUnverified = "unverified" // 未验证：没能取得足以判断的证据
+)
+
+// SlotCheck 是对一个槽位最近一次的槽内自检：在 worker 的位置逐项检查隔离与出口。
+type SlotCheck struct {
+	At       time.Time   `json:"at"`
+	Duration float64     `json:"duration"` // 秒
+	Items    []CheckItem `json:"items"`
+}
+
+// CheckItem 是槽内自检的一项。
+type CheckItem struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+// Count 返回状态为 status 的项数。
+func (c SlotCheck) Count(status string) int {
+	n := 0
+	for _, it := range c.Items {
+		if it.Status == status {
+			n++
+		}
+	}
+	return n
+}
+
 // Op 是操作记录的一行，不含密钥。
 type Op struct {
 	Time   time.Time `json:"time"`

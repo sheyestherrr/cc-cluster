@@ -39,6 +39,8 @@ type SlotStatus struct {
 	TmuxAlive bool
 	// Watch 是持续检测最近一次的结果；没有检测过（或重新接线后还没轮到）时为 nil。
 	Watch *model.Watch
+	// Check 是最近一次槽内自检的结果；没有自检过（或重新接线后还没有）时为 nil。
+	Check *model.SlotCheck
 	// wasReady 表示槽位最近一次启动通过了出口复测，之后没有被使用者停止；见 Restorable。
 	wasReady bool
 }
@@ -98,6 +100,9 @@ func (e *Engine) readSlotStatus(ctx context.Context, sl model.Slot) (SlotStatus,
 	}
 	if w, ok, _ := e.st.Watch(sl.ID); ok {
 		s.Watch = &w
+	}
+	if c, ok, _ := e.st.Check(sl.ID); ok {
+		s.Check = &c
 	}
 
 	if h, held, err := e.st.Hold(sl.ID); err != nil {

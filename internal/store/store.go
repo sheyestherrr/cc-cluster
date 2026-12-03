@@ -378,7 +378,7 @@ func (s *Store) DeleteSlot(id string, purge bool) error {
 		return os.RemoveAll(s.SlotDir(id))
 	}
 	// 检测结果是对上一次接线说的；槽位删除后留着，重新登记同名槽位时会显示成它的状态。
-	for _, f := range []string{"slot.json", "applied.json", "hold.json", "watch.json"} {
+	for _, f := range []string{"slot.json", "applied.json", "hold.json", "watch.json", "check.json"} {
 		if err := os.Remove(filepath.Join(s.SlotDir(id), f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -472,6 +472,20 @@ func (s *Store) SaveWatch(id string, w model.Watch) error {
 
 // ClearWatch 删除持续检测的结果。
 func (s *Store) ClearWatch(id string) error { return s.removeSlotFile(id, "watch.json") }
+
+// Check 读取最近一次槽内自检的结果；没有时 ok 为 false。
+func (s *Store) Check(id string) (c model.SlotCheck, ok bool, err error) {
+	ok, err = s.readSlotJSON(id, "check.json", &c)
+	return c, ok, err
+}
+
+// SaveCheck 写入槽内自检的结果。
+func (s *Store) SaveCheck(id string, c model.SlotCheck) error {
+	return s.writeSlotJSON(id, "check.json", c)
+}
+
+// ClearCheck 删除槽内自检的结果。
+func (s *Store) ClearCheck(id string) error { return s.removeSlotFile(id, "check.json") }
 
 // Hold 读取手动断网标记；没有时 ok 为 false。
 func (s *Store) Hold(id string) (h model.Hold, ok bool, err error) {
