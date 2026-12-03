@@ -810,6 +810,7 @@ func (a *app) slotUpCmd() *cobra.Command {
 			return err
 		}
 		fmt.Fprintf(a.out, "槽位 %s 已就绪：出口 %s（已在 worker 侧复测）\n", id, res.ExitSummary())
+		printExitMoved(a.out, id, res)
 		return nil
 	}
 	return cmd

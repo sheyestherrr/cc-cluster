@@ -212,6 +212,7 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 			return err
 		}
 		fmt.Fprintf(a.errw, "槽位 %s 已就绪：出口 %s\n", req.Slot, res.ExitSummary())
+		printExitMoved(a.errw, req.Slot, res)
 	}
 
 	// 持续检测跟着后台的网页界面运行；人在终端里进入槽位时顺手确认它开着。

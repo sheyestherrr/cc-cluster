@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sheyestherrr/cc-cluster/internal/engine"
 )
 
 func TestNotifyCommand(t *testing.T) {
@@ -136,5 +138,34 @@ func TestRestoreFailureIsNotified(t *testing.T) {
 		}
 	default:
 		t.Fatal("应发出通知")
+	}
+
+	// 恢复时出口与上次不同：以“出口变更”通知；不含出口 IP 的渠道只说槽位。
+	a.notifyExitMoved(context.Background(), []engine.RestoreResult{{Slot: "work", MovedFrom: "198.51.100.1", MovedTo: "198.51.100.2"}})
+	select {
+	case body := <-got:
+		if !strings.Contains(body, `"event":"exit-changed"`) || !strings.Contains(body, "恢复槽位 work 时，出口与上次不同，未接线") || strings.Contains(body, "198.51.100.2") {
+			t.Errorf("通知的内容不对: %s", body)
+		}
+	default:
+		t.Fatal("应发出通知")
+	}
+	a.notifyExitMoved(context.Background(), nil)
+	select {
+	case body := <-got:
+		t.Errorf("没有出口变更时不应通知: %s", body)
+	default:
+	}
+}
+
+func TestPrintExitMoved(t *testing.T) {
+	var b strings.Builder
+	printExitMoved(&b, "work", engine.UpResult{ExitIP: "198.51.100.2"})
+	if b.Len() != 0 {
+		t.Fatalf("出口未变时不应输出: %q", b.String())
+	}
+	printExitMoved(&b, "work", engine.UpResult{ExitIP: "198.51.100.2", PrevExit: "198.51.100.1"})
+	if got := b.String(); !strings.Contains(got, "槽位 work 的出口由 198.51.100.1 变为 198.51.100.2") || !strings.Contains(got, "slot hold work") {
+		t.Fatalf("%q", got)
 	}
 }
