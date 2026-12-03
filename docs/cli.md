@@ -173,6 +173,26 @@ cc-cluster gateway unset-transit main         # 去掉中转（连同备用中�
 - 网关上的槽位使用多个不同的出口时，不经中转后槽内 TXT、SRV 等类型的域名查询失败，按域名访问不受影响。
 - 不经中转的槽位所用的网关（`direct`、`direct-2` 等）不能加中转；槽位需要经中转时，用 `slot set <槽位> --gateway <网关>` 改用带中转的网关。
 
+### 槽内自检
+
+`cc-cluster slot check <槽位>` 在 worker 的位置逐项检查隔离与出口，约需 5～15 秒；网页界面中为槽位详情“概况”页签的“运行自检”。槽位须已就绪。只检查，不改变槽位的状态：有未通过的项时，是否断网（`slot hold`）由使用者决定。
+
+每项的结果为通过、未通过或未验证（未取得足以判断的证据）；有未通过的项时退出码为 1。
+
+| 项 | 检查的内容 |
+| --- | --- |
+| 网卡与路由 | 除回环外只有接到网关的 `eth0`，默认路由经网关 |
+| 路由只进核心 | 在网关中用 `ip route get` 询问内核：从该槽位的网卡进入、发往公网、宿主、常见的局域网地址、云主机元数据服务（`169.254.169.254`）与同一网关上其他槽位的包，均只进入核心的 TUN 网卡 |
+| 私网与宿主 | 从 worker 连接上述地址的 80 端口，均未得到应答 |
+| UDP | 向公网的 NTP 服务器（`162.159.200.1`）发出的 UDP 未收到应答 |
+| DNS | 系统解析与直接查询 `8.8.8.8`、`223.5.5.5` 均只得到 `100.64.0.0/10` 中的映射地址，查询未到达外部 |
+| IPv6 | 已关闭，没有 IPv6 地址 |
+| 出口 | 经 worker 的网络探测到的出口与启动时核对的相同 |
+| 时区与语言 | worker 当前的时区偏移与出口所在地的时区相同；同时列出 `TZ` 与 `LANG` |
+
+- 出口一项经该槽位的出口访问探测地址，与启动槽位时相同。其余各项发出的请求应由网关的核心拦截或直接应答，不离开网关；离开了即为未通过。
+- 最近一次的结果保存在数据目录中，重新启动槽位（重新接线）后清除。
+
 ### 修改节点
 
 ```sh
@@ -219,7 +239,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `sub add\|list\|nodes\|note\|show\|set\|enable\|disable\|test\|auto-test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`enable` / `disable` 启用或停用，`auto-test` 设置定期测试，`report` 评估节点的出口 |
 | `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|unset-transit\|up\|down\|rm` | 网关；`set-transit` 加上或更换中转，`unset-transit` 去掉中转 |
-| `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount\|sessions` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录，`sessions` 列出槽内的 Claude Code 会话 |
+| `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount\|sessions\|check` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录，`sessions` 列出槽内的 Claude Code 会话，`check` [槽内自检](#槽内自检) |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
 | `forward <槽位> <端口>[:<宿主端口>]` | 将宿主 `127.0.0.1` 上的端口转发到槽内的 `127.0.0.1` |
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |

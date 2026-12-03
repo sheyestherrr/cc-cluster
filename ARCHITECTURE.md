@@ -119,6 +119,17 @@ ip rule add pref 1005 iif cs2 unreachable                       # TUN 不存在�
 
 第 6 步用于防止“映射错误导致串线”（A 的流量经 B 的落地出站）：规则虽只由管理器生成，放行前仍实测一次。
 
+## 槽内自检
+
+`slot check` 在已就绪的槽位上取得四类运行时的证据，只读，不改变槽位的状态：
+
+- 加入 worker 网络命名空间的一次性助手（网关镜像，nobody，不带能力）：启用的网卡与路由、IPv6 的设置、对公共 DNS 的直接查询、向公网 NTP 服务器发出的 UDP，以及对宿主、局域网、元数据服务与其他槽位地址的 TCP 连接。
+- 网关中的 `ip route get <目的地址> from <worker 地址> iif <该槽位的网卡>`：内核为从该槽位进入的包实际选择的路由。它与连接是否失败无关，能区分“被核心拒绝”与“经网关自己的网卡转发后被对方拒绝”。
+- 与第 6 步相同的出口探测：与启动时核对的不同时，换后面的探测地址再确认一次。
+- worker 中执行的命令：当前的时区偏移、`TZ`、`LANG` 与系统解析的结果。出口所在地的时区依次取这次探测、启动时的探测、第三方评估（出口地址相同时）与按出口自动设置的落地时区。
+
+结果保存在 `check.json`，重新接线时与持续检测的结果一并清除。
+
 ## 槽内可观测的信息
 
 每个槽位首次创建时生成一份身份并保存，之后重建容器、重新接线时沿用：用户名、hostname、MAC、machine-id。启动时还会删除 `/.dockerenv`，将 `/etc/resolv.conf` 改为一行 `nameserver`，按出口所在地设置时区，屏蔽 DMI。创建容器时另写入一个 `/etc/profile.d` 片段：登录 shell 读取 `/etc/profile` 时 `PATH` 会被发行版重设，该片段将 `$HOME/.local/bin`（Claude Code 的安装位置）重新加入。
@@ -153,7 +164,7 @@ ip rule add pref 1005 iif cs2 unreachable                       # TUN 不存在�
 │   ├── slot.json              # 期望配置：网关、出口、挂载、资源
 │   ├── identity.json          # 首次生成后不变
 │   ├── applied.json           # 已应用配置的摘要与容器
-│   ├── hold.json / watch.json # 手动断网的标记 / 持续检测的结果
+│   ├── hold.json / watch.json / check.json # 手动断网的标记 / 持续检测的结果 / 槽内自检的结果
 │   └── home/                  # 该槽位完整的 HOME
 ├── ops.jsonl                  # 追加式的操作记录，不含凭据
 ├── history/                   # 流量、检测、订阅延迟测试的历史与连接记录，按天分文件，保留 30 天
