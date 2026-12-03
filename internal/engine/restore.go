@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -32,6 +33,9 @@ type RestoreResult struct {
 	Error string `json:"error,omitempty"`
 	// Err 是失败时原本的错误，供命令行输出。
 	Err error `json:"-"`
+	// MovedFrom 不为空时，失败的原因是出口与上次核对过的（MovedFrom）不同，这次探测到的是 MovedTo。
+	MovedFrom string `json:"moved_from,omitempty"`
+	MovedTo   string `json:"moved_to,omitempty"`
 }
 
 // Restorable 报告一个槽位是否需要恢复：此前已就绪、不是使用者停止的，而现在没有接线。
@@ -73,8 +77,13 @@ func (e *Engine) RestoreSlots(ctx context.Context) ([]RestoreResult, error) {
 			return out, ctx.Err()
 		}
 		r := RestoreResult{Slot: id}
-		if res, err := e.SlotUp(ctx, id, UpOptions{}); err != nil {
+		// 配置未改动而出口变了，不接线：与持续检测发现出口变更时断网的规则一致，由使用者确认。
+		if res, err := e.SlotUp(ctx, id, UpOptions{KeepExit: true}); err != nil {
 			r.Err, r.Error = err, WebErrorText(err)
+			var moved *exitMovedError
+			if errors.As(err, &moved) {
+				r.MovedFrom, r.MovedTo = moved.from, moved.to
+			}
 			e.logf("槽位 %s 恢复失败：%v", id, err)
 		} else {
 			r.ExitIP = res.ExitIP

@@ -570,6 +570,8 @@ type UpOptions struct {
 	skipBackupCheck bool
 	// sameExit 不为空时，链路出口必须仍是这个地址，否则不接线（节点的连接改变后重新核对时）。
 	sameExit string
+	// KeepExit 为真时（宿主重启后恢复现场），槽位的配置自上次启动以来未改动的，链路出口必须与上次核对过的相同，否则不接线。
+	KeepExit bool
 }
 
 // UpResult 是 SlotUp 的结果。
@@ -577,6 +579,9 @@ type UpResult struct {
 	ExitIP    string
 	Worker    string
 	Replumbed bool
+	// PrevExit 是上次核对过的出口，只在它与这次不同、且槽位的配置自上次启动以来未改动时给出：
+	// 出口在使用者没有改动的情况下变了，需要提醒。
+	PrevExit string
 	// Exit 是链路探测得到的出口信息（地区、运营商、时区），可能只有 IP。
 	Exit exitInfo
 	// Bridge 报告宿主 tmux 桥接是否已接通；槽位没有开启桥接时为 false。
@@ -645,6 +650,11 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 		return res, err
 	}
 	link, landing := p.links[id], p.landings[id]
+	// 上次核对过的出口：槽位的配置自那以后没有改动时，出口理应不变。
+	prevExit := e.unchangedExit(slot, ident, p)
+	if opt.KeepExit && opt.sameExit == "" {
+		opt.sameExit = prevExit
+	}
 
 	e.logf("经网关回环入口探测槽位 %s 的链路", id)
 	if err := e.checkChain(ctx, rt, p, landing); err != nil {
@@ -732,6 +742,9 @@ func (e *Engine) slotUp(ctx context.Context, id string, opt UpOptions) (res UpRe
 	}
 
 	res.ExitIP = workerIP
+	if prevExit != "" && prevExit != workerIP {
+		res.PrevExit = prevExit
+	}
 	digest, err := e.slotDigest(slot, ident, p)
 	if err != nil {
 		return res, err
@@ -1690,4 +1703,20 @@ func orDash(s string) string {
 		return "未注明原因"
 	}
 	return s
+}
+
+// unchangedExit 返回该槽位上次核对过的出口，前提是槽位的配置（含出口节点）自上次启动以来没有改动；
+// 改动过、没有应用记录或无法判断时返回空。
+func (e *Engine) unchangedExit(slot model.Slot, ident model.Identity, p *gatewayPlan) string {
+	a, ok, err := e.st.Applied(slot.ID)
+	if err != nil || !ok || a.ExitIP == "" {
+		return ""
+	}
+	if d, err := e.slotDigest(slot, ident, p); err == nil && d == a.Digest {
+		return a.ExitIP
+	}
+	if d, err := e.legacySlotDigest(slot, ident, p); err == nil && d == a.Digest {
+		return a.ExitIP
+	}
+	return ""
 }

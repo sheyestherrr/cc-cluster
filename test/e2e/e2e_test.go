@@ -1062,7 +1062,26 @@ func TestEndToEnd(t *testing.T) {
 		}
 		ap.Stopped = true
 		must(t, e.st.SaveApplied("b", ap))
+		// 槽位的配置未改动而出口与上次核对过的不同：恢复时不接线，报出口变更。记录改回后照常恢复。
+		aa, _, err := e.st.Applied("a")
+		must(t, err)
+		realExit := aa.ExitIP
+		aa.ExitIP = "198.51.100.77"
+		must(t, e.st.SaveApplied("a", aa))
 		res, err := e.eng.RestoreSlots(e.ctx)
+		must(t, err)
+		if len(res) != 1 || res[0].Slot != "a" || res[0].Err == nil || res[0].MovedFrom != "198.51.100.77" || res[0].MovedTo != ipLandA {
+			t.Fatalf("出口与上次不同时不应恢复，并给出前后的出口: %+v", res)
+		}
+		if !strings.Contains(res[0].Error, "出口由 198.51.100.77 变为 "+ipLandA+"，未接线") {
+			t.Errorf("恢复失败的说明: %s", res[0].Error)
+		}
+		if got := e.state("a"); got == engine.StateReady {
+			t.Error("出口与上次不同时 A 不应接线")
+		}
+		aa.ExitIP = realExit
+		must(t, e.st.SaveApplied("a", aa))
+		res, err = e.eng.RestoreSlots(e.ctx)
 		must(t, err)
 		for _, r := range res {
 			if r.Slot == "a" && (r.Err != nil || r.ExitIP != ipLandA) {
@@ -1076,8 +1095,16 @@ func TestEndToEnd(t *testing.T) {
 		if got := e.state("b"); got != engine.StateStopped {
 			t.Errorf("B 应保持停止，得到 %s", got)
 		}
-		// 使用者自己启动之后，B 重新计入“已就绪”。
-		e.up("b", ipLandB)
+		// 使用者自己启动之后，B 重新计入“已就绪”。手动启动不比较出口，但出口与上次不同时给出提醒。
+		ap.ExitIP = "198.51.100.78"
+		must(t, e.st.SaveApplied("b", ap))
+		up, err := e.eng.SlotUp(e.ctx, "b", engine.UpOptions{})
+		if err != nil || up.ExitIP != ipLandB || up.PrevExit != "198.51.100.78" {
+			t.Fatalf("手动启动应接线并给出上次的出口: %+v %v", up, err)
+		}
+		if up, err := e.eng.SlotUp(e.ctx, "b", engine.UpOptions{}); err != nil || up.PrevExit != "" {
+			t.Errorf("出口与上次相同时不应提醒: %+v %v", up, err)
+		}
 		if list, _ := e.eng.Restorable(e.ctx); has(list, "b") {
 			t.Errorf("B 已就绪，不需要恢复: %v", list)
 		}

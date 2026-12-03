@@ -348,3 +348,23 @@ func (e *Engine) NotifyUpdate(ctx context.Context, current, latest string) error
 	cfg.NotifiedVersion = latest
 	return e.st.SaveNotify(cfg)
 }
+
+// NotifyExitMoved 通知：宿主重启后恢复槽位时，出口与上次核对过的不同，未接线。
+// 与持续检测发现出口变更时相同，用“出口变更”事件。
+func (e *Engine) NotifyExitMoved(ctx context.Context, moved []RestoreResult) {
+	if len(moved) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(moved))
+	lines := make([]string, 0, len(moved))
+	for _, r := range moved {
+		ids = append(ids, r.Slot)
+		lines = append(lines, fmt.Sprintf("槽位 %s：出口由 %s 变更为 %s，未接线。", r.Slot, r.MovedFrom, r.MovedTo))
+	}
+	const next = "确认使用新的出口后执行 cc-cluster slot up <槽位>，或在网页中启动该槽位。"
+	e.notifyEvent(ctx, notification{
+		event: model.EventExitChanged, title: "cc-cluster：槽位的出口已变更",
+		plain:  fmt.Sprintf("宿主重启后恢复槽位 %s 时，出口与上次不同，未接线，当前无网络。", nameList(ids)) + next,
+		detail: "宿主重启后恢复槽位时，出口与上次不同：\n" + strings.Join(lines, "\n") + "\n" + next,
+	})
+}
