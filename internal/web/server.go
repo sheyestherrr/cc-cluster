@@ -1449,15 +1449,21 @@ func (s *Server) slotSet(c *call) (any, error) {
 func (s *Server) slotUp(c *call) (any, error) {
 	var in struct {
 		Recreate bool `json:"recreate"`
+		// KeepExit：“恢复接线”时出口须与上次核对过的相同，与 cc-cluster up 一致。
+		KeepExit bool `json:"keep_exit"`
 	}
 	if err := c.body(&in); err != nil {
 		return nil, err
 	}
-	res, err := c.eng.SlotUp(c.ctx, c.id, engine.UpOptions{Recreate: in.Recreate})
+	res, err := c.eng.SlotUp(c.ctx, c.id, engine.UpOptions{Recreate: in.Recreate, KeepExit: in.KeepExit})
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"exit": res.ExitSummary()}, nil
+	out := map[string]any{"exit": res.ExitSummary()}
+	if res.PrevExit != "" {
+		out["moved"] = fmt.Sprintf("出口由 %s 变为 %s，槽位的配置未改动；如非预期，请点击“手动断网”后排查", res.PrevExit, res.ExitIP)
+	}
+	return out, nil
 }
 
 // claudeSession 是槽内的一个 Claude Code 会话。

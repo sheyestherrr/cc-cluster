@@ -640,7 +640,8 @@ export const api = {
   removeGateway: (gw: string) => del(`gateways/${id(gw)}`),
 
   addSlot: (slot: SlotInput) => post<{ warnings: string[] }>("slots", slot),
-  slotUp: (slot: string, recreate: boolean) => post<{ exit: string }>(`slots/${id(slot)}/up`, { recreate }),
+  /** keepExit：恢复接线时出口须与上次核对过的相同，否则不接线。moved：出口在槽位配置未改动时与上次不同，需要提醒。 */
+  slotUp: (slot: string, recreate: boolean, keepExit = false) => post<{ exit: string; moved?: string }>(`slots/${id(slot)}/up`, { recreate, keep_exit: keepExit }),
   slotStop: (slot: string) => post(`slots/${id(slot)}/stop`),
   slotHold: (slot: string, reason: string) => post(`slots/${id(slot)}/hold`, { reason }),
   slotRelease: (slot: string) => post(`slots/${id(slot)}/release`),

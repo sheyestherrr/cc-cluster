@@ -66,6 +66,11 @@ const NEED_EXIT = "请先在“节点与网关”页添加落地节点，或在�
 /** 出口为订阅中的节点时的说明。 */
 const SUB_EXIT_HINT = "出口为订阅中的节点：出口地址为多人共用；节点已固定，不会自动更换";
 
+/** 启动成功的提示；出口在槽位配置未改动时与上次不同，附上提醒。 */
+function upDone(id: string, r: { exit: string; moved?: string }): string {
+  return `${id} 已接线，出口 ${r.exit}` + (r.moved ? `。提醒：${r.moved}` : "");
+}
+
 /** 出口的种类：落地，或订阅中的节点（槽位专用的出口节点）。 */
 function exitKind(landing?: NodeInfo): string {
   return landing?.direct ? "订阅节点" : "落地";
@@ -141,7 +146,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
 
   const actions: Actions = {
     up: async (s, recreate = false) => {
-      const up = () => run(s, recreate ? "重建中…" : "启动中…", () => api.slotUp(s.id, recreate), (r) => `${s.id} 已接线，出口 ${r.data.exit}`);
+      const up = () => run(s, recreate ? "重建中…" : "启动中…", () => api.slotUp(s.id, recreate), (r) => upDone(s.id, r.data));
       if (!recreate) return void up();
       const note = await sessionsNote(s);
       confirm({ title: `重建槽位 ${s.id} 的 worker？`, text: `将删除并重新创建 worker 容器，槽内正在运行的程序会中断。HOME 与身份保留。${note}`, action: "重建", onConfirm: up });
@@ -175,7 +180,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const restoring = restorable.some((s) => busy(s.id));
   const restore = async () => {
     for (const s of restorable) {
-      if (!(await run(s, "启动中…", () => api.slotUp(s.id, false), (r) => `${s.id} 已接线，出口 ${r.data.exit}`))) break;
+      if (!(await run(s, "启动中…", () => api.slotUp(s.id, false, true), (r) => upDone(s.id, r.data)))) break;
     }
   };
 
