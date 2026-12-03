@@ -766,7 +766,7 @@ func (a *app) slotCmd() *cobra.Command {
 	return group("slot", "工作槽位",
 		a.slotAddCmd(), a.slotListCmd(), a.noteCmd(engine.KindSlot, "槽位", objSlot), a.slotSetCmd(), a.slotUpCmd(),
 		a.slotStopCmd(), a.slotHoldCmd(), a.slotReleaseCmd(), a.slotRmCmd(), a.slotExecCmd(), a.enterCmd("enter"),
-		a.slotMountsCmd(), a.slotMountCmd(), a.slotUnmountCmd(), a.slotSessionsCmd())
+		a.slotMountsCmd(), a.slotMountCmd(), a.slotUnmountCmd(), a.slotSessionsCmd(), a.slotCheckCmd())
 }
 
 func (a *app) slotListCmd() *cobra.Command {
