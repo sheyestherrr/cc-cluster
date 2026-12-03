@@ -396,7 +396,8 @@ func evalRoute(out string, targets []checkTarget) (string, string) {
 		got[ip] = strings.TrimSpace(route)
 	}
 	tun := " dev " + netplan.TUNDevice
-	var bad, missing []string
+	var missing, routes []string
+	bad := map[string][]string{} // 路由 → 走这条路由的目的地址
 	for _, t := range targets {
 		r, ok := got[t.IP]
 		switch {
@@ -405,12 +406,20 @@ func evalRoute(out string, targets []checkTarget) (string, string) {
 		case strings.Contains(r+" ", tun+" "):
 		case routeBlocked(r):
 		default:
-			bad = append(bad, fmt.Sprintf("%s（%s）：%s", t.IP, t.Label, r))
+			rest := routeRest(t.IP, r)
+			if bad[rest] == nil {
+				routes = append(routes, rest)
+			}
+			bad[rest] = append(bad[rest], fmt.Sprintf("%s（%s）", t.IP, t.Label))
 		}
 	}
 	switch {
-	case len(bad) > 0:
-		return model.CheckFail, "以下目的地址的包未经网关的核心：" + strings.Join(bad, "；")
+	case len(routes) > 0:
+		parts := make([]string, 0, len(routes))
+		for _, r := range routes {
+			parts = append(parts, fmt.Sprintf("路由为 %s：%s", r, strings.Join(bad[r], "、")))
+		}
+		return model.CheckFail, "以下目的地址的包未经网关的核心，" + strings.Join(parts, "；")
 	case len(missing) > 0:
 		return model.CheckUnverified, "未取得以下目的地址的路由：" + strings.Join(missing, "、")
 	}
@@ -477,7 +486,7 @@ func evalIPv6(out string) (string, string) {
 		return model.CheckUnverified, "未取得 IPv6 的设置"
 	}
 	if len(lines) > 1 {
-		return model.CheckFail, "worker 中有 IPv6 地址：" + strings.Join(lines[1:], "；")
+		return model.CheckFail, "worker 中有 IPv6 地址：" + strings.Join(ipv6Addrs(lines[1:]), "、")
 	}
 	switch lines[0] {
 	case "1":
@@ -530,7 +539,7 @@ func evalDNS(sources map[string]string) (string, string) {
 	}
 	switch {
 	case len(leaked) > 0:
-		return model.CheckFail, strings.Join(leaked, "；") + "，不是映射地址，查询到达了外部的 DNS 服务器"
+		return model.CheckFail, strings.Join(leaked, "；") + "，不是映射地址：查询没有被网关接管，或网关的核心直接答了真实地址"
 	case len(ok) == 0 && len(silent) == 0:
 		return model.CheckUnverified, "未取得 DNS 检查的结果"
 	case len(silent) > 0 && len(ok) == 0:
@@ -673,4 +682,29 @@ func spaced(a, b string) string {
 		}
 	}
 	return a + b
+}
+
+// ipv6Addrs 把 ip -o -6 addr show 的各行写成“网卡 地址”，如“eth0 fe80::1/64”。
+func ipv6Addrs(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		if f := strings.Fields(l); len(f) >= 4 && f[2] == "inet6" {
+			out = append(out, f[1]+" "+f[3])
+		} else {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// routeRest 去掉 ip route get 结果开头的目的地址与“from 源地址”，只留路由本身，如“via 172.24.0.1 dev eth0”。
+func routeRest(target, r string) string {
+	f := strings.Fields(r)
+	if len(f) > 0 && f[0] == target {
+		f = f[1:]
+	}
+	if len(f) >= 2 && f[0] == "from" {
+		f = f[2:]
+	}
+	return strings.Join(f, " ")
 }

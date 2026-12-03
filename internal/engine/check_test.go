@@ -59,6 +59,11 @@ func TestEvalRoute(t *testing.T) {
 	if st, d := evalRoute(leak, targets); st != model.CheckFail || !strings.Contains(d, "192.168.1.1（常见的局域网网关）") {
 		t.Fatalf("经 eth0 转发应未通过：%s %s", st, d)
 	}
+	// 走同一条路由的地址归在一起，路由只写一次。
+	both := strings.Replace(leak, "1.1.1.1 from 10.213.250.2 dev cc0 table 100", "1.1.1.1 from 10.213.250.2 via 172.30.0.1 dev eth0 src 172.30.0.2", 1)
+	if _, d := evalRoute(both, targets); d != "以下目的地址的包未经网关的核心，路由为 via 172.30.0.1 dev eth0 src 172.30.0.2：1.1.1.1（公网）、192.168.1.1（常见的局域网网关）" {
+		t.Fatal(d)
+	}
 	// cc0 只是前缀相同的网卡不算进入核心。
 	if st, _ := evalRoute(strings.Replace(ok, "dev cc0 table", "dev cc01 table", 1), targets); st != model.CheckFail {
 		t.Fatal("cc01 不是核心的 TUN 设备")
@@ -100,6 +105,11 @@ func TestEvalIPv6(t *testing.T) {
 		if st, d := evalIPv6(c.out); st != c.want {
 			t.Errorf("%q：%s %s", c.out, st, d)
 		}
+	}
+	// 地址只留网卡与地址，不带 ip 命令输出的其余字段。
+	out := "1\n1: lo    inet6 ::1/128 scope host \\       valid_lft forever preferred_lft forever\n2: eth0    inet6 fe80::ea6a:64ff:fe76:8dc1/64 scope link \\       valid_lft forever"
+	if _, d := evalIPv6(out); d != "worker 中有 IPv6 地址：lo ::1/128、eth0 fe80::ea6a:64ff:fe76:8dc1/64" {
+		t.Fatal(d)
 	}
 }
 
