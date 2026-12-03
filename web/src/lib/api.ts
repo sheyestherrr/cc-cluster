@@ -83,6 +83,16 @@ export interface Mount {
 
 export type SlotState = "hold" | "absent" | "stopped" | "offline" | "pending" | "ready" | "unknown";
 
+/** 槽内自检一项的结果：通过、未通过、未验证（没能取得足以判断的证据）。 */
+export type CheckStatus = "pass" | "fail" | "unverified";
+
+export interface SlotCheck {
+  at: string;
+  /** 用时，秒。 */
+  duration: number;
+  items: { key: string; name: string; status: CheckStatus; detail: string }[];
+}
+
 export interface Slot {
   id: string;
   /** 备注：给人看的名字或说明，只用于显示。 */
@@ -95,6 +105,8 @@ export interface Slot {
   restorable?: boolean;
   /** 持续检测最近一次的结果。 */
   watch?: { at: string; since: string; status: "ok" | "unreachable" | "changed"; expect?: string; exit_ip?: string; detail?: string };
+  /** 最近一次槽内自检的结果；重新接线后清除。 */
+  check?: SlotCheck;
   exit_ip?: string;
   exit_where?: string;
   applied_at?: string;
@@ -646,6 +658,7 @@ export const api = {
   setNotifyRounds: (rounds: number) => post("settings/notify-rounds", { rounds }),
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
   slotSessions: (slot: string) => get<ClaudeSession[]>(`slots/${id(slot)}/sessions`),
+  slotCheck: (slot: string) => post<SlotCheck>(`slots/${id(slot)}/check`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
   slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),
 };

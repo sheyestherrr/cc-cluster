@@ -6,6 +6,7 @@ const names: Record<string, string> = {
   "slot.rm": "删除槽位",
   "slot.hold": "手动断网",
   "slot.release": "解除断网",
+  "slot.check": "槽内自检",
   "slot.mount": "挂载目录",
   "slot.unmount": "取消挂载",
   "slot.tmux": "设置宿主桥接",

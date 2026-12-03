@@ -11,6 +11,7 @@ import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
+import { SlotCheckCard } from "@/components/SlotCheck";
 import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
 import { interruptNote, SlotSessions } from "@/components/SlotSessions";
@@ -567,6 +568,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
                 </span>
               </div>
             </Card>
+            <SlotCheckCard s={s} />
           </div>
         )}
 

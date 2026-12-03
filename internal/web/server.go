@@ -420,6 +420,7 @@ func (s *Server) Handler(port int) http.Handler {
 		return c.eng.ConnLog(c.id, time.Now(), hoursParam(c.r), limit)
 	})
 	api("GET /api/slots/{id}/sessions", true, s.slotSessions)
+	api("POST /api/slots/{id}/check", true, func(c *call) (any, error) { return c.eng.SlotCheck(c.ctx, c.id) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 	})
@@ -629,6 +630,8 @@ type slotView struct {
 	TmuxAlive  bool `json:"tmux_alive,omitempty"`
 	// Watch 是持续检测最近一次的结果。
 	Watch *model.Watch `json:"watch,omitempty"`
+	// Check 是最近一次槽内自检的结果。
+	Check *model.SlotCheck `json:"check,omitempty"`
 	// EnterCommand 是在终端里进入这个槽位的命令；网页不提供终端。
 	EnterCommand string `json:"enter_command"`
 }
@@ -726,7 +729,7 @@ func (s *Server) state(c *call) (any, error) {
 			ExitIP: st.ExitIP, ExitWhere: st.ExitWhere, Hostname: st.Identity.Hostname,
 			User: st.Identity.UserName(), Home: st.Identity.Home(), TZ: tz,
 			Mounts: sl.Mounts, Memory: sl.MemoryBytes, CPUs: sl.CPUs, FakeDMI: sl.FakeDMI, FakeProc: sl.FakeProc, GitReadOnly: sl.GitReadOnly,
-			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch,
+			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch, Check: st.Check,
 			EnterCommand: enterCommand(dataDir, sl.ID),
 			Restorable:   st.Restorable(),
 		}
