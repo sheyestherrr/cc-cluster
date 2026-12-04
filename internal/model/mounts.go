@@ -36,6 +36,26 @@ func ContainerPath(mounts []Mount, hostPath string) (string, bool) {
 	return strings.TrimSuffix(m.Target, "/") + "/" + filepath.ToSlash(rel), true
 }
 
+// HostPath 是 ContainerPath 的反向：把 worker 内的路径换成宿主上的路径，取覆盖它的最深的挂载；不在任何挂载内时返回 false。
+func HostPath(mounts []Mount, inside string) (string, bool) {
+	inside = filepath.Clean(inside)
+	best := -1
+	for i, m := range mounts {
+		if under(inside, m.Target) && (best < 0 || len(m.Target) > len(mounts[best].Target)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return "", false
+	}
+	m := mounts[best]
+	rel := strings.TrimPrefix(strings.TrimPrefix(inside, m.Target), "/")
+	if rel == "" {
+		return m.Source, true
+	}
+	return filepath.Join(m.Source, rel), true
+}
+
 // AddWorkspace 把宿主目录 dir 以相同的路径挂进 worker，返回新的挂载列表。
 // 已经被 dir 覆盖的同路径挂载（它的子目录）随之去掉；路径不同或只读的挂载保持原样。
 func AddWorkspace(mounts []Mount, dir string) []Mount {

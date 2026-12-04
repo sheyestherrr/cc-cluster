@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,10 @@ func TestOfferClaudeInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	eng, err := engine.New(st, nil, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// 假的 docker：把参数逐行写进文件。
 	tmp := t.TempDir()
 	argsFile := filepath.Join(tmp, "args")
@@ -32,7 +37,7 @@ func TestOfferClaudeInstall(t *testing.T) {
 		_ = os.Remove(argsFile)
 		var out bytes.Buffer
 		a := &app{out: &out, errw: &out, in: newReader(strings.NewReader(input)), interactive: true}
-		err := a.offerClaudeInstall(docker, "cc-w-work", st, enterRequest{Slot: "work", Claude: claude})
+		err := a.offerClaudeInstall(docker, "cc-w-work", eng, enterRequest{Slot: "work", Claude: claude})
 		b, _ := os.ReadFile(argsFile)
 		return string(b), err
 	}

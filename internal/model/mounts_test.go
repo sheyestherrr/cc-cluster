@@ -33,6 +33,32 @@ func TestContainerPath(t *testing.T) {
 	}
 }
 
+func TestHostPath(t *testing.T) {
+	mounts := []Mount{
+		{Source: "/data/proj-b", Target: "/data/proj-b"},
+		{Source: "/data/ref", Target: "/ref", ReadOnly: true},
+		{Source: "/data/proj-b/vendor", Target: "/vendor"},
+		{Source: "/srv/sub", Target: "/data/proj-b/sub"},
+	}
+	cases := map[string]string{
+		"/data/proj-b":       "/data/proj-b",
+		"/data/proj-b/log/":  "/data/proj-b/log",
+		"/ref/a/b":           "/data/ref/a/b",
+		"/vendor":            "/data/proj-b/vendor",
+		"/data/proj-b/sub/x": "/srv/sub/x",
+	}
+	for in, want := range cases {
+		if got, ok := HostPath(mounts, in); !ok || got != want {
+			t.Errorf("HostPath(%q) = %q, %v；期望 %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"/data/proj-bb", "/home/dev", "/refs"} {
+		if got, ok := HostPath(mounts, in); ok {
+			t.Errorf("HostPath(%q) 不应命中，得到 %q", in, got)
+		}
+	}
+}
+
 func TestAddWorkspaceDropsCoveredMounts(t *testing.T) {
 	mounts := []Mount{
 		{Source: "/data/repo/a", Target: "/data/repo/a"},

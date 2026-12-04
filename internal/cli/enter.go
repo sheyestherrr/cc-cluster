@@ -16,19 +16,7 @@ import (
 
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
-	"github.com/sheyestherrr/cc-cluster/internal/store"
 )
-
-// claudeInstallers 是在槽内安装 Claude Code 的方式，第一个为默认。两者装的是同一个原生二进制，
-// 都放在当前用户的 HOME 中（~/.local/bin/claude），之后由 Claude Code 自行更新。
-// 槽内的用户无权写入 /usr/local，npm 的全局前缀先设为 ~/.local（写入 HOME 中的 .npmrc），
-// 否则安装与之后的自动更新都会因权限失败。
-var claudeInstallers = []struct{ label, script string }{
-	{"npm（npm install -g @anthropic-ai/claude-code）",
-		`npm config set prefix "$HOME/.local" && npm install -g @anthropic-ai/claude-code@latest`},
-	{"官方安装脚本（curl -fsSL https://claude.ai/install.sh | bash）",
-		"curl -fsSL https://claude.ai/install.sh | bash"},
-}
 
 // enterRequest 是一次"进入槽位"的全部输入。
 type enterRequest struct {
@@ -223,7 +211,7 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 		return errors.New("进入槽位需要 docker 命令行工具，PATH 中未找到")
 	}
 	worker := eng.WorkerContainer(req.Slot)
-	if err := a.offerClaudeInstall(docker, worker, st, req); err != nil {
+	if err := a.offerClaudeInstall(docker, worker, eng, req); err != nil {
 		return err
 	}
 	// 该目录有后台会话时先让使用者选择附加还是新建；给了 claude 的参数时按参数执行，不询问。
@@ -356,8 +344,10 @@ func (a *app) pickMountRoot(req enterRequest, home string, candidates []string) 
 
 // offerClaudeInstall 在槽内还没有 Claude Code 时询问是否安装。
 // 安装在 worker 里进行，下载经该槽绑定的出口；装进该槽的 HOME，随 HOME 持久化。
-func (a *app) offerClaudeInstall(docker, worker string, st *store.Store, req enterRequest) error {
-	if _, err := os.Lstat(filepath.Join(st.HomeDir(req.Slot), ".local", "bin", "claude")); err == nil {
+// 方式见 engine.ClaudeInstallers：槽内的用户无权写入 /usr/local，npm 的全局前缀先设为 ~/.local（写入 HOME 中的 .npmrc），
+// 否则安装与之后的自动更新都会因权限失败。
+func (a *app) offerClaudeInstall(docker, worker string, eng *engine.Engine, req enterRequest) error {
+	if eng.ClaudeInstalled(req.Slot) {
 		return nil
 	}
 	if !a.interactive {
@@ -376,9 +366,9 @@ func (a *app) offerClaudeInstall(docker, worker string, st *store.Store, req ent
 		}
 		return nil
 	}
-	items := make([]string, len(claudeInstallers))
-	for i, m := range claudeInstallers {
-		items[i] = m.label
+	items := make([]string, len(engine.ClaudeInstallers))
+	for i, m := range engine.ClaudeInstallers {
+		items[i] = m.Label
 	}
 	i, err := a.choose("选择安装方式：", items, 0)
 	if errors.Is(err, errCancelled) && !req.Claude {
@@ -387,7 +377,7 @@ func (a *app) offerClaudeInstall(docker, worker string, st *store.Store, req ent
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(docker, "exec", "-it", worker, "/bin/sh", "-lc", claudeInstallers[i].script)
+	cmd := exec.Command(docker, "exec", "-it", worker, "/bin/sh", "-lc", engine.ClaudeInstallers[i].Script)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("安装 Claude Code 失败：%w", err)
