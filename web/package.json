@@ -12,13 +12,13 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^24.0.0",
-    "@types/react": "^19.3.0",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.0"
   },
   "dependencies": {
     "@fontsource/manrope": "^5.3.0",
@@ -30,10 +30,10 @@
     "@xterm/xterm": "6.1.0-beta.340",
     "clsx": "^2.1.1",
     "country-flag-icons": "1.6.20",
-    "lucide-react": "^1.74.0",
+    "lucide-react": "^1.85.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "recharts": "^3.11.0",
-    "tailwind-merge": "^3.3.1"
+    "recharts": "^3.11.3",
+    "tailwind-merge": "^3.7.2"
   }
 }
