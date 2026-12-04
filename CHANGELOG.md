@@ -4,6 +4,32 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.12
+
+镜像只在其内容有改动的版本中更新；新建槽位时可直接启动，停止或重建 worker 前的确认计入网页终端中的 shell，槽位详情中的链路改为竖排。
+
+- **镜像版本**：镜像只在其内容有改动的版本中构建。其余版本使用最近一次改动镜像的版本的镜像，GHCR 上这些镜像同时带有本版本的标签。`init` 默认使用的镜像，以及 `update` 与网页提示更新镜像的依据，均改为该版本使用的镜像；镜像未改动时不再提示更新镜像。
+- **`update --images`**：镜像设置的版本介于该版本使用的镜像与 `cc-cluster` 的版本之间时，镜像内容相同，不修改设置。
+- **新建槽位**：网页中新建槽位对话框的主按钮改为“创建并启动”：创建后探测链路与出口，通过后为槽位接线。“仅创建”只保存配置，之后在槽位上点击“启动”。
+- **停止前的确认**：停止或重建 worker 前的确认计入网页终端中的 shell。网页的确认对话框，以及有终端时 `slot stop`、`slot up --recreate` 与面板的询问，均列出将中断的 shell 数量；命令行从本机运行的网页界面读取。
+- **槽位详情**：“概况”页签中的链路改为每站一行，自上而下排列。网关的状态与“不经中转”“配置待更新”标签并入网关一站；订阅节点作出口时，在该站标出“多人共用”。“出口评估”与“链路”两栏不再等高。
+- **桥接记录**：工具参数按字段逐项显示，例如“名称 build · 会话 $0”。
+
+升级：执行 `cc-cluster update`。本版本没有修改镜像，不需要执行 `update --images`，已有槽位无需重建 worker。
+
+---
+
+Images are now updated only in releases that change them; a new slot can be started on creation, the confirmation before stopping or recreating a worker counts shells in web terminals, and the chain in the slot details is laid out vertically.
+
+- **Image version**: images are built only in releases that change them. Other releases use the images of the latest release that changed them, and on GHCR those images also carry this release's tag. The images `init` uses by default, and the basis on which `update` and the web UI suggest an image update, are now the images of the release; no image update is suggested when the images are unchanged.
+- **`update --images`**: when the version of the image setting lies between the images of the release and the `cc-cluster` version, the images are the same and the setting is left unchanged.
+- **New slot**: the main button of the new-slot dialog in the web UI is now 创建并启动 (create and start): after creation the chain and exit are probed, and the slot is connected once they pass. 仅创建 (create only) saves the configuration; click 启动 (start) on the slot afterwards.
+- **Confirmation before stopping**: the confirmation before stopping or recreating a worker counts shells in web terminals. The web UI's confirmation dialog, and with a terminal the prompts of `slot stop`, `slot up --recreate` and the panel, list the number of shells that will be interrupted; the command line reads them from the web UI running on this machine.
+- **Slot details**: the chain on the 概况 (overview) tab shows one hop per row, from top to bottom. The gateway's state and the 不经中转 (no transit) and 配置待更新 (configuration pending) tags move into the gateway hop; a subscription node used as the exit is marked 多人共用 (shared) there. The 出口评估 (exit assessment) and 链路 (chain) panels no longer stretch to equal height.
+- **Bridge log**: tool arguments are shown field by field, for example 名称 build · 会话 $0 (name build · session $0).
+
+To upgrade: run `cc-cluster update`. This release does not change the images, so `update --images` is not needed and existing slots need no recreation.
+
 ## v0.0.11
 
 网页界面新增终端：在已就绪的槽位中运行 Claude Code 或 shell，关闭页面或网络中断后其中的程序继续运行，重新打开后接续显示。
