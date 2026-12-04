@@ -13,6 +13,12 @@ E2E_DIR     ?= $(CURDIR)/tmp/e2e
 WEB_DIST    := internal/web/dist
 
 LDFLAGS     := -X github.com/sheyestherrr/cc-cluster/internal/cli.Version=$(VERSION)
+# 镜像版本（发布工作流由 scripts/ci/images-release.sh 算出后传入）：程序默认使用、提示更新时对照的镜像版本。
+# 不传时程序按自己的版本取镜像。
+IMAGES_RELEASE ?=
+ifneq ($(IMAGES_RELEASE),)
+LDFLAGS     += -X github.com/sheyestherrr/cc-cluster/internal/update.ImagesRelease=$(IMAGES_RELEASE)
+endif
 # 发布包：每个平台一个压缩包。DIST_TAG 是文件名里的版本段，默认与 VERSION 相同。
 DIST_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 DIST_TAG       ?= $(VERSION)
@@ -83,10 +89,8 @@ web-test:
 	$(PNPM) --dir web test
 
 # 敏感信息检查：不应提交的路径，以及订阅地址、带密码的代理地址等内容。HISTORY=1 时同时检查全部历史提交。
-# 另核对镜像版本：images/ 有改动时须将其改为待发布的版本。
 repo-check:
 	sh scripts/ci/check-repo.sh $(if $(HISTORY),--history)
-	sh scripts/ci/check-images-release.sh >/dev/null
 
 images: image-gateway image-worker
 

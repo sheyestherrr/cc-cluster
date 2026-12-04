@@ -24,8 +24,8 @@ import (
 var (
 	newUpdateClient = func() *update.Client { return update.NewClient(Version) }
 	updateTarget    = update.Target
-	// imagesRelease 是本程序使用的镜像版本（见 update.ImagesRelease）；测试时按需替换。
-	imagesRelease = update.ImagesRelease
+	// imagesRelease 是本程序使用的镜像版本（见 update.ImagesFor）；测试时按需替换。
+	imagesRelease = update.ImagesFor(Version)
 )
 
 // 查询最新版本、下载安装包、拉取镜像各自的时限。

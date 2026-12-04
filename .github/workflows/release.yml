@@ -3,7 +3,7 @@
 #
 # 三个任务权限分开：
 #   build   只有读权限：跑检查、装前端依赖并构建（这一步会执行第三方包的代码），产出发布包。
-#   image   只多一个推镜像的权限：镜像版本（internal/update/images.go 的 ImagesRelease）等于本次的版本时，
+#   image   只多一个推镜像的权限：镜像版本（scripts/ci/images-release.sh 从 git 历史算出）等于本次的版本时，
 #           构建网关镜像和 worker 镜像并推到 GHCR；否则不重新构建，为镜像版本的镜像加上本次的标签（内容相同）。
 #   publish 只多一个写 Release 的权限：不检出代码、不执行仓库里的任何东西，只上传 build 的产物。
 #
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # 核对镜像版本时要用到之前的版本标签
+          # 确定镜像版本要用到完整的历史与之前的版本标签
           fetch-depth: 0
       - name: 确定版本
         id: meta
@@ -59,12 +59,12 @@ jobs:
             echo "prerelease=${prerelease}"
             echo "image_tags=${image_tags}"
           } >> "${GITHUB_OUTPUT}"
-      - name: 核对镜像版本
+      - name: 确定镜像版本
         id: images
         env:
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          out=$(sh scripts/ci/check-images-release.sh "${VERSION}")
+          out=$(sh scripts/ci/images-release.sh "${VERSION}")
           printf '%s\n' "${out}" | tee -a "${GITHUB_OUTPUT}"
       - name: 提取该版本的更新记录
         env:
@@ -90,8 +90,9 @@ jobs:
       - name: 构建各平台发布包并生成校验和
         env:
           VERSION: ${{ steps.meta.outputs.version }}
+          IMAGES: ${{ steps.images.outputs.images }}
         run: |
-          make dist VERSION="${VERSION}"
+          make dist VERSION="${VERSION}" IMAGES_RELEASE="${IMAGES}"
           cp "${RUNNER_TEMP}/notes.md" dist/RELEASE_NOTES.md
           ls -l dist
           cat dist/SHA256SUMS

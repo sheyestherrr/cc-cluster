@@ -101,8 +101,6 @@ jobs:
           fetch-depth: 0
       - name: 项目规则：不应提交的路径、订阅地址、带密码的代理地址（含全部历史）
         run: sh scripts/ci/check-repo.sh --history
-      - name: 项目规则：images/ 有改动时须更新镜像版本
-        run: sh scripts/ci/check-images-release.sh
       - name: 安装 gitleaks
         run: |
           curl -fsSL -o "${RUNNER_TEMP}/gitleaks.tar.gz" \

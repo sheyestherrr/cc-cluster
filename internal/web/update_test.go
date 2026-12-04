@@ -20,12 +20,12 @@ import (
 )
 
 // newUpdateServer 起一个版本是 current 的网页服务，查版本时访问的是假的发布页。
-// 数据目录的镜像设置与镜像版本都是 v0.0.2；测试可在之后另设 imagesRelease。
+// 数据目录的镜像设置与镜像版本都是 v0.0.2；测试可在之后另设 imagesFor。
 func newUpdateServer(t *testing.T, current string, opt Options) (*Server, http.Handler, *updatetest.Hub, string) {
 	t.Helper()
-	old := imagesRelease
-	t.Cleanup(func() { imagesRelease = old })
-	imagesRelease = "v0.0.2"
+	old := imagesFor
+	t.Cleanup(func() { imagesFor = old })
+	imagesFor = func(string) string { return "v0.0.2" }
 	hub := updatetest.New(t, update.Repo)
 	dir := t.TempDir()
 	gw, wk := update.Images("v0.0.2")
@@ -227,7 +227,7 @@ func TestUpdateInfoForSourceBuildAndStaleImages(t *testing.T) {
 
 	// 程序是 v0.0.4，镜像版本是 v0.0.3，镜像的设置还是 v0.0.2 的：给出换镜像的命令，换成镜像版本的。
 	srv, h, hub, dir := newUpdateServer(t, "v0.0.4", Options{})
-	imagesRelease = "v0.0.3"
+	imagesFor = func(string) string { return "v0.0.3" }
 	hub.Add("v0.0.4", 27, "第四版")
 	got := getUpdate(t, srv, h, "")
 	if got.Newer || got.ImagesFrom != "v0.0.2" || got.ImagesTo != "v0.0.3" || got.ImagesCommand != "cc-cluster --data-dir "+dir+" update --images" {
@@ -246,7 +246,7 @@ func TestUpdateInfoForSourceBuildAndStaleImages(t *testing.T) {
 
 	// 程序退回了 v0.0.1，镜像的设置是更新的 v0.0.2：不提示“更新镜像”。
 	srv, h, hub, _ = newUpdateServer(t, "v0.0.1", Options{})
-	imagesRelease = "v0.0.1"
+	imagesFor = func(string) string { return "v0.0.1" }
 	hub.Add("v0.0.1", 24, "第一版")
 	if got := getUpdate(t, srv, h, ""); got.ImagesFrom != "" || got.ImagesCommand != "" {
 		t.Fatalf("镜像比程序使用的新时不应提醒: %+v", got)

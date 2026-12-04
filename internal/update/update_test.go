@@ -386,10 +386,18 @@ func TestImageVersion(t *testing.T) {
 	}
 }
 
-// 镜像版本必须是正式版或预发布版的版本号：发布工作流按它拉取或构建镜像。
-func TestImagesReleaseIsARelease(t *testing.T) {
-	if err := ValidVersion(ImagesRelease); err != nil {
-		t.Fatalf("ImagesRelease = %q: %v", ImagesRelease, err)
+// 注入了镜像版本时用它；没有注入（非发布构建、v0.0.11 及更早）时镜像与程序同版本。
+func TestImagesFor(t *testing.T) {
+	old := ImagesRelease
+	defer func() { ImagesRelease = old }()
+
+	ImagesRelease = ""
+	if got := ImagesFor("v0.0.12"); got != "v0.0.12" {
+		t.Fatalf("未注入时应取程序的版本: %s", got)
+	}
+	ImagesRelease = "v0.0.9"
+	if got := ImagesFor("v0.0.12"); got != "v0.0.9" {
+		t.Fatalf("注入后应取镜像版本: %s", got)
 	}
 }
 

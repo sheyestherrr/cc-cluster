@@ -24,8 +24,8 @@ const (
 	updateTimeout = 20 * time.Second
 )
 
-// imagesRelease 是本程序使用的镜像版本（见 update.ImagesRelease）；测试时替换。
-var imagesRelease = update.ImagesRelease
+// imagesFor 给出版本为 v 的程序使用的镜像版本（见 update.ImagesFor）；测试时替换。
+var imagesFor = update.ImagesFor
 
 // updater 是版本检查在内存里的状态。结果不落盘：数据目录里不为它留任何文件，重启后重新查。
 type updater struct {
@@ -208,8 +208,9 @@ func (s *Server) updateInfo(c *call) (any, error) {
 	}
 	if out.IsRelease {
 		cl := c.eng.Cluster()
-		if from, behind := update.ImagesBehind(cl.GatewayImage, cl.WorkerImage, imagesRelease); behind {
-			out.ImagesFrom, out.ImagesTo, out.ImagesCommand = from, imagesRelease, SelfCommand(dataDir, "update --images")
+		to := imagesFor(s.opt.Version)
+		if from, behind := update.ImagesBehind(cl.GatewayImage, cl.WorkerImage, to); behind {
+			out.ImagesFrom, out.ImagesTo, out.ImagesCommand = from, to, SelfCommand(dataDir, "update --images")
 		}
 	}
 	u.mu.Lock()
