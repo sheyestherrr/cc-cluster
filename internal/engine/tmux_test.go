@@ -379,11 +379,27 @@ func TestParseBridgeCalls(t *testing.T) {
 	if len(calls) != 2 {
 		t.Fatalf("应跳过损坏的与其他工具的记录：%+v", calls)
 	}
-	if calls[0].Tool != "create-window" || calls[0].Input != `{"name":"build","sessionId":"$0"}` || calls[0].Pane != "" {
-		t.Errorf("其他工具应显示除 pane 以外的参数：%+v", calls[0])
+	if calls[0].Tool != "create-window" || calls[0].Input != "名称 build · 会话 $0" || calls[0].Pane != "" {
+		t.Errorf("其他工具应按字段列出除 pane 以外的参数：%+v", calls[0])
 	}
 	if calls[1].Pane != "%2" || len([]rune(calls[1].Input)) != 301 || !strings.HasSuffix(calls[1].Input, "…") {
 		t.Errorf("过长的内容应截断：%+v", calls[1])
+	}
+}
+
+func TestBridgeCallInput(t *testing.T) {
+	for _, c := range []struct {
+		in         map[string]any
+		text, pane string
+	}{
+		{map[string]any{"paneId": "%1", "direction": "horizontal", "size": float64(50)}, "方向 水平 · 大小 50", "%1"},
+		{map[string]any{"paneId": "%3"}, "", "%3"},
+		{map[string]any{"zoom": true, "extra": []any{"a"}, "skip": nil}, `extra ["a"] · zoom 是`, ""},
+		{map[string]any{"paneId": "%0", "keys": "C-c", "name": "x"}, "C-c", "%0"},
+	} {
+		if text, pane := bridgeCallInput(c.in); text != c.text || pane != c.pane {
+			t.Errorf("bridgeCallInput(%v) = %q, %q；期望 %q, %q", c.in, text, pane, c.text, c.pane)
+		}
 	}
 }
 

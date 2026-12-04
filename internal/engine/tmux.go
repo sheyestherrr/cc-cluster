@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -524,7 +526,19 @@ func parseBridgeCalls(data []byte) []model.BridgeCall {
 	return out
 }
 
-// bridgeCallInput 从工具的参数中取出要显示的内容：命令、按键或文字；其他工具取除 pane 以外的全部参数。
+// bridgeArgNames 是桥接工具参数的显示名称；未列出的按原名显示。
+var bridgeArgNames = map[string]string{
+	"name": "名称", "title": "标题", "sessionId": "会话", "windowId": "窗口", "targetSessionId": "目标会话",
+	"index": "位置", "targetIndex": "目标位置", "direction": "方向", "size": "大小", "amount": "幅度", "lines": "行数",
+}
+
+// bridgeArgValues 是参数取值的显示名称；未列出的原样显示。
+var bridgeArgValues = map[string]string{
+	"horizontal": "水平", "vertical": "垂直", "up": "上", "down": "下", "left": "左", "right": "右",
+}
+
+// bridgeCallInput 从工具的参数中取出要显示的内容：命令、按键或文字；其他工具按“名称 build · 会话 $0”
+// 列出除 pane 以外的参数（按参数名排序）。
 func bridgeCallInput(in map[string]any) (text, pane string) {
 	pane, _ = in["paneId"].(string)
 	for _, k := range []string{"command", "keys", "text", "hex"} {
@@ -532,15 +546,41 @@ func bridgeCallInput(in map[string]any) (text, pane string) {
 			return truncate(s, 300), pane
 		}
 	}
-	rest := map[string]any{}
+	keys := make([]string, 0, len(in))
 	for k, v := range in {
-		if k != "paneId" {
-			rest[k] = v
+		if k != "paneId" && v != nil {
+			keys = append(keys, k)
 		}
 	}
-	if len(rest) == 0 {
-		return "", pane
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		name := k
+		if n, ok := bridgeArgNames[k]; ok {
+			name = n
+		}
+		parts = append(parts, name+" "+bridgeArgValue(in[k]))
 	}
-	b, _ := json.Marshal(rest)
-	return truncate(string(b), 300), pane
+	return truncate(strings.Join(parts, " · "), 300), pane
+}
+
+// bridgeArgValue 是一个参数取值的显示文字。
+func bridgeArgValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		if s, ok := bridgeArgValues[x]; ok {
+			return s
+		}
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		if x {
+			return "是"
+		}
+		return "否"
+	default:
+		b, _ := json.Marshal(x)
+		return string(b)
+	}
 }
