@@ -36,7 +36,7 @@ cc-cluster tmux work --kill                # 结束宿主 tmux，并终止其中
 | 权限 | `--mode` | 说明 |
 |---|---|---|
 | 只读 | `read` | 只提供列出 session / window / pane、查看 pane 内容与缓冲区的工具；禁止 Claude 用 Bash 调用 `tmux` |
-| 执行前确认 | `confirm` | 提供工具范围内的全部工具；查看类以外的每次操作（执行命令、输入按键或文字、新建或调整 window 与 pane、写缓冲区）在 Claude Code 中询问，不能选择“总是允许”，跳过权限的模式（`--dangerously-skip-permissions`）下同样询问，以非交互方式运行（`claude -p`）时无法询问，这些操作被拒绝；禁止 Claude 用 Bash 调用 `tmux`。新开启时的默认值 |
+| 执行前确认 | `confirm` | 提供工具范围内的全部工具；查看类以外的每次操作（执行命令、输入按键或文字、新建或调整 window 与 pane、写缓冲区）在 Claude Code 中询问，跳过权限的模式（`--dangerously-skip-permissions`）下同样询问；询问中“不再询问”的选项不生效，选择后仍会询问，并在项目的 `.claude/settings.local.json` 中留下一条允许规则；以非交互方式运行（`claude -p`）时无法询问，这些操作被拒绝；禁止 Claude 用 Bash 调用 `tmux`。新开启时的默认值 |
 | 完全开放 | `open` | 提供工具范围内的全部工具，调用前不额外询问 |
 
 权限由写入 worker 的 tmux-mcp 配置与 Claude Code 托管设置（`/etc/claude-code/managed-settings.d/`）实现，二者属于容器内的 root，槽内的用户与项目的设置无法覆盖。权限与工具范围只约束槽内的 Claude Code，用于防止误操作，**不是安全边界**：该 tmux 的 socket 挂载在槽内，槽内的其他程序仍可直接连接它。
