@@ -1,5 +1,5 @@
 // 应用的入口：定时读取集群的现状，按当前页面渲染。
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ActionsProvider } from "@/components/Actions";
 import { AppShell, pageTitles } from "@/components/AppShell";
 import { UpdateDialog } from "@/components/UpdateDialog";
@@ -12,6 +12,9 @@ import { SlotsPage } from "@/pages/SlotsPage";
 import { PoolPage } from "@/pages/PoolPage";
 import { SubsPage } from "@/pages/SubsPage";
 import { SystemPage } from "@/pages/SystemPage";
+// 终端页带着 xterm.js，按需加载，不计入其他页面的加载量。
+const TerminalPage = lazy(() => import("@/pages/TerminalPage").then((m) => ({ default: m.TerminalPage })));
+import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
 
 /** 页面开着的时候每隔这么久重新读取一次现状：容器可能被命令行或别的操作改动。 */
 const REFRESH_MS = 8000;
@@ -98,6 +101,16 @@ export default function App() {
 
   const ready = state?.slots.filter(isWired).length ?? 0;
 
+  // 终端页第一次打开后一直保留（切到别的页面时隐藏）：各终端保持连接，返回时不必重新回放。
+  const [termMounted, setTermMounted] = useState(false);
+  if (page === "terminal" && !termMounted) setTermMounted(true);
+  const [termPreset, setTermPreset] = useState<OpenTerminalPreset | null>(null);
+  const openTerminal = useCallback((p: OpenTerminalPreset) => {
+    setTermMounted(true);
+    setTermPreset(p);
+    go("terminal");
+  }, [go]);
+
   // 没有令牌（第一次用这个浏览器，或令牌换过）：只显示怎么拿到链接，不显示一堆读取失败的页面。
   if (locked) {
     return (
@@ -123,11 +136,18 @@ export default function App() {
       status={state ? { ready, total: state.slots.length } : null}
     >
       {page === "overview" && <OverviewPage state={state} loadError={loadError} go={go} />}
-      {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} />}
+      {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} openTerminal={openTerminal} />}
       {page === "network" && <NetworkPage state={state} loadError={loadError} refresh={refresh} goSubs={() => go("subs")} open={networkOpen} setOpen={(o) => (o ? go("network", o.kind, o.id) : go("network"))} />}
       {page === "subs" && <SubsPage state={state} loadError={loadError} refresh={refresh} open={one} setOpen={(id) => (id ? go("subs", id) : go("subs"))} />}
       {page === "pool" && <PoolPage state={state} loadError={loadError} refresh={refresh} goSub={(id) => go("subs", id)} />}
       {page === "system" && <SystemPage state={state} loadError={loadError} refresh={refresh} />}
+      {termMounted && (
+        <div hidden={page !== "terminal"}>
+          <Suspense fallback={null}>
+            <TerminalPage state={state} active={page === "terminal"} open={page === "terminal" ? one : null} go={(id) => (id ? go("terminal", id) : go("terminal"))} preset={termPreset} clearPreset={() => setTermPreset(null)} />
+          </Suspense>
+        </div>
+      )}
       <UpdateDialog open={updateOpen} onClose={() => setUpdateOpen(false)} version={version} info={update} checking={checking} error={updateError} onCheck={() => void checkUpdate(true)} />
     </AppShell>
     </ActionsProvider>

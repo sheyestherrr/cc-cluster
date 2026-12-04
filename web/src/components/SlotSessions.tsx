@@ -1,6 +1,8 @@
 // 槽位详情“运维”页签里的 Claude Code 会话：后台会话可以在终端中附加，交互式会话是已打开的终端。
+import { Terminal } from "lucide-react";
 import { CopyButton } from "@/components/CopyButton";
 import { ErrorBox, Tag } from "@/components/PageHeader";
+import { Button } from "@/components/ui/button";
 import { api, type ClaudeSession, type Slot } from "@/lib/api";
 import { usePolled } from "@/lib/live";
 
@@ -30,7 +32,7 @@ export function interruptNote(sessions: ClaudeSession[]): string {
   return [bg && `${bg} 个正在执行的后台会话`, fg && `${fg} 个交互式会话`].filter(Boolean).join("、");
 }
 
-export function SlotSessions({ s }: { s: Slot }) {
+export function SlotSessions({ s, onAttach }: { s: Slot; onAttach?: (c: ClaudeSession) => void }) {
   const running = s.state !== "absent" && s.state !== "stopped";
   const { data, error } = usePolled(() => (running ? api.slotSessions(s.id) : Promise.resolve([])), 15_000, [s.id, running]);
 
@@ -38,7 +40,7 @@ export function SlotSessions({ s }: { s: Slot }) {
     <>
       <div className="platform-drawer-section-head">
         <h4>Claude Code 会话</h4>
-        <p>后台会话在终端关闭后继续运行，可以在终端中附加；交互式会话随终端关闭而结束。在 Claude Code 中按 ← 或输入 /bg 可将当前会话转入后台。停止或重建 worker 会中断正在执行的会话，对话记录保留。</p>
+        <p>后台会话在终端关闭后继续运行，可以在网页终端或本机终端中附加；交互式会话随终端关闭而结束。在 Claude Code 中按 ← 或输入 /bg 可将当前会话转入后台。停止或重建 worker 会中断正在执行的会话，对话记录保留。</p>
       </div>
       {error && <ErrorBox text={error} />}
       {!running ? (
@@ -63,7 +65,10 @@ export function SlotSessions({ s }: { s: Slot }) {
                   </p>
                 </div>
                 {c.background && c.id && (
-                  <CopyButton text={`cc-cluster claude ${s.id} ${quote(hostDir(s, c.cwd))} -- attach ${c.id}`} label="复制附加命令" variant="outline" />
+                  <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                    {onAttach && s.state === "ready" && <Button variant="outline" onClick={() => onAttach(c)}><Terminal />在网页中附加</Button>}
+                    <CopyButton text={`cc-cluster claude ${s.id} ${quote(hostDir(s, c.cwd))} -- attach ${c.id}`} label="复制附加命令" variant="outline" />
+                  </div>
                 )}
               </div>
             );

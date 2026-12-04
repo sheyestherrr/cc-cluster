@@ -33,11 +33,13 @@ Resin 的图标、名称和接口代码没有使用。分享链接的解析取�
 
 ## 本项目自己写的部分与其他依赖
 
-`src/lib/api.ts`、`src/lib/live.ts`（定时取数）、`src/App.tsx`、`src/components/NoteDialog.tsx`、`src/components/Flag.tsx`、`src/favicon.svg`，
+`src/lib/api.ts`、`src/lib/live.ts`（定时取数）、`src/lib/terminal-stream.ts`（网页终端的连接）、`src/App.tsx`、`src/components/NoteDialog.tsx`、`src/components/Flag.tsx`、`src/favicon.svg`，
 以及各页面的内容、各对话框的业务逻辑是本项目自己写的：页面经 HTTP 调用 cc-cluster 的 Go 接口（`internal/web`）。
 订阅的拉取与解析在 Go 一侧完成（`internal/subscription`）。
 
 - 图表用 [recharts](https://github.com/recharts/recharts)（MIT）画。
+- 网页终端用 [xterm.js](https://github.com/xtermjs/xterm.js)（MIT）渲染：`@xterm/xterm` 与 fit、webgl、web-links、unicode11 四个插件。
+  使用 6.1 的预发布版本（固定版本号），它包含中文输入法第一个字丢失的修复，正式版 6.0.0 不含。
 - 国旗的图形来自 [country-flag-icons](https://gitlab.com/catamphetamine/country-flag-icons)（MIT）的 3x2 SVG，构建时原样放进产物。
 - 字体是 [Sora](https://github.com/sora-xor/sora-font) 与 [Manrope](https://github.com/sharanda/manrope)（都是 SIL OFL 1.1），
   经 [Fontsource](https://fontsource.org) 的 `@fontsource/sora`、`@fontsource/manrope` 打进产物，不从外面加载；中文用系统字体。

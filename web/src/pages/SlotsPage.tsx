@@ -4,7 +4,7 @@ import { ArrowLeftRight, ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Powe
 import type React from "react";
 import { useId, useRef, useState } from "react";
 import { useActions } from "@/components/Actions";
-import { CopyButton } from "@/components/CopyButton";
+import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
 import { ExitCard } from "@/components/ExitCard";
 import { ExitPicker, choiceReady, initialChoice, type ExitChoice } from "@/components/ExitPicker";
 import { RegionIcon } from "@/components/Flag";
@@ -49,6 +49,8 @@ interface Props {
   /** 打开着详情页的槽位；null 时显示卡片网格。 */
   open: string | null;
   setOpen: (id: string | null) => void;
+  /** 打开“打开终端”对话框（在“终端”页）。 */
+  openTerminal: (p: OpenTerminalPreset) => void;
 }
 
 export const stateText: Record<SlotState, string> = {
@@ -89,7 +91,8 @@ interface Actions {
   stop: (s: Slot) => void;
   hold: (s: Slot) => void;
   release: (s: Slot) => void;
-  enter: (s: Slot) => void;
+  /** 打开终端：preset 中可指定目录与要附加的后台会话。 */
+  terminal: (s: Slot, preset?: Omit<OpenTerminalPreset, "slot">) => void;
   note: (s: Slot) => void;
   edit: (s: Slot) => void;
   changeExit: (s: Slot) => void;
@@ -102,7 +105,7 @@ interface Actions {
 
 function menuItems(s: Slot, a: Actions): (MenuEntry | "sep")[] {
   return [
-    { label: "进入命令…", icon: Terminal, onSelect: () => a.enter(s) },
+    { label: "打开终端…", icon: Terminal, onSelect: () => a.terminal(s), disabled: s.state !== "ready" },
     { label: "重新探测并接线", icon: RefreshCw, onSelect: () => a.up(s), disabled: s.state === "hold" },
     { label: "重建 worker 并接线", icon: RotateCw, onSelect: () => a.up(s, true), disabled: s.state === "hold" },
     s.state === "hold" ? { label: "解除手动断网", icon: ShieldCheck, onSelect: () => a.release(s) } : { label: "手动断网", icon: Ban, onSelect: () => a.hold(s) },
@@ -129,7 +132,7 @@ function MainAction({ s, a, busy, size = "sm" }: { s: Slot; a: Actions; busy?: s
   return <Button variant={size === "sm" ? "success" : "default"} size={size} onClick={() => a.up(s)} disabled={s.state === "unknown"}><Play />启动</Button>;
 }
 
-export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, setOpen }: Props) {
+export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, setOpen, openTerminal }: Props) {
   const toast = useToast();
   const { busy: allBusy, run: runAction, notify, confirm } = useActions();
   const opened = useRef(open);
@@ -137,7 +140,6 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const busy = (id: string): string | undefined => allBusy[`slot:${id}`];
   const run = <T,>(s: Slot, label: string, action: () => Promise<T>, done?: string | ((r: T) => string)) => runAction(`slot:${s.id}`, label, action, done);
   const [adding, setAdding] = useState(false);
-  const [entering, setEntering] = useState<Slot | null>(null);
   const [deleting, setDeleting] = useState<Slot | null>(null);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
   const [editing, setEditing] = useState<{ slot: Slot; mode: SlotEditMode } | null>(null);
@@ -158,7 +160,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
     },
     hold: (s) => run(s, "断网中…", () => api.slotHold(s.id, "通过网页界面手动断网"), `已断开 ${s.id} 的网络`),
     release: (s) => run(s, "解除中…", () => api.slotRelease(s.id), `已解除 ${s.id} 的手动断网，启动后恢复网络`),
-    enter: setEntering,
+    terminal: (s, preset) => openTerminal({ slot: s.id, ...preset }),
     note: (s) => setNoting({ kind: "slots", what: "槽位", id: s.id, note: s.note }),
     edit: (s) => setEditing({ slot: s, mode: "config" }),
     changeExit: (s) => setEditing({ slot: s, mode: "exit" }),
@@ -235,31 +237,6 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
           void refresh();
         }}
       />
-
-      <Dialog
-        open={!!entering}
-        onClose={() => setEntering(null)}
-        title={`进入 ${entering?.id ?? ""}`}
-        description="网页界面不提供终端。请在本机终端执行以下命令；在项目目录中执行时，若该目录未挂载，会询问是否挂载。"
-        className="mid"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setEntering(null)}>关闭</Button>
-            {entering && <CopyButton text={entering.enter_command} label="复制命令" />}
-          </>
-        }
-      >
-        <code className="code-line">{entering?.enter_command}</code>
-        <p className="field-hint mt-2">将 enter 替换为 claude 可直接启动 Claude Code（首次使用时会提示在槽内安装）。</p>
-        {!!entering?.mounts.length && (
-          <div className="mt-4">
-            <div className="field-label mb-1.5">已挂载的目录</div>
-            <div className="mono flex flex-col gap-1 text-[12.5px] text-fg-2">
-              {entering.mounts.map((m) => <div key={m.target} className="break-all">{m.source === m.target ? m.source : `${m.source} → ${m.target}`}{m.read_only ? "（只读）" : ""}</div>)}
-            </div>
-          </div>
-        )}
-      </Dialog>
 
       <Dialog
         open={!!deleting}
@@ -472,7 +449,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
         subtitle="出口、流量、环境与运维。"
         actions={
           <>
-            {wired && !busy && <Button variant="outline" onClick={() => a.enter(s)}><Terminal />进入</Button>}
+            {s.state === "ready" && !busy && <Button variant="outline" onClick={() => a.terminal(s)}><Terminal />打开终端</Button>}
             <MainAction s={s} a={a} busy={busy} size="default" />
           </>
         }
@@ -638,7 +615,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
 
         {tab === "ops" && (
           <div className="platform-detail-tabpanel platform-ops-tabpanel">
-            <SlotSessions s={s} />
+            <SlotSessions s={s} onAttach={(c) => a.terminal(s, { dir: c.cwd, attach: c.id })} />
             {s.tmux_bridge && <SlotBridgeCalls s={s} />}
             <SlotForwards s={s} />
             <div className="platform-drawer-section-head">
@@ -646,8 +623,8 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               <p>以下操作立即对该槽位生效，请谨慎执行。</p>
             </div>
             <div className="platform-ops-list">
-              <Op title="进入槽位" hint="网页界面不提供终端，此处给出在本机终端执行的命令。">
-                <Button variant="outline" onClick={() => a.enter(s)}><Terminal />进入命令</Button>
+              <Op title="打开终端" hint="在网页中运行 Claude Code 或 shell；对话框中也给出在本机终端进入的命令。槽位须已就绪。">
+                <Button variant="outline" onClick={() => a.terminal(s)} disabled={s.state !== "ready"}><Terminal />打开终端</Button>
               </Op>
               <Op title="更换出口" hint="更换网关或落地。保存后自动撤线，无需先停止或断网。">
                 <Button variant="outline" onClick={() => a.changeExit(s)} disabled={!!busy}><ArrowLeftRight />更换出口</Button>

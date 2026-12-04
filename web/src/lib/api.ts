@@ -126,6 +126,8 @@ export interface Slot {
   /** 宿主桥接的权限，仅在开启桥接时给出。 */
   tmux_mode?: TmuxMode;
   enter_command: string;
+  /** 槽位的 HOME 中已安装 Claude Code。 */
+  claude_installed?: boolean;
 }
 
 export interface Gateway {
@@ -680,7 +682,38 @@ export const api = {
   slotCheck: (slot: string) => post<SlotCheck>(`slots/${id(slot)}/check`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
   slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),
+  terminals: () => get<TermView[]>("terminals"),
+  terminalOpen: (slot: string, input: TermInput) => post<TermView>(`slots/${id(slot)}/terminals`, input),
+  terminalClose: (term: string) => del(`terminals/${id(term)}`),
+  terminalTicket: async (term: string) => (await post<{ ticket: string }>(`terminals/${id(term)}/ticket`)).data.ticket,
 };
+
+/** 网页终端运行的内容：Claude Code 或登录 shell。 */
+export type TermKind = "claude" | "shell";
+
+/** 网页进程持有的一个终端。 */
+export interface TermView {
+  id: string;
+  slot: string;
+  /** 槽内的目录。 */
+  dir: string;
+  kind: TermKind;
+  /** 附加的后台会话的 ID。 */
+  attach?: string;
+  started: string;
+  /** 正在查看的页面数。 */
+  viewers: number;
+}
+
+export interface TermInput {
+  dir?: string;
+  kind: TermKind;
+  attach?: string;
+  /** 尚未安装 Claude Code 时先以这种方式安装：npm 或 script。 */
+  install?: string;
+  rows: number;
+  cols: number;
+}
 
 /** 名称与中文说明。 */
 export interface Label {
