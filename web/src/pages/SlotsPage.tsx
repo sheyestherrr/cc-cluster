@@ -1,6 +1,6 @@
 // 槽位：一格一张卡片，点开是带页签的详情页（概况、流量与连接、环境与挂载、运维）。
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
-import { ArrowLeftRight, ArrowRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useId, useRef, useState } from "react";
 import { useActions } from "@/components/Actions";
@@ -416,13 +416,16 @@ function MountForm({ busy, onAdd }: { busy: boolean; onAdd: (dir: string) => Pro
   );
 }
 
-/** 链路上的一站。 */
-function Hop({ label, name, sub, icon }: { label: string; name: string; sub?: string; icon?: React.ReactNode }) {
+/** 链路上的一站：一行，名称在左，取值、说明与标签在右。 */
+function Hop({ label, name, sub, children }: { label: string; name: string; sub?: string; children?: React.ReactNode }) {
   return (
     <div className="chain-hop">
       <span>{label}</span>
-      <strong title={name}>{icon}<span className="mono min-w-0 truncate">{name}</span></strong>
-      {sub && <small>{sub}</small>}
+      <div className="chain-hop-body">
+        <strong className="mono" title={name}>{name}</strong>
+        {sub && <small>{sub}</small>}
+        {children}
+      </div>
     </div>
   );
 }
@@ -439,7 +442,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
   const limits = [s.cpus ? `${s.cpus} 核` : "", formatBytes(s.memory_bytes)].filter(Boolean).join(" · ");
   const fakes = [s.fake_dmi ? "机型信息" : "", s.fake_proc ? "CPU 与内存" : ""].filter(Boolean).join("、");
   const inheritsTZ = !!s.tz && s.tz === landing?.tz;
-  const arrow = <ArrowRight size={16} className="chain-arrow" aria-hidden />;
+  const arrow = <ArrowDown size={14} className="chain-arrow" aria-hidden />;
   const gatewayText = !gateway ? "已不存在" : gatewayUp ? "运行中" : gateway.container === "running" ? "核心未就绪" : "未运行";
 
   return (
@@ -505,7 +508,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
 
         <div className="flex min-w-0 flex-col gap-3" {...tabPanelProps(panel, tab)}>
         {tab === "overview" && (
-          <div className="grid items-stretch gap-3.5 min-[1100px]:grid-cols-2">
+          <div className="grid items-start gap-3.5 min-[1100px]:grid-cols-2">
             <ExitCard
               report={landing?.exit_report}
               currentIP={wired ? s.exit_ip : undefined}
@@ -524,24 +527,22 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               <div className="chain">
                 <Hop label="槽位" name={s.id} sub={s.user} />
                 {arrow}
-                <Hop label="网关" name={s.gateway} sub={gatewayText} />
+                <Hop label="网关" name={s.gateway} sub={gatewayText}>
+                  {gateway && !gateway.transit && <Tag title="不经中转，直接连接出口节点">不经中转</Tag>}
+                  {gateway && gatewayUp && !gateway.config_current && <Tag tone="warn" title="节点或槽位的设置有改动，重新启动槽位后生效">配置待更新</Tag>}
+                </Hop>
                 {gateway?.transit && <>{arrow}<Hop label="中转" name={gateway.transit} /></>}
                 {arrow}
-                <Hop label={exitKind(landing)} name={exitName(s, landing)} sub={landing ? `${landing.type} · ${landing.server}:${landing.port}` : "已不存在"} />
+                <Hop label={exitKind(landing)} name={exitName(s, landing)} sub={landing ? `${landing.type} · ${landing.server}:${landing.port}` : "已不存在"}>
+                  {landing?.direct && <Tag tone="warn" title={SUB_EXIT_HINT}>多人共用</Tag>}
+                </Hop>
                 {wired && s.exit_ip && <>{arrow}<Hop label="出口" name={s.exit_ip} sub={s.exit_where} /></>}
               </div>
-              <div className="kv-grid">
-                <div className="kv">
-                  <span>网关</span>
-                  <strong className="flex flex-wrap items-center gap-1.5">
-                    {gatewayText}
-                    {gateway && !gateway.transit && <Tag title="不经中转，直接连接出口节点">不经中转</Tag>}
-                    {landing?.direct && <Tag tone="warn" title={SUB_EXIT_HINT}>订阅节点</Tag>}
-                    {gateway && gatewayUp && !gateway.config_current && <Tag tone="warn" title="节点或槽位的设置有改动，重新启动槽位后生效">配置待更新</Tag>}
-                  </strong>
+              {landing?.expect_exit_ip && (
+                <div className="kv-grid">
+                  <div className="kv"><span>预期出口</span><strong className="mono">{landing.expect_exit_ip}</strong></div>
                 </div>
-                {landing?.expect_exit_ip && <div className="kv"><span>预期出口</span><strong className="mono">{landing.expect_exit_ip}</strong></div>}
-              </div>
+              )}
               <div className={`callout ${s.watch?.status === "changed" ? "callout-error" : s.watch?.status === "unreachable" ? "callout-warning" : s.watch?.status === "ok" ? "callout-success" : "callout-info"}`}>
                 <ShieldCheck size={15} />
                 <span>

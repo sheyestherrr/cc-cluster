@@ -1356,49 +1356,50 @@ dialog.modal-card::backdrop {
   border-top: 1px solid rgba(37, 72, 120, 0.14);
 }
 
-/* ── 链路：中转 → 落地 → 出口 ── */
+/* ── 链路：槽位 → 网关 → 中转 → 落地 → 出口，自上而下每站一行 ── */
 .chain {
   display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 8px;
+  flex-direction: column;
 }
 
 .chain-hop {
-  flex: 1 1 180px;
-  min-width: 0;
-  padding: 12px;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
   border-radius: 12px;
   border: 1px solid rgba(37, 72, 120, 0.14);
   background: rgba(255, 255, 255, 0.86);
 }
 
 .chain-hop > span {
-  display: block;
   font-size: 12px;
   color: var(--text-muted);
 }
 
-.chain-hop > strong {
+.chain-hop-body {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.chain-hop-body > strong {
+  min-width: 0;
   font-size: 14px;
   overflow-wrap: anywhere;
 }
 
-.chain-hop > small {
-  display: block;
-  margin-top: 2px;
+.chain-hop-body > small {
   font-size: 12px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
 
 .chain-arrow {
-  flex: 0 0 auto;
-  align-self: center;
+  margin: 3px 0 3px 17px;
   color: #9aa9c0;
 }
 
