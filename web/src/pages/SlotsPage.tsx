@@ -203,12 +203,13 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
           state={state}
           refresh={refresh}
           onClose={() => setAdding(false)}
-          onCreated={async (id, warnings) => {
+          onCreated={async (id, warnings, start) => {
             setAdding(false);
             await refresh();
-            toast(`已创建槽位 ${id}，点击“启动”接线。`);
             // 创建时的提醒需要读完并处理，留在页面上，不放进短暂的提示条。
             if (warnings.length) notify({ tone: "warning", text: warnings.join("\n") });
+            if (start) void runAction(`slot:${id}`, "启动中…", () => api.slotUp(id, false), (r) => upDone(id, r.data));
+            else toast(`已创建槽位 ${id}，点击“启动”接线。`);
           }}
         />
       )}
@@ -674,7 +675,7 @@ function Op({ title, hint, children }: { title: string; hint: string; children: 
 
 const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, git_read_only: false, tmux_bridge: false, tmux_mode: "confirm" });
 
-function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[]) => void }) {
+function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[], start: boolean) => void }) {
   const [slot, setSlot] = useState<SlotInput>(emptySlot);
   const [mounts, setMounts] = useState("");
   const [saving, setSaving] = useState(false);
@@ -693,19 +694,21 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
     }
   }
 
-  const save = async () => {
+  // start 为真时创建后接着启动（与卡片上的“启动”相同）。
+  const save = async (start: boolean) => {
     setSaving(true);
     setError("");
     try {
       const base = { ...slot, id: slot.id.trim(), mounts: mounts.split("\n").map((m) => m.trim()).filter(Boolean), gateway: exit.gateway };
       const r = await api.addSlot(exit.source === "sub" ? { ...base, landing: "", exit_sub: exit.pick.sub, exit_name: exit.pick.name } : { ...base, landing: exit.landing });
-      onCreated(slot.id.trim(), r.data.warnings);
+      onCreated(slot.id.trim(), r.data.warnings, start);
     } catch (e) {
       setError(errorText(e));
     } finally {
       setSaving(false);
     }
   };
+  const ready = !saving && !!slot.id.trim() && choiceReady(exit);
 
   return (
     <Dialog
@@ -715,13 +718,14 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
       busy={saving}
       error={error}
       form
-      onSubmit={() => void save()}
-      description="创建后点击“启动”：先探测链路与出口，通过后才为槽位接线。"
+      onSubmit={() => void save(true)}
+      description="“创建并启动”在创建后探测链路与出口，通过后为槽位接线；“仅创建”只保存配置，之后在槽位上点击“启动”。"
       className="!w-[min(840px,calc(100vw-36px))]"
       footer={
         <>
           <Button variant="outline" onClick={onClose}>取消</Button>
-          <Button type="submit" disabled={saving || !slot.id.trim() || !choiceReady(exit)}>{saving ? "创建中…" : "创建"}</Button>
+          <Button variant="outline" disabled={!ready} onClick={() => void save(false)}>仅创建</Button>
+          <Button type="submit" disabled={!ready}>{saving ? "创建中…" : "创建并启动"}</Button>
         </>
       }
     >
