@@ -240,7 +240,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|unset-transit\|up\|down\|rm` | 网关；`set-transit` 加上或更换中转，`unset-transit` 去掉中转 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount\|sessions\|check` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录，`sessions` 列出槽内的 Claude Code 会话，`check` [槽内自检](#槽内自检) |
-| `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md) |
+| `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md)：开关与权限（`--on --mode`）、桥接记录（`--log`） |
 | `forward <槽位> <端口>[:<宿主端口>]` | 将宿主 `127.0.0.1` 上的端口转发到槽内的 `127.0.0.1` |
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
 | `up` / `service install\|uninstall\|status` | 宿主重启后恢复此前已就绪的槽位 / 开机自动运行（systemd 用户服务） |
@@ -284,7 +284,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 
 源码构建的二进制不支持自动更新（`update --check` 仍可用）。二进制所在的目录需可写；安装在系统目录时，请以有权限的用户执行。网页界面每 6 小时检查一次新版本，结果只保存在内存中；启动网页界面时设置环境变量 `CC_CLUSTER_NO_UPDATE_CHECK=1` 可关闭自动检查，此时只在点击“检查更新”时检查。
 
-`slot add` 的常用参数：`--memory 8g`、`--cpus 4`、`--mount 宿主目录[:容器路径[:ro]]`、`--tz Asia/Tokyo`、`--user`（槽内的用户名，默认为 `user`）、`--hostname`、`--env 名=值`、`--fake-dmi`、`--fake-proc`、`--git-readonly`（见下文“.git 只读”）。
+`slot add` 的常用参数：`--memory 8g`、`--cpus 4`、`--mount 宿主目录[:容器路径[:ro]]`、`--tz Asia/Tokyo`、`--user`（槽内的用户名，默认为 `user`）、`--hostname`、`--env 名=值`、`--fake-dmi`、`--fake-proc`、`--git-readonly`（见下文“.git 只读”）、`--tmux-bridge` 与 `--tmux-mode`（见[宿主 tmux 桥接](tmux-bridge.md)）。
 
 `slot set <槽位>`：修改已有槽位的配置，HOME、身份与名称不变。可修改的项：`--landing`（改用落地作为出口）、`--sub 订阅:节点名`（改用订阅中的节点作为出口）、`--gateway`（网关；`--gateway ""` 表示不经中转）、`--image`、`--memory`、`--cpus`、`--pids`、`--tz`、`--lang`、`--fake-dmi`、`--fake-proc`、`--git-readonly`；只修改指定的项，`--memory 0`、`--cpus 0` 表示不限，`--fake-dmi=false` 表示关闭。修改只写入配置，执行 `slot up <槽位>` 后生效；提示 worker 与当前配置不一致时加 `--recreate`（重建 worker，槽内正在运行的程序将中断）。
 

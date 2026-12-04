@@ -193,7 +193,7 @@ $ cc-cluster
 | 文档 | 内容 |
 | --- | --- |
 | [命令行](docs/cli.md) | 全部命令：快速开始、订阅、日常使用、出口的两种来源、备用中转、流量与连接、备份与迁移、名称与备注 |
-| [宿主 tmux 桥接](docs/tmux-bridge.md) | 使槽内的 Claude Code 可操作宿主上的程序（可选） |
+| [宿主 tmux 桥接](docs/tmux-bridge.md) | 使槽内的 Claude Code 可操作宿主上的程序（可选；权限分为只读、执行前确认与完全开放） |
 | [通知](docs/notify.md) | 出口变更、槽位无法连接等情况发生时发送通知：Webhook、Telegram、Bark、ntfy、企业微信、飞书、钉钉（可选） |
 | [架构说明](ARCHITECTURE.md) | 接线、路由、故障时的行为等原理 |
 | [从源码构建与开发](docs/development.md) | 构建、测试、目录结构、分支约定 |

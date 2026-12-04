@@ -23,9 +23,33 @@ cc-cluster tmux work --on                  # 或在创建时使用 slot add … 
 cc-cluster slot up work --recreate         # 重建 worker 后生效
 cc-cluster claude work                     # 启动时自动加载名为 tmux 的 MCP 服务器
 cc-cluster tmux work                       # 在另一个终端接入同一个 tmux，用于观察或接管
+cc-cluster tmux work --log                 # 查看桥接记录
 cc-cluster tmux work --kill                # 结束宿主 tmux，并终止其中的程序
 ```
 
-每个槽位在宿主上有一个专用的 tmux，槽内经 [tmux-mcp](https://github.com/bnomei/tmux-mcp) 操作它，默认不开放结束 session / window / pane 的工具（可用 `--tools` 修改）。工具范围只决定 Claude Code 可以调用哪些工具，用于避免误操作，不是安全边界：该 tmux 的 socket 挂载在槽内，槽内的任何程序都可以用 tmux 客户端直接连接它。
+每个槽位在宿主上有一个专用的 tmux，槽内经 [tmux-mcp](https://github.com/bnomei/tmux-mcp) 操作它，默认不开放结束 session / window / pane 的工具（可用 `--tools` 修改）。
+
+## 权限
+
+开启时用 `--mode` 指定（`slot add` 中为 `--tmux-mode`，网页在新建槽位时选择），修改后执行 `slot up <槽位> --recreate` 生效：
+
+| 权限 | `--mode` | 说明 |
+|---|---|---|
+| 只读 | `read` | 只提供列出 session / window / pane、查看 pane 内容与缓冲区的工具；禁止 Claude 用 Bash 调用 `tmux` |
+| 执行前确认 | `confirm` | 提供工具范围内的全部工具；查看类以外的每次操作（执行命令、输入按键或文字、新建或调整 window 与 pane、写缓冲区）在 Claude Code 中询问，不能选择“总是允许”，跳过权限的模式（`--dangerously-skip-permissions`）下同样询问，以非交互方式运行（`claude -p`）时无法询问，这些操作被拒绝；禁止 Claude 用 Bash 调用 `tmux`。新开启时的默认值 |
+| 完全开放 | `open` | 提供工具范围内的全部工具，调用前不额外询问 |
+
+权限由写入 worker 的 tmux-mcp 配置与 Claude Code 托管设置（`/etc/claude-code/managed-settings.d/`）实现，二者属于容器内的 root，槽内的用户与项目的设置无法覆盖。权限与工具范围只约束槽内的 Claude Code，用于防止误操作，**不是安全边界**：该 tmux 的 socket 挂载在槽内，槽内的其他程序仍可直接连接它。
+
+在此之前开启桥接的槽位为“完全开放”，升级后不变。
+
+## 桥接记录
+
+Claude Code 经桥接进行的查看以外的每次操作，在调用结束后记下时间、工具、pane、命令或按键，以及是否失败。用 `cc-cluster tmux <槽位> --log`（`-n` 指定条数）或网页中槽位详情的“运维”页查看。
+
+- 记录由槽内 Claude Code 的托管钩子写在该槽位的 socket 目录中，槽内可以修改，只作记录。
+- 只记录经 tmux-mcp 的调用；在 Claude Code 中拒绝执行的操作不记录，人接入宿主 tmux 后的输入也不记录。
+- 超过 1 MB 时换下旧的一份，至多保留两份。
+- 在此之前开启桥接的槽位，重建 worker 后开始记录。
 
 宿主升级 tmux 后需重新执行 `make image-worker` 与 `slot up --recreate`（客户端与 server 的版本必须一致）。macOS 上不可用。
