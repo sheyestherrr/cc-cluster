@@ -179,8 +179,12 @@ func (a *app) upSlot(ctx context.Context, eng *engine.Engine, id string) error {
 	res, err := eng.SlotUp(ctx, id, engine.UpOptions{})
 	if err != nil && strings.Contains(err.Error(), "--recreate") {
 		msg := "槽位 " + id + " 的 worker 与当前配置不一致，需要重建：HOME 保留，容器内正在运行的进程将结束。"
-		if note := interruptNote(ctx, eng, id); note != "" {
-			msg += "其中有 " + note + "（对话记录保留）。"
+		if note, claude := a.interruptNote(ctx, eng, id); note != "" {
+			msg += "其中有 " + note
+			if claude {
+				msg += "（对话记录保留）"
+			}
+			msg += "。"
 		}
 		ok, cerr := a.confirm(msg+"是否继续？", false)
 		if cerr != nil || !ok {

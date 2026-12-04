@@ -29,15 +29,16 @@ import { routeHash } from "@/lib/route";
 import { dotTone, isRunning, isWired } from "@/lib/slot-state";
 import { formatBytes, rateText, relativeTime } from "@/lib/utils";
 
-/** 停止或重建 worker 之前，说明将中断的 Claude Code 会话；没有或查询失败时为空。 */
+/** 停止或重建 worker 之前，说明将中断的 Claude Code 会话与网页终端中的 shell；没有时为空，各自查询失败时不计入。
+ *  网页终端中的 Claude Code 已作为交互式会话计入。 */
 async function sessionsNote(s: Slot): Promise<string> {
   if (s.state === "absent" || s.state === "stopped") return "";
-  try {
-    const note = interruptNote(await api.slotSessions(s.id));
-    return note ? `其中有 ${note}，对话记录保留。` : "";
-  } catch {
-    return "";
-  }
+  const [sessions, terms] = await Promise.all([api.slotSessions(s.id).catch(() => []), api.terminals().catch(() => [])]);
+  const claude = interruptNote(sessions);
+  const shells = terms.filter((t) => t.slot === s.id && t.kind === "shell").length;
+  const note = [claude, shells && `${shells} 个网页终端中的 shell`].filter(Boolean).join("、");
+  if (!note) return "";
+  return claude ? `其中有 ${note}，Claude Code 的对话记录保留。` : `其中有 ${note}。`;
 }
 
 interface Props {
