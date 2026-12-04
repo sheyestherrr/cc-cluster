@@ -240,7 +240,7 @@ func (a *app) updateImages(ctx context.Context, v string, change bool) error {
 		}
 		return nil
 	}
-	if _, differs := update.ImagesVersion(c.GatewayImage, c.WorkerImage, v); !differs {
+	if imagesCurrent(c.GatewayImage, c.WorkerImage, v) {
 		fmt.Fprintf(a.out, "镜像设置无需更新：网关 %s，worker %s。\n", c.GatewayImage, c.WorkerImage)
 		return nil
 	}
@@ -265,6 +265,23 @@ func (a *app) updateImages(ctx context.Context, v string, change bool) error {
 	fmt.Fprintln(a.out, "运行中的容器仍使用原镜像，所在槽位显示“配置待应用”，持续检测暂停。重启网关、重建 worker 后生效（HOME 与身份保留）。")
 	fmt.Fprintf(a.out, "之后可执行 %s 删除不再使用的旧版本镜像。\n", a.selfCommand("images prune"))
 	return nil
+}
+
+// imagesCurrent 报告镜像设置是否无需改为版本 v 的镜像。不是发布版的镜像不计。
+// v 是本程序使用的镜像版本时，介于 v 与本程序版本之间的镜像也算：这些版本没有改动镜像，内容与 v 的相同，
+// 例如镜像设置为 v0.0.11、本程序为 v0.0.12、使用 v0.0.9 的镜像时，不改回 v0.0.9。
+func imagesCurrent(gateway, worker, v string) bool {
+	for _, ref := range []string{gateway, worker} {
+		cur, ok := update.ImageVersion(ref)
+		if !ok || cur == v {
+			continue
+		}
+		if v == imagesRelease && update.Newer(cur, v) && !update.Newer(cur, Version) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // selfCommand 是让使用者照着执行的命令。数据目录不是这个终端里不带 --data-dir 时会用的那个

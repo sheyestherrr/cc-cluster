@@ -471,6 +471,44 @@ func TestUpdateAfterUpdateUsesImagesRelease(t *testing.T) {
 	}
 }
 
+// 镜像设置比本程序使用的镜像版本新、但不超过程序版本：内容相同，--images 不改回旧的版本。
+func TestUpdateImagesKeepsSameContentNewerSetting(t *testing.T) {
+	e := newUpdateEnv(t, "v0.0.11")
+	Version, imagesRelease = "v0.0.12", "v0.0.9"
+	before := e.cluster()
+
+	pulled := fakeDocker(t, "")
+	out, code := e.run("update", "--after-update", "--images")
+	if c := e.cluster(); code != 0 || !strings.Contains(out, "镜像设置无需更新") || len(*pulled) != 0 || c.GatewayImage != before.GatewayImage || c.WorkerImage != before.WorkerImage {
+		t.Fatalf("不应改回 v0.0.9: %d %s %v %+v", code, out, *pulled, c)
+	}
+	if out, code := e.run("update", "--after-update"); code != 0 || strings.Contains(out, "镜像设置仍为") {
+		t.Fatalf("不应提示更新镜像: %d %s", code, out)
+	}
+
+	// 各种设置：比程序版本还新（退回过旧版本的二进制）时，照常改为本程序使用的镜像。
+	for _, tc := range []struct {
+		gw, wk string
+		want   bool
+	}{
+		{"v0.0.9", "v0.0.9", true},
+		{"v0.0.11", "v0.0.12", true},
+		{"v0.0.11", "v0.0.8", false},
+		{"v0.0.13", "v0.0.11", false},
+	} {
+		gw, _ := update.Images(tc.gw)
+		_, wk := update.Images(tc.wk)
+		if got := imagesCurrent(gw, wk, "v0.0.9"); got != tc.want {
+			t.Errorf("网关 %s、worker %s: %v", tc.gw, tc.wk, got)
+		}
+	}
+	// 不是本程序使用的镜像版本（指定了更旧的版本）：只认相同的版本。
+	gw, wk := update.Images("v0.0.11")
+	if imagesCurrent(gw, wk, "v0.0.8") {
+		t.Error("退回 v0.0.8 时应改为 v0.0.8 的镜像")
+	}
+}
+
 func TestSelfCommand(t *testing.T) {
 	t.Setenv(EnvDataDir, "")
 	a := &app{dataDir: "/srv/cc data", out: &bytes.Buffer{}}
