@@ -566,7 +566,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
                 <ShieldCheck size={15} />
                 <span>
                   <b>持续检测：</b>
-                  {!s.watch && (wired ? "尚未检测。网页界面运行期间，每隔几分钟检测一次连通性与出口。" : "仅检测已接线的槽位。")}
+                  {!s.watch && (wired ? "尚未检测。网页界面运行期间，默认每 2 分钟检测一次连通性与出口。" : "仅检测已接线的槽位。")}
                   {s.watch?.status === "ok" && `正常，${relativeTime(s.watch.at)}检测，出口未变。`}
                   {s.watch?.status === "unreachable" && `无法连接，自${relativeTime(s.watch.since)}起。槽位当前无网络，出口恢复后自动恢复。`}
                   {s.watch?.status === "changed" && `出口已变更：${s.watch.detail}，已自动断网。`}

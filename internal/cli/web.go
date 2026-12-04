@@ -40,7 +40,10 @@ type webRun struct {
 	Token   string `json:"token"`
 	Version string `json:"version,omitempty"`
 	// 启动时的选项：换成新版本重新启动时沿用。旧版本留下的记录里没有这几项。
-	Watch         string `json:"watch,omitempty"` // 持续检测的间隔，0s 表示不检测
+	// Watch 是持续检测的间隔，只在启动时明确指定了才记（0s 表示不检测）；未记的，重新启动时用新版本的默认值。
+	Watch string `json:"watch_interval,omitempty"`
+	// LegacyWatch 是 v0.0.9 及更早的版本记下的间隔：未指定时也记，为当时的默认值 legacyDefaultWatch。
+	LegacyWatch   string `json:"watch,omitempty"`
 	NoUpdateCheck bool   `json:"no_update_check,omitempty"`
 	// Foreground 表示它是使用者用 --foreground 启动的（多半由 systemd 之类管理），更新时不替它重启。
 	Foreground bool `json:"foreground,omitempty"`
@@ -48,6 +51,9 @@ type webRun struct {
 
 // envWebChild 由 webSpawn 设给它启动的后台进程，用来和使用者自己执行的 web --foreground 区分开。
 const envWebChild = "CC_CLUSTER_WEB_CHILD"
+
+// legacyDefaultWatch 是 v0.0.9 及更早的版本中持续检测的默认间隔，这些版本的运行记录里见到它即按未指定处理。
+const legacyDefaultWatch = "5m0s"
 
 func webRunPath(dataDir string) string   { return filepath.Join(dataDir, "web.run.json") }
 func webTokenPath(dataDir string) string { return filepath.Join(dataDir, "web.token") }
@@ -124,6 +130,8 @@ type webOptions struct {
 	Port     int
 	Fixed    bool // 使用者指定了端口：被占用就报错，不往后找
 	Interval time.Duration
+	// WatchSet 表示间隔是明确指定的（含沿用的）；否则用默认值，后台进程与运行记录都不带它。
+	WatchSet bool
 	// NoUpdateCheck 为真时不自动检查新版本。
 	NoUpdateCheck bool
 	// Restore 为真时启动后恢复现场（见 restoreLoop）。
@@ -151,10 +159,9 @@ func (a *app) webCmd() *cobra.Command {
 			return errors.New("--restore 须与 --foreground 同用；手动恢复请执行 cc-cluster up")
 		}
 		opt := webOptions{Port: *port, Interval: *interval, NoUpdateCheck: os.Getenv(update.EnvNoCheck) != "", Restore: *restore}
-		watchSet := false
 		cmd.Flags().Visit(func(f *pflag.Flag) {
 			opt.Fixed = opt.Fixed || f.Name == "port"
-			watchSet = watchSet || f.Name == "watch"
+			opt.WatchSet = opt.WatchSet || f.Name == "watch"
 		})
 		if !web.HasUI() {
 			return errors.New("当前程序不含网页界面。发布版已内置；从源码构建时请先执行 make web（需要 Node.js 与 pnpm），再执行 make build")
@@ -182,7 +189,7 @@ func (a *app) webCmd() *cobra.Command {
 			if err := stopWeb(a.dataDir, r); err != nil {
 				return err
 			}
-			opt = inheritWebOptions(opt, watchSet, r)
+			opt = inheritWebOptions(opt, r)
 		}
 		if *foreground {
 			return a.webServe(ctx, opt)
@@ -200,13 +207,17 @@ func (a *app) webCmd() *cobra.Command {
 }
 
 // inheritWebOptions 让换了版本之后重新启动的网页界面沿用原来那一份的选项；这次明确指定了的以这次的为准。
-// 不能因为换了版本就把关掉的持续检测打开。旧版本留下的记录里没有这些选项，那时用这次的。
-func inheritWebOptions(opt webOptions, watchSet bool, r webRun) webOptions {
+// 不能因为换了版本就把关掉的持续检测打开；未指定过间隔的，换成新版本的默认值。旧版本留下的记录里没有这些选项，那时用这次的。
+func inheritWebOptions(opt webOptions, r webRun) webOptions {
 	if !opt.Fixed {
 		opt.Port = r.Port // 尽量沿用原来的端口，浏览器里记着的地址不用变；被占用了仍会往后找
 	}
-	if d, err := time.ParseDuration(r.Watch); err == nil && !watchSet {
-		opt.Interval = d
+	w := r.Watch
+	if w == "" && r.LegacyWatch != legacyDefaultWatch {
+		w = r.LegacyWatch
+	}
+	if d, err := time.ParseDuration(w); err == nil && !opt.WatchSet {
+		opt.Interval, opt.WatchSet = d, true
 	}
 	opt.NoUpdateCheck = opt.NoUpdateCheck || r.NoUpdateCheck
 	return opt
@@ -236,7 +247,10 @@ func (a *app) webServe(ctx context.Context, opt webOptions) error {
 	defer stop()
 
 	addr := ln.Addr().(*net.TCPAddr)
-	run := webRun{PID: os.Getpid(), Port: addr.Port, Token: token, Version: Version, Watch: max(opt.Interval, 0).String(), NoUpdateCheck: opt.NoUpdateCheck, Foreground: foreground}
+	run := webRun{PID: os.Getpid(), Port: addr.Port, Token: token, Version: Version, NoUpdateCheck: opt.NoUpdateCheck, Foreground: foreground}
+	if opt.WatchSet {
+		run.Watch = max(opt.Interval, 0).String()
+	}
 	if b, err := json.Marshal(run); err == nil {
 		if err := os.WriteFile(webRunPath(a.dataDir), b, 0o600); err == nil {
 			defer os.Remove(webRunPath(a.dataDir))
@@ -271,7 +285,10 @@ func (a *app) webSpawn(opt webOptions) (webRun, error) {
 		return none, err
 	}
 	defer logf.Close()
-	argv := []string{"--data-dir", dir, "web", "--foreground", "--watch", opt.Interval.String()}
+	argv := []string{"--data-dir", dir, "web", "--foreground"}
+	if opt.WatchSet {
+		argv = append(argv, "--watch", opt.Interval.String())
+	}
 	if opt.Fixed || opt.Port != DefaultWebPort {
 		argv = append(argv, "--port", strconv.Itoa(opt.Port))
 	}

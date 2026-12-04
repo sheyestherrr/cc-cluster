@@ -30,7 +30,7 @@ const (
 )
 
 // DefaultWatchInterval 是持续检测的默认间隔。
-const DefaultWatchInterval = 5 * time.Minute
+const DefaultWatchInterval = 2 * time.Minute
 
 // watchHoldPrefix 是持续检测自动断网时写下的原因的开头，用来与使用者手动断网区分。
 const watchHoldPrefix = "持续检测："

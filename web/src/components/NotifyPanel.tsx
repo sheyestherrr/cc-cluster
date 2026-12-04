@@ -239,7 +239,7 @@ export function NotifyPanel({ onChanged }: { onChanged: () => void }) {
             轮检测无法连接后通知
           </label>
           {roundsChanged && <Button type="submit" variant="outline" size="sm" disabled={!!busy}>保存</Button>}
-          <span className="text-muted">持续检测默认每 5 分钟一轮；通知送达后，恢复时再通知一次。</span>
+          <span className="text-muted">持续检测默认每 2 分钟一轮；通知送达后，恢复时再通知一次。</span>
         </form>
       )}
       {settings && <NotifierDialog settings={settings} editing={dialog.editing} open={dialog.open} onClose={() => setDialog({ ...dialog, open: false })} onSaved={(text) => (setDialog({ ...dialog, open: false }), toast(text), void load(), onChanged())} />}
