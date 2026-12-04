@@ -135,11 +135,11 @@ func defaultClusterName() string {
 	return model.DefaultClusterName + "-" + s
 }
 
-// defaultImages 返回 init 默认使用的两个镜像：发布版用与自己同版本的发布镜像，
+// defaultImages 返回 init 默认使用的两个镜像：发布版用它所对应镜像版本（imagesRelease）的发布镜像，
 // 从源码构建的用本机 make images 得到的那两个。
 func defaultImages() (gateway, worker string) {
 	if update.IsRelease(Version) {
-		return update.Images(Version)
+		return update.Images(imagesRelease)
 	}
 	return model.DefaultGatewayImage, model.DefaultWorkerImage
 }

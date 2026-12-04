@@ -299,8 +299,9 @@ export interface UpdateInfo {
   /** 在终端里更新的命令。 */
   command: string;
   releases_url: string;
-  /** 镜像的设置比这个版本旧时，是它们现在的版本，和更新到同版本的命令。 */
+  /** 镜像的设置比本程序使用的镜像版本旧时：它们现在的版本、本程序使用的镜像版本，和更新镜像设置的命令。 */
   images_from?: string;
+  images_to?: string;
   images_command?: string;
 }
 

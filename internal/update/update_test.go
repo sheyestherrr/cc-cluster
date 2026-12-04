@@ -386,6 +386,13 @@ func TestImageVersion(t *testing.T) {
 	}
 }
 
+// 镜像版本必须是正式版或预发布版的版本号：发布工作流按它拉取或构建镜像。
+func TestImagesReleaseIsARelease(t *testing.T) {
+	if err := ValidVersion(ImagesRelease); err != nil {
+		t.Fatalf("ImagesRelease = %q: %v", ImagesRelease, err)
+	}
+}
+
 func TestLocalNotes(t *testing.T) {
 	for _, c := range [][2]string{
 		{"中文\n- 一条\n\n---\n\nEnglish\n\n---\n\n镜像", "中文\n- 一条"},

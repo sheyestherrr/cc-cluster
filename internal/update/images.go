@@ -5,6 +5,12 @@ import "strings"
 // ImageRepo 是发布的镜像所在的仓库前缀，后面接 gateway 或 worker。
 const ImageRepo = "ghcr.io/" + Repo + "-"
 
+// ImagesRelease 是本程序使用的网关镜像与 worker 镜像的版本：最近一次修改 images/ 的发布版本。
+// 镜像只在 images/ 有改动的版本中重新构建；其余版本发布时，为这一版的镜像加上新版本的标签，内容相同。
+// 修改 images/ 时将它改为待发布的版本。scripts/ci/check-images-release.sh 按“const ImagesRelease = "…"”这一行
+// 读取并核对它，发布工作流据此决定是否构建镜像。
+const ImagesRelease = "v0.0.11"
+
 // Images 返回 v 这个版本发布的网关镜像与 worker 镜像。
 func Images(v string) (gateway, worker string) {
 	return ImageRepo + "gateway:" + v, ImageRepo + "worker:" + v

@@ -24,6 +24,9 @@ const (
 	updateTimeout = 20 * time.Second
 )
 
+// imagesRelease 是本程序使用的镜像版本（见 update.ImagesRelease）；测试时替换。
+var imagesRelease = update.ImagesRelease
+
 // updater 是版本检查在内存里的状态。结果不落盘：数据目录里不为它留任何文件，重启后重新查。
 type updater struct {
 	mu sync.Mutex
@@ -53,8 +56,10 @@ type updateView struct {
 	// Command 是在终端里更新的命令。网页只负责告诉使用者有新版本，更新在终端里做。
 	Command     string `json:"command"`
 	ReleasesURL string `json:"releases_url"`
-	// ImagesFrom 在镜像的设置比这个二进制旧时，是它们现在的版本；ImagesCommand 是更新到同版本的命令。
+	// ImagesFrom 在镜像的设置比本程序使用的镜像版本旧时，是它们现在的版本；ImagesTo 是本程序使用的镜像版本；
+	// ImagesCommand 是更新镜像设置的命令。
 	ImagesFrom    string `json:"images_from,omitempty"`
+	ImagesTo      string `json:"images_to,omitempty"`
 	ImagesCommand string `json:"images_command,omitempty"`
 }
 
@@ -203,8 +208,8 @@ func (s *Server) updateInfo(c *call) (any, error) {
 	}
 	if out.IsRelease {
 		cl := c.eng.Cluster()
-		if from, behind := update.ImagesBehind(cl.GatewayImage, cl.WorkerImage, s.opt.Version); behind {
-			out.ImagesFrom, out.ImagesCommand = from, SelfCommand(dataDir, "update --images")
+		if from, behind := update.ImagesBehind(cl.GatewayImage, cl.WorkerImage, imagesRelease); behind {
+			out.ImagesFrom, out.ImagesTo, out.ImagesCommand = from, imagesRelease, SelfCommand(dataDir, "update --images")
 		}
 	}
 	u.mu.Lock()

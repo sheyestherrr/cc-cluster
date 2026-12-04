@@ -121,7 +121,7 @@ export function UpdateDialog({ open, onClose, version, info, checking, error, on
         <section className="mt-4">
           <h4 className="update-heading">镜像</h4>
           <p className="field-hint mb-2 leading-5">
-            镜像设置仍为 <span className="mono">{info.images_from}</span>，可继续使用。更新至 <span className="mono">{info.current}</span> 后，运行中的槽位变为“配置待应用”，其持续检测暂停；重启网关并重建 worker 后生效（HOME 与身份保留）。
+            镜像设置仍为 <span className="mono">{info.images_from}</span>，可继续使用。更新至 <span className="mono">{info.images_to}</span> 后，运行中的槽位变为“配置待应用”，其持续检测暂停；重启网关并重建 worker 后生效（HOME 与身份保留）。
           </p>
           <Command text={info.images_command} />
         </section>

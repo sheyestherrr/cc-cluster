@@ -27,13 +27,15 @@ type updateEnv struct {
 	data   string
 }
 
-// newUpdateEnv 把本程序的版本设成 current，并准备好现场；测试结束时恢复。
+// newUpdateEnv 把本程序的版本设成 current（镜像版本也是 current），并准备好现场；测试结束时恢复。
 func newUpdateEnv(t *testing.T, current string) *updateEnv {
 	t.Helper()
 	e := &updateEnv{t: t, hub: updatetest.New(t, update.Repo), target: filepath.Join(t.TempDir(), "cc-cluster"), data: filepath.Join(t.TempDir(), "data")}
-	oldVersion, oldClient, oldTarget := Version, newUpdateClient, updateTarget
-	t.Cleanup(func() { Version, newUpdateClient, updateTarget = oldVersion, oldClient, oldTarget })
-	Version = current
+	oldVersion, oldClient, oldTarget, oldImages := Version, newUpdateClient, updateTarget, imagesRelease
+	t.Cleanup(func() {
+		Version, newUpdateClient, updateTarget, imagesRelease = oldVersion, oldClient, oldTarget, oldImages
+	})
+	Version, imagesRelease = current, current
 	newUpdateClient = func() *update.Client {
 		c := update.NewClient(Version)
 		c.API, c.Site = e.hub.URL, e.hub.URL
@@ -386,7 +388,7 @@ func TestUpdateImagesOnlyWhenAsked(t *testing.T) {
 	// 再来一次：已经是这个版本的，不拉取也不改。
 	*pulled = nil
 	before := e.snapshot()
-	Version = "v0.0.3"
+	Version, imagesRelease = "v0.0.3", "v0.0.3"
 	if out, code := e.run("update", "--images"); code != 0 || !strings.Contains(out, "无需更新") || len(*pulled) != 0 || e.snapshot() != before {
 		t.Fatalf("没有可换的时候不应有动作: %d %s %v", code, out, *pulled)
 	}
@@ -422,6 +424,50 @@ func TestUpdateImagesLeavesCustomImagesAndFailuresAlone(t *testing.T) {
 	}
 	if strings.Join(*pulled, " ") != wk {
 		t.Fatalf("只应拉取要换成的那个: %v", *pulled)
+	}
+}
+
+// 更新到 imagesStepSince 及之后的版本时，镜像由新的程序处理：只有它知道自己使用的镜像版本。
+func TestUpdateHandsImagesToNewBinary(t *testing.T) {
+	e := newUpdateEnv(t, "v0.0.11")
+	args := filepath.Join(t.TempDir(), "args")
+	e.hub.Add("v0.0.12", 28, "第十二版")
+	e.hub.Publish(t, "v0.0.12", runtime.GOOS, runtime.GOARCH, []byte("#!/bin/sh\n[ \"$1\" = version ] && { echo v0.0.12; exit 0; }\necho 新程序处理镜像\necho \"$@\" > '"+args+"'\nexit 3\n"))
+	before := e.cluster()
+
+	out, code := e.run("update", "--images")
+	if code != 3 || !strings.Contains(out, "已更新至 v0.0.12") || !strings.Contains(out, "新程序处理镜像") {
+		t.Fatalf("镜像应交给新的程序处理，并沿用它的退出码: %d %s", code, out)
+	}
+	b, err := os.ReadFile(args)
+	if want := "--data-dir " + e.data + " update --after-update --images\n"; err != nil || string(b) != want {
+		t.Fatalf("新的程序收到的参数不对: %q %v", b, err)
+	}
+	if c := e.cluster(); c.GatewayImage != before.GatewayImage || c.WorkerImage != before.WorkerImage {
+		t.Fatalf("本进程不应再改镜像设置: %+v", c)
+	}
+}
+
+// --after-update 只处理镜像，以本程序的镜像版本为准；不检查更新、不下载。
+func TestUpdateAfterUpdateUsesImagesRelease(t *testing.T) {
+	e := newUpdateEnv(t, "v0.0.10")
+	Version, imagesRelease = "v0.0.12", "v0.0.11"
+
+	out, code := e.run("update", "--after-update")
+	if code != 0 || !strings.Contains(out, "镜像设置仍为 v0.0.10") || !strings.Contains(out, "如需更新至 v0.0.11") || e.hub.APICalls.Load() != 0 {
+		t.Fatalf("镜像设置比镜像版本旧时应提示，且不访问发布页: %d %s（%d 次）", code, out, e.hub.APICalls.Load())
+	}
+	pulled := fakeDocker(t, "")
+	if out, code := e.run("update", "--after-update", "--images"); code != 0 {
+		t.Fatal(out)
+	}
+	gw, wk := update.Images("v0.0.11")
+	if c := e.cluster(); c.GatewayImage != gw || c.WorkerImage != wk || strings.Join(*pulled, " ") != gw+" "+wk {
+		t.Fatalf("应换成镜像版本的镜像，而不是程序版本的: %+v %v", c, *pulled)
+	}
+	// 镜像设置已是镜像版本：程序比它新也不提示。
+	if out, code := e.run("update", "--after-update"); code != 0 || strings.Contains(out, "镜像设置仍为") {
+		t.Fatalf("镜像没有改动的版本不应提示更新镜像: %d %s", code, out)
 	}
 }
 

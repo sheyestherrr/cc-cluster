@@ -24,6 +24,8 @@ import (
 var (
 	newUpdateClient = func() *update.Client { return update.NewClient(Version) }
 	updateTarget    = update.Target
+	// imagesRelease 是本程序使用的镜像版本（见 update.ImagesRelease）；测试时按需替换。
+	imagesRelease = update.ImagesRelease
 )
 
 // 查询最新版本、下载安装包、拉取镜像各自的时限。
@@ -32,6 +34,10 @@ const (
 	updateDownloadTimeout = 10 * time.Minute
 	updatePullTimeout     = time.Hour
 )
+
+// imagesStepSince 是第一个支持 update --after-update 的版本。更新到它或更新的版本后，镜像这一步交给新的程序执行：
+// 镜像版本只有新的程序知道。更早的版本中镜像与程序同版本，由本进程按目标版本处理。
+const imagesStepSince = "v0.0.12"
 
 // cmdUpdate 把 cc-cluster 自己换成发布的新版本。
 //
@@ -48,9 +54,15 @@ func (a *app) updateCmd() *cobra.Command {
 	})
 	check := cmd.Flags().Bool("check", false, "仅检查更新，不安装")
 	want := cmd.Flags().String("version", "", "安装指定版本（如 v0.0.3），默认为最新正式版")
-	images := cmd.Flags().Bool("images", false, "同时将镜像设置更新至该版本（需拉取镜像）；运行中的容器重建后生效")
+	images := cmd.Flags().Bool("images", false, "同时将镜像设置更新至该版本使用的镜像（需拉取镜像）；运行中的容器重建后生效")
+	// 由旧版本的程序在替换二进制后调用：只处理镜像（提示或按 --images 更新），不检查、不下载。
+	after := cmd.Flags().Bool("after-update", false, "替换二进制后只处理镜像（内部使用）")
+	_ = cmd.Flags().MarkHidden("after-update")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		ctx := cmd.Context()
+		if *after {
+			return a.updateImages(ctx, imagesRelease, *images)
+		}
 		if *want != "" {
 			if *check {
 				return errors.New("--check 与 --version 不能同时使用")
@@ -119,9 +131,35 @@ func (a *app) updateCmd() *cobra.Command {
 		if exeErr == nil {
 			a.restartWeb(ctx, exe, target)
 		}
-		return a.updateImages(ctx, target, *images)
+		switch {
+		case target == Version:
+			return a.updateImages(ctx, imagesRelease, *images)
+		case !update.Newer(imagesStepSince, target):
+			return a.updateImagesWith(ctx, exe, *images)
+		default:
+			// 退回到 imagesStepSince 之前的版本：那时镜像与程序同版本。
+			return a.updateImages(ctx, target, *images)
+		}
 	}
 	return cmd
+}
+
+// updateImagesWith 让刚换上的程序 exe 处理镜像（update --after-update），输出原样转给使用者。
+func (a *app) updateImagesWith(ctx context.Context, exe string, change bool) error {
+	if a.dataDir == "" {
+		return nil
+	}
+	dir, err := filepath.Abs(a.dataDir)
+	if err != nil {
+		return err
+	}
+	args := []string{"--data-dir", dir, "update", "--after-update"}
+	if change {
+		args = append(args, "--images")
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Stdout, cmd.Stderr = a.out, a.errw
+	return childExit(cmd.Run())
 }
 
 // printRelease 打印一个版本的更新说明（发布页上写的那一段的中文部分）。

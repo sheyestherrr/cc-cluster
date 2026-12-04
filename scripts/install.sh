@@ -94,10 +94,14 @@ if [ "${CC_CLUSTER_NO_INIT:-}" = 1 ]; then
 elif [ -e "$DATA" ]; then
 	# 升级：只更新二进制。修改镜像设置会使运行中的槽位变为“配置待应用”，交给使用者决定何时进行。
 	say "数据目录 $DATA 已存在，未作改动；镜像设置保持不变。"
-	if [ "$DATA" = "$HOME/.cc-cluster" ]; then
-		say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：cc-cluster update --images"
-	else
-		say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：cc-cluster --data-dir $DATA update --images"
+	# 镜像只在有改动的版本中更新：由新安装的程序对照它使用的镜像，镜像设置较旧时给出提示（v0.0.12 起）。
+	# 更早的版本不支持 --after-update，给出通用的提示。
+	if ! "$BIN_DIR/cc-cluster" --data-dir "$DATA" update --after-update 2>/dev/null; then
+		if [ "$DATA" = "$HOME/.cc-cluster" ]; then
+			say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：cc-cluster update --images"
+		else
+			say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：cc-cluster --data-dir $DATA update --images"
+		fi
 	fi
 else
 	pull_images

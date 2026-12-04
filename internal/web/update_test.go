@@ -20,8 +20,12 @@ import (
 )
 
 // newUpdateServer 起一个版本是 current 的网页服务，查版本时访问的是假的发布页。
+// 数据目录的镜像设置与镜像版本都是 v0.0.2；测试可在之后另设 imagesRelease。
 func newUpdateServer(t *testing.T, current string, opt Options) (*Server, http.Handler, *updatetest.Hub, string) {
 	t.Helper()
+	old := imagesRelease
+	t.Cleanup(func() { imagesRelease = old })
+	imagesRelease = "v0.0.2"
 	hub := updatetest.New(t, update.Repo)
 	dir := t.TempDir()
 	gw, wk := update.Images("v0.0.2")
@@ -87,9 +91,9 @@ func TestUpdateInfo(t *testing.T) {
 	if got.Command != "cc-cluster --data-dir "+dir+" update" || got.ReleasesURL != update.ReleasesURL {
 		t.Fatalf("更新命令不对: %q", got.Command)
 	}
-	// 镜像的设置已经落后于这个二进制时才提；这里两者是同一个版本。
+	// 镜像的设置比本程序使用的镜像版本旧时才提；这里两者相同。
 	if got.ImagesFrom != "" || got.ImagesCommand != "" {
-		t.Fatalf("镜像与二进制同版本时不应提醒: %+v", got)
+		t.Fatalf("镜像设置与镜像版本相同时不应提醒: %+v", got)
 	}
 
 	// 结果记在内存里：发布页上再有新版本，不到时候不会再去查，除非使用者要求。
@@ -221,22 +225,31 @@ func TestUpdateInfoForSourceBuildAndStaleImages(t *testing.T) {
 		t.Fatalf("源码构建: %+v", got)
 	}
 
-	// 二进制已经是 v0.0.3，镜像的设置还是 v0.0.2 的：给出换镜像的命令。
-	srv, h, hub, dir := newUpdateServer(t, "v0.0.3", Options{})
-	hub.Add("v0.0.3", 27, "第三版")
+	// 程序是 v0.0.4，镜像版本是 v0.0.3，镜像的设置还是 v0.0.2 的：给出换镜像的命令，换成镜像版本的。
+	srv, h, hub, dir := newUpdateServer(t, "v0.0.4", Options{})
+	imagesRelease = "v0.0.3"
+	hub.Add("v0.0.4", 27, "第四版")
 	got := getUpdate(t, srv, h, "")
-	if got.Newer || got.ImagesFrom != "v0.0.2" || got.ImagesCommand != "cc-cluster --data-dir "+dir+" update --images" {
+	if got.Newer || got.ImagesFrom != "v0.0.2" || got.ImagesTo != "v0.0.3" || got.ImagesCommand != "cc-cluster --data-dir "+dir+" update --images" {
 		t.Fatalf("镜像落后时应提醒: %+v", got)
 	}
-	if len(got.Releases) != 1 || got.Releases[0].Notes != "第三版" {
+	if len(got.Releases) != 1 || got.Releases[0].Notes != "第四版" {
 		t.Fatalf("已是最新时给现在这个版本的说明: %+v", got.Releases)
 	}
 
-	// 二进制退回了 v0.0.1，镜像的设置是更新的 v0.0.2：不提示“更新镜像”。
+	// 镜像版本就是镜像的设置（之后的版本没有改动镜像）：程序再新也不提示。
+	srv, h, hub, _ = newUpdateServer(t, "v0.0.4", Options{})
+	hub.Add("v0.0.4", 27, "第四版")
+	if got := getUpdate(t, srv, h, ""); got.ImagesFrom != "" || got.ImagesTo != "" || got.ImagesCommand != "" {
+		t.Fatalf("镜像没有改动时不应提醒: %+v", got)
+	}
+
+	// 程序退回了 v0.0.1，镜像的设置是更新的 v0.0.2：不提示“更新镜像”。
 	srv, h, hub, _ = newUpdateServer(t, "v0.0.1", Options{})
+	imagesRelease = "v0.0.1"
 	hub.Add("v0.0.1", 24, "第一版")
 	if got := getUpdate(t, srv, h, ""); got.ImagesFrom != "" || got.ImagesCommand != "" {
-		t.Fatalf("镜像比二进制新时不应提醒: %+v", got)
+		t.Fatalf("镜像比程序使用的新时不应提醒: %+v", got)
 	}
 }
 
