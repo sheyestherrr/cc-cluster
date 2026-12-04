@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -168,6 +170,100 @@ func TestExecCollectsOutputAndExitCode(t *testing.T) {
 	}
 	if gotCreate["User"] != "0" || gotCreate["AttachStdout"] != true {
 		t.Fatalf("exec 创建请求不对: %v", gotCreate)
+	}
+}
+
+func TestExecTTYUpgradesAndEchoes(t *testing.T) {
+	var gotCreate, gotStart map[string]any
+	var resized string
+	c := fakeDaemon(t, "1.44", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/w1/exec"):
+			_ = json.NewDecoder(r.Body).Decode(&gotCreate)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"t1"}`))
+		case strings.HasSuffix(r.URL.Path, "/exec/t1/start"):
+			_ = json.NewDecoder(r.Body).Decode(&gotStart)
+			if r.Header.Get("Upgrade") != "tcp" {
+				http.Error(w, "需要升级", http.StatusBadRequest)
+				return
+			}
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_, _ = buf.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+			_ = buf.Flush()
+			// 回显输入，读到 "exit" 时结束。
+			line := make([]byte, 64)
+			for {
+				n, err := buf.Read(line)
+				if err != nil {
+					return
+				}
+				_, _ = conn.Write([]byte("echo:" + string(line[:n])))
+				if strings.Contains(string(line[:n]), "exit") {
+					return
+				}
+			}
+		case strings.HasSuffix(r.URL.Path, "/exec/t1/resize"):
+			resized = r.URL.Query().Get("h") + "x" + r.URL.Query().Get("w")
+		case strings.HasSuffix(r.URL.Path, "/exec/t1/json"):
+			_, _ = w.Write([]byte(`{"ExitCode":0,"Running":false}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	tty, err := c.ExecTTY(ctx, "w1", []string{"bash", "-l"}, TTYOptions{Dir: "/work", Env: []string{"TERM=xterm-256color"}, Rows: 40, Cols: 120})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 连接建立后取消 ctx 不影响这条连接。
+	cancel()
+	if gotCreate["Tty"] != true || gotCreate["AttachStdin"] != true || gotCreate["WorkingDir"] != "/work" {
+		t.Fatalf("exec 创建请求不对: %v", gotCreate)
+	}
+	if fmt.Sprint(gotStart["ConsoleSize"]) != "[40 120]" || gotStart["Tty"] != true {
+		t.Fatalf("exec 启动请求不对: %v", gotStart)
+	}
+	if _, err := tty.Conn.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 64)
+	n, err := tty.Conn.Read(got)
+	if err != nil || string(got[:n]) != "echo:hi" {
+		t.Fatalf("回显不对: %q %v", got[:n], err)
+	}
+	if err := c.ExecResize(context.Background(), "t1", 50, 160); err != nil || resized != "50x160" {
+		t.Fatalf("调整尺寸: %q %v", resized, err)
+	}
+	_, _ = tty.Conn.Write([]byte("exit"))
+	rest, _ := io.ReadAll(tty.Conn)
+	if string(rest) != "echo:exit" {
+		t.Fatalf("结束前的输出不对: %q", rest)
+	}
+	_ = tty.Conn.Close()
+	if running, code, err := c.ExecState(context.Background(), "t1"); err != nil || running || code != 0 {
+		t.Fatalf("exec 状态: %v %d %v", running, code, err)
+	}
+}
+
+func TestExecTTYWithoutUpgradeFails(t *testing.T) {
+	c := fakeDaemon(t, "1.44", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/exec") {
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"t2"}`))
+			return
+		}
+		http.Error(w, "container is not running", http.StatusConflict)
+	}))
+	_, err := c.ExecTTY(context.Background(), "w1", []string{"sh"}, TTYOptions{})
+	var de *Error
+	if !errors.As(err, &de) || de.Status != http.StatusConflict || !strings.Contains(de.Message, "not running") {
+		t.Fatalf("应报出守护进程的错误: %v", err)
 	}
 }
 

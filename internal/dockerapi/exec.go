@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -80,6 +83,102 @@ func (c *Client) Exec(ctx context.Context, container string, cmd []string, opt E
 		return RunResult{}, fmt.Errorf("docker: exec 的输出流已结束但进程仍在运行")
 	}
 	return RunResult{ExitCode: st.ExitCode, Stdout: o.String(), Stderr: e.String()}, nil
+}
+
+// TTYOptions 是带终端的 exec 的设置。
+type TTYOptions struct {
+	Dir  string   // 工作目录（容器内的路径）
+	Env  []string // 追加的环境变量
+	Rows int      // 终端的初始行数；为 0 时由守护进程决定
+	Cols int
+}
+
+// TTY 是一个带终端的 exec：Conn 是与容器内终端之间的原始字节流，读到的是终端的输出，写入的是键盘输入。
+type TTY struct {
+	ID   string
+	Conn io.ReadWriteCloser
+}
+
+// ExecTTY 在运行中的容器里以终端方式启动命令，不等它结束。ctx 只用于建立连接；
+// 之后连接一直可用，直到命令结束（读到 EOF）或调用方关闭 Conn。
+func (c *Client) ExecTTY(ctx context.Context, container string, cmd []string, opt TTYOptions) (*TTY, error) {
+	var created struct {
+		ID string `json:"Id"`
+	}
+	body := map[string]any{"AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Tty": true, "Cmd": cmd}
+	if opt.Dir != "" {
+		body["WorkingDir"] = opt.Dir
+	}
+	if len(opt.Env) > 0 {
+		body["Env"] = opt.Env
+	}
+	start := map[string]any{"Detach": false, "Tty": true}
+	if opt.Rows > 0 && opt.Cols > 0 {
+		// 创建时就给出尺寸，程序第一次读取终端尺寸时即为正确的值（API 1.42 起支持；更早的版本忽略此字段）。
+		body["ConsoleSize"] = []int{opt.Rows, opt.Cols}
+		start["ConsoleSize"] = []int{opt.Rows, opt.Cols}
+	}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+container+"/exec", nil, body, &created); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(start)
+	if err != nil {
+		return nil, err
+	}
+	// 请求连接升级：守护进程应答 101 后，这条连接改为双向的原始字节流（终端方式下不分 stdout 与 stderr）。
+	resp, err := c.upgrade(ctx, "/exec/"+created.ID+"/start", b)
+	if err != nil {
+		return nil, err
+	}
+	return &TTY{ID: created.ID, Conn: resp}, nil
+}
+
+// upgrade 发出请求连接升级的 POST，返回升级后的连接。守护进程没有升级时报错。
+func (c *Client) upgrade(ctx context.Context, path string, body []byte) (io.ReadWriteCloser, error) {
+	u := "http://docker"
+	if c.version != "" {
+		u += "/v" + c.version
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "tcp")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		defer resp.Body.Close()
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return nil, &Error{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+	}
+	rw, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		resp.Body.Close()
+		return nil, fmt.Errorf("docker: 升级后的连接不可写")
+	}
+	return rw, nil
+}
+
+// ExecResize 调整带终端的 exec 的尺寸，容器内的程序随即收到 SIGWINCH（尺寸未变时不会收到）。
+func (c *Client) ExecResize(ctx context.Context, id string, rows, cols int) error {
+	q := url.Values{"h": {strconv.Itoa(rows)}, "w": {strconv.Itoa(cols)}}
+	return c.do(ctx, http.MethodPost, "/exec/"+id+"/resize", q, nil, nil)
+}
+
+// ExecState 读取 exec 的状态：是否仍在运行，结束时的退出码。
+func (c *Client) ExecState(ctx context.Context, id string) (running bool, code int, err error) {
+	var st struct {
+		ExitCode int  `json:"ExitCode"`
+		Running  bool `json:"Running"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/exec/"+id+"/json", nil, nil, &st); err != nil {
+		return false, 0, err
+	}
+	return st.Running, st.ExitCode, nil
 }
 
 // File 是要放进容器的一个文件。
