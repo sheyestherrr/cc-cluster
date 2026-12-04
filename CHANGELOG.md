@@ -4,6 +4,30 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.11
+
+网页界面新增终端：在已就绪的槽位中运行 Claude Code 或 shell，关闭页面或网络中断后其中的程序继续运行，重新打开后接续显示。
+
+- **网页终端**：在槽位卡片的菜单、槽位详情中选择“打开终端”，或在侧栏的“终端”页中打开：选择目录（挂载的项目或 HOME 之内）与程序（Claude Code 或 shell）。可同时打开多个终端（至多 16 个），以页签切换。该目录有 Claude Code 的后台会话时，可选择附加到其中一个；槽位详情“运维”页签的会话列表中也可选择“在网页中附加”。槽内尚未安装 Claude Code 时，选择安装方式（npm 或官方安装脚本）后先在终端中安装。开启宿主桥接的槽位，与 `cc-cluster claude` 相同可使用桥接。
+- **断线与重新打开**：终端由网页界面持有。关闭页面、页面隐藏或网络中断时，其中的程序继续运行；重新打开或恢复连接后显示这期间的输出，较多时显示最近的 512 KB 并重绘画面。同一个终端可在多个页面中同时查看。
+- **结束**：在网页中关闭终端，或网页界面停止、更新后重启时，其中的程序随之结束，与关闭本机终端相同。要保留 Claude Code 的会话，先在其中按 `←` 或输入 `/bg` 转入后台。
+- **连接**：终端经 WebSocket 连接，连接前以访问令牌换取 30 秒内有效的一次性票据，并核对来源页面；网页界面仍只监听本机地址。
+- 槽位菜单与详情中的“进入命令”（显示在本机终端中执行的命令）改为“打开终端”。
+
+升级：执行 `cc-cluster update`。本版本没有修改镜像，不需要执行 `update --images`，已有槽位无需重建 worker。
+
+---
+
+The web UI gains terminals: run Claude Code or a shell in a ready slot; the programs keep running after the page closes or the network drops, and the output continues when you reopen it.
+
+- **Web terminal**: choose 打开终端 (open terminal) in a slot card's menu or the slot details, or open one on the 终端 (terminal) page in the sidebar, then pick a directory (within a mounted project or HOME) and a program (Claude Code or a shell). Several terminals (up to 16) can be open at once, switched with tabs. If the directory has Claude Code background sessions, you can attach to one of them; the session list on the 运维 (operations) tab of the slot details also offers 在网页中附加 (attach in the web UI). If Claude Code is not yet installed in the slot, choose an install method (npm or the official install script) and it is installed in the terminal first. In slots with the host tmux bridge enabled, the bridge is available as with `cc-cluster claude`.
+- **Disconnecting and reopening**: terminals are held by the web UI. When the page closes, is hidden, or the network drops, the programs keep running; on reopening or reconnecting, the output produced in the meantime is shown, or the latest 512 KB followed by a redraw if there is more. The same terminal can be viewed in several pages at once.
+- **Ending**: closing a terminal in the web UI, or stopping the web UI or its restart after an update, ends its programs, as closing a local terminal does. To keep a Claude Code session, first move it to the background with `←` or `/bg`.
+- **Connection**: terminals connect over WebSocket with a one-time ticket, valid for 30 seconds, obtained with the access token, and the requesting page's origin is checked; the web UI still listens only on the local address.
+- 进入命令 (enter command) in the slot menu and details, which showed the command to run in a local terminal, is replaced by 打开终端 (open terminal).
+
+To upgrade: run `cc-cluster update`. This release does not change the images, so `update --images` is not needed and existing slots need no recreation.
+
 ## v0.0.10
 
 Claude Code 的会话可在关闭终端后继续运行并再次附加，新增槽内自检，宿主桥接分为三种权限并写下桥接记录，宿主重启后恢复时核对出口，持续检测的默认间隔改为 2 分钟。
