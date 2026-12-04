@@ -362,13 +362,44 @@ type Slot struct {
 	// TmuxShell 是宿主 pane 里的 shell 类型（bash、zsh 或 fish），tmux-mcp 靠它跟踪命令的结束与退出码。
 	// 开启桥接时按当时的 SHELL 记下；为空按 bash。
 	TmuxShell string `json:"tmux_shell,omitempty"`
+	// TmuxMode 是桥接的权限：TmuxRead、TmuxConfirm 或 TmuxOpen。为空表示 TmuxOpen：
+	// 这一项出现之前开启的桥接都是完全开放的，保持不变；新开启时默认 TmuxConfirm。
+	TmuxMode string `json:"tmux_mode,omitempty"`
+}
+
+// 宿主桥接的权限。由 worker 中的 tmux-mcp 工具范围与 Claude Code 的托管设置实现，
+// 约束的是槽内的 Claude Code，防止误操作，不是安全边界：socket 挂在槽内，槽内的程序可以直接连接它。
+const (
+	// TmuxRead 只开放查看类工具（列出、读取 pane 内容与缓冲区），并禁止 Claude 用 Bash 调用 tmux。
+	TmuxRead = "read"
+	// TmuxConfirm 开放工具范围内的全部工具，查看类以外的每次调用前在 Claude Code 中询问，并禁止 Claude 用 Bash 调用 tmux。
+	TmuxConfirm = "confirm"
+	// TmuxOpen 开放工具范围内的全部工具，调用前不额外询问。
+	TmuxOpen = "open"
+)
+
+// TmuxModeNames 是各权限在界面与命令行输出中的名称。
+var TmuxModeNames = map[string]string{TmuxRead: "只读", TmuxConfirm: "执行前确认", TmuxOpen: "完全开放"}
+
+// TmuxReadTools 是只读权限的工具范围：tmux-mcp 的查看类工具组。
+const TmuxReadTools = "allow:@read"
+
+// EffectiveTmuxMode 返回该槽实际使用的桥接权限。
+func (s Slot) EffectiveTmuxMode() string {
+	if s.TmuxMode == "" {
+		return TmuxOpen
+	}
+	return s.TmuxMode
 }
 
 // DefaultTmuxTools 是桥接默认的工具范围：除了结束 session / window / pane 和踢掉客户端以外的全部。
 const DefaultTmuxTools = "deny:@kill"
 
-// EffectiveTmuxTools 返回该槽实际使用的工具范围。
+// EffectiveTmuxTools 返回该槽实际使用的工具范围；只读权限下固定为 TmuxReadTools。
 func (s Slot) EffectiveTmuxTools() string {
+	if s.TmuxMode == TmuxRead {
+		return TmuxReadTools
+	}
 	if s.TmuxTools == "" {
 		return DefaultTmuxTools
 	}
@@ -469,6 +500,18 @@ func (c SlotCheck) Count(status string) int {
 		}
 	}
 	return n
+}
+
+// BridgeCall 是桥接记录的一条：槽内的 Claude Code 经宿主桥接调用了一次查看类以外的工具。
+// 由槽内 Claude Code 的托管钩子写下，槽内可以修改，只作记录。
+type BridgeCall struct {
+	At      time.Time `json:"at"`
+	Tool    string    `json:"tool"`            // tmux-mcp 的工具名，如 execute-command
+	Input   string    `json:"input,omitempty"` // 命令、按键或文字；其他工具为参数，过长时截断
+	Pane    string    `json:"pane,omitempty"`
+	Failed  bool      `json:"failed,omitempty"`
+	Error   string    `json:"error,omitempty"` // 失败的原因，只取第一行
+	Session string    `json:"session,omitempty"`
 }
 
 // Op 是操作记录的一行，不含密钥。

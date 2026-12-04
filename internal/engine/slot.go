@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"net/url"
@@ -448,6 +449,9 @@ func (e *Engine) AddSlot(ctx context.Context, sl model.Slot, opt SlotOptions) (o
 		if sl.TmuxShell == "" {
 			sl.TmuxShell = HostShellType()
 		}
+		if sl.TmuxMode == "" {
+			sl.TmuxMode = model.TmuxConfirm
+		}
 		if len(e.TmuxSocket(sl.ID)) > maxSocketPath {
 			_, err := e.prepareTmuxDir(sl.ID) // 只为取得同一句说明
 			return sl, nil, err
@@ -877,6 +881,22 @@ func legacyWorkerDigest(p workerParams, ident model.Identity, extra map[string][
 	return workerDigest(spec, ident, extra)
 }
 
+// oldWorkerDigests 是同一配置按旧的规格算出的摘要，这样创建的容器不算不一致，使用者要求重建时才重建：
+//   - v0.0.9 之前：/tmp、/var/tmp 为 tmpfs（legacyWorkerDigest）。
+//   - 桥接有权限设置之前开启、之后没有改过权限的槽位：那时的容器里没有桥接的托管设置，只是没有桥接记录。
+//
+// 须在 spec.Labels 写入摘要之前调用（见 legacyWorkerDigest）。
+func oldWorkerDigests(slot model.Slot, p workerParams, ident model.Identity, extra map[string][]byte) []string {
+	out := []string{legacyWorkerDigest(p, ident, extra)}
+	if slot.TmuxBridge && slot.TmuxMode == "" {
+		pre := maps.Clone(extra)
+		delete(pre, strings.TrimPrefix(bridgeManaged, "/"))
+		_, d := workerSpecDigest(p, ident, pre)
+		out = append(out, legacyWorkerDigest(p, ident, pre), d)
+	}
+	return out
+}
+
 // ensureWorker 确保 worker 容器存在并在运行。容器以 --network none 启动，此时没有网络。
 func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.Identity, landing model.Node, opt UpOptions) (dockerapi.Container, error) {
 	recreate := opt.Recreate
@@ -930,7 +950,7 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 		p.Labels[labelGitReadOnly] = "1"
 		p.GitDirs = gitDirs(slot.Mounts)
 	}
-	legacy := legacyWorkerDigest(p, ident, extra)
+	legacy := oldWorkerDigests(slot, p, ident, extra)
 	spec, digest := workerSpecDigest(p, ident, extra)
 	spec.Labels[labelSpec] = digest
 	if len(p.GitDirs) > 0 {
@@ -941,8 +961,8 @@ func (e *Engine) ensureWorker(ctx context.Context, slot model.Slot, ident model.
 	if err != nil {
 		return none, err
 	}
-	// 按 v0.0.9 之前的规格创建的容器（/tmp 为 tmpfs）：不算不一致，使用者要求重建时才重建。
-	legacyOnly := ok && c.Config.Labels[labelSpec] == legacy
+	// 按旧的规格创建的容器（v0.0.9 之前 /tmp 为 tmpfs；没有桥接的托管设置）：不算不一致，使用者要求重建时才重建。
+	legacyOnly := ok && slices.Contains(legacy, c.Config.Labels[labelSpec])
 	stale := ok && c.Config.Labels[labelSpec] != digest && !legacyOnly
 	// 只读挂载的 .git 与现在的不同（挂载的目录中新建或删除了仓库）：不计入摘要、不要求重建，使用者要求重建时才重建。
 	gitChanged := ok && recreate && c.Config.Labels[labelGitDirs] != spec.Labels[labelGitDirs]

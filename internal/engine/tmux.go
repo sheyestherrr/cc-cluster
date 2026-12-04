@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -33,6 +35,13 @@ const (
 	TmuxMCPConfig = "/etc/tmux-mcp/mcp.json"
 	// tmuxPolicy 是写进 worker 的 tmux-mcp 配置（工具范围与允许的 socket）。
 	tmuxPolicy = "/etc/tmux-mcp/config.toml"
+	// bridgeManaged 是写进 worker 的 Claude Code 托管设置：按桥接的权限询问或禁止，并写下桥接记录。
+	// 与“.git 只读”的托管设置在同一目录，Claude Code 按文件名的顺序合并其中的全部文件。
+	bridgeManaged = "/etc/claude-code/managed-settings.d/tmux-bridge.json"
+	// bridgeCallsName 是桥接记录在 socket 目录中的文件名；bridgeCallsOld 是超过 bridgeCallsMax 后换下的上一份。
+	bridgeCallsName = "calls.jsonl"
+	bridgeCallsOld  = "calls.1.jsonl"
+	bridgeCallsMax  = 1 << 20
 	// TmuxSession 是管理器启动 server 时建的第一个 session。
 	TmuxSession = "main"
 	// Unix socket 的路径放在 sockaddr_un.sun_path 里，Linux 上连同结尾的 0 最多 108 字节。
@@ -225,6 +234,7 @@ func (e *Engine) TmuxAttach(id string) (bin string, argv, env []string, err erro
 // TmuxSettings 是桥接在槽位上的设置。
 type TmuxSettings struct {
 	On    bool
+	Mode  string // 为空表示不改；新开启且没有设置过时为 model.TmuxConfirm
 	Tools string // 为空表示不改
 	Shell string // 为空表示不改；首次开启且没有设置过时取 HostShellType()
 }
@@ -236,14 +246,29 @@ func (e *Engine) SetTmuxBridge(id string, set TmuxSettings) (out model.Slot, err
 		return out, err
 	}
 	defer unlock()
-	defer func() { e.record("slot.tmux", id, err, fmt.Sprintf("on=%v", set.On)) }()
+	defer func() {
+		detail := fmt.Sprintf("on=%v", set.On)
+		if err == nil && out.TmuxBridge {
+			detail += " mode=" + out.EffectiveTmuxMode()
+		}
+		e.record("slot.tmux", id, err, detail)
+	}()
 
 	sl, err := e.st.Slot(id)
 	if err != nil {
 		return out, err
 	}
+	if set.On && !sl.TmuxBridge && sl.TmuxMode == "" && set.Mode == "" {
+		set.Mode = model.TmuxConfirm // 这一项出现之前开启的桥接保持完全开放，新开启的默认执行前确认
+	}
 	sl.TmuxBridge = set.On
+	if set.Mode != "" {
+		sl.TmuxMode = set.Mode
+	}
 	if set.Tools != "" {
+		if sl.TmuxMode == model.TmuxRead {
+			return out, fmt.Errorf("只读权限的工具范围固定为 %s，不能另行指定", model.TmuxReadTools)
+		}
 		sl.TmuxTools = set.Tools
 	}
 	if set.Shell != "" {
@@ -273,8 +298,9 @@ func HostShellType() string {
 	return "bash"
 }
 
-// bridgeFiles 是开启桥接时写进 worker 文件层的两个配置文件（路径相对容器根）。
-// 它们属于容器内的 root，槽内的用户改不了。sock 是 tmux socket 的路径（宿主与 worker 里相同）。
+// bridgeFiles 是开启桥接时写进 worker 文件层的配置文件（路径相对容器根）：tmux-mcp 的配置、
+// MCP 服务器的定义和 Claude Code 的托管设置。它们属于容器内的 root，槽内的用户改不了。
+// sock 是 tmux socket 的路径（宿主与 worker 里相同）。
 func bridgeFiles(sl model.Slot, sock string) (map[string][]byte, error) {
 	if !sl.TmuxBridge {
 		return nil, nil
@@ -318,10 +344,65 @@ items = [%s]
 	if err != nil {
 		return nil, err
 	}
+	managed, err := bridgeManagedSettings(sl.EffectiveTmuxMode(), filepath.Join(filepath.Dir(sock), bridgeCallsName))
+	if err != nil {
+		return nil, err
+	}
 	return map[string][]byte{
 		strings.TrimPrefix(tmuxPolicy, "/"):    []byte(policy),
 		strings.TrimPrefix(TmuxMCPConfig, "/"): append(mcp, '\n'),
+		strings.TrimPrefix(bridgeManaged, "/"): managed,
 	}, nil
+}
+
+// bridgeActTools 是 tmux-mcp 中查看类以外的工具（执行命令、输入按键与文字、新建与结束、写缓冲区、调整布局），
+// 写成 Claude Code 权限规则中的工具名通配。查看类是 @read 组：socket-for-path、list-*、find-*、get-*、
+// capture-pane、show-buffer、search-buffer、subsearch-buffer。tmux-mcp 增加工具时要核对这张表（e2e 会检查）。
+var bridgeActTools = []string{
+	"execute-command", "send-*", "paste-*",
+	"create-*", "split-*", "kill-*", "detach-*",
+	"save-buffer", "load-buffer", "delete-buffer", "append-buffer", "rename-*", "set-*",
+	"move-*", "select-*", "resize-*", "zoom-*", "join-*", "break-*", "swap-*",
+}
+
+// bridgeMCPPrefix 是 Claude Code 中名为 tmux 的 MCP 服务器的工具名前缀。
+const bridgeMCPPrefix = "mcp__tmux__"
+
+// bridgeManagedSettings 是写进 worker 的 Claude Code 托管设置。托管设置的优先级最高，
+// 槽内的使用者与项目的设置都覆盖不了；其中的询问规则在跳过权限的模式下仍然询问，也不能选择“总是允许”。
+//   - 只读与执行前确认：禁止 Claude 用 Bash 调用 tmux（否则可以绕开 tmux-mcp 直接操作宿主的 tmux）；
+//     执行前确认另外对查看类以外的每次调用询问。只读权限下 tmux-mcp 本身只提供查看类工具。
+//   - 三种权限都在查看类以外的工具调用之后（成功或失败）把钩子收到的内容追加到 calls，作为桥接记录。
+func bridgeManagedSettings(mode, calls string) ([]byte, error) {
+	acts := make([]string, len(bridgeActTools))
+	alts := make([]string, len(bridgeActTools))
+	for i, t := range bridgeActTools {
+		acts[i] = bridgeMCPPrefix + t
+		alts[i] = regexp.QuoteMeta(strings.TrimSuffix(t, "*"))
+		if strings.HasSuffix(t, "*") {
+			alts[i] += ".*"
+		}
+	}
+	// 钩子的输入是一个 JSON 对象，外面再包一层，加上时间。写不进去也不影响这次调用。
+	record := fmt.Sprintf(`{ printf '{"t":"%%s","call":' "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)"; cat; printf '}\n'; } >> %s 2>/dev/null || true`, shellQuote(calls))
+	hook := []map[string]any{{
+		"matcher": "^" + regexp.QuoteMeta(bridgeMCPPrefix) + "(" + strings.Join(alts, "|") + ")$",
+		"hooks":   []map[string]any{{"type": "command", "command": record, "timeout": 10}},
+	}}
+	settings := map[string]any{
+		"hooks": map[string]any{"PostToolUse": hook, "PostToolUseFailure": hook},
+	}
+	switch mode {
+	case model.TmuxRead:
+		settings["permissions"] = map[string]any{"deny": []string{"Bash(tmux)", "Bash(tmux *)"}}
+	case model.TmuxConfirm:
+		settings["permissions"] = map[string]any{"ask": acts, "deny": []string{"Bash(tmux)", "Bash(tmux *)"}}
+	}
+	b, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
 }
 
 func orUnknown(s string) string {
@@ -368,6 +449,98 @@ func (e *Engine) bridgeUp(ctx context.Context, sl model.Slot, worker string) boo
 		e.logf("宿主 tmux 桥接不可用：槽内无法连接宿主的 tmux（%s）。宿主为 %s，worker 镜像中为 %s%s", truncate(out, 200), orUnknown(host), client, hint)
 		return false
 	}
-	e.logf("宿主 tmux 桥接已连接：槽内经其执行的命令使用宿主的权限与网络，不受该槽位的网络限制")
+	e.logf("宿主 tmux 桥接已连接（权限：%s）：槽内经其执行的命令使用宿主的权限与网络，不受该槽位的网络限制", model.TmuxModeNames[sl.EffectiveTmuxMode()])
 	return true
+}
+
+// TmuxCalls 返回槽位最近的 n 条桥接记录（n ≤ 0 时全部），按时间先后排列。
+// 记录由槽内 Claude Code 的托管钩子写在 socket 目录中，槽内可以修改，只作记录；无法解析的部分跳过。
+func (e *Engine) TmuxCalls(id string, n int) ([]model.BridgeCall, error) {
+	if _, err := e.st.Slot(id); err != nil {
+		return nil, err
+	}
+	dir := e.st.TmuxDir(id)
+	rotateBridgeCalls(dir)
+	var data []byte
+	for _, name := range []string{bridgeCallsOld, bridgeCallsName} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		data = append(data, b...)
+	}
+	calls := parseBridgeCalls(data)
+	if n > 0 && len(calls) > n {
+		calls = calls[len(calls)-n:]
+	}
+	return calls, nil
+}
+
+// rotateBridgeCalls 在桥接记录超过 bridgeCallsMax 时把它换成上一份，最多保留两份。
+// 钩子每次追加时按文件名重新打开，换下之后写进新的文件。
+func rotateBridgeCalls(dir string) {
+	cur := filepath.Join(dir, bridgeCallsName)
+	if fi, err := os.Stat(cur); err == nil && fi.Size() > bridgeCallsMax {
+		_ = os.Rename(cur, filepath.Join(dir, bridgeCallsOld))
+	}
+}
+
+// parseBridgeCalls 解析钩子写下的记录：每条是 {"t":时间,"call":钩子的输入}。
+// 钩子的输入可能跨行，所以按 JSON 值而不是按行读；遇到损坏的部分，从下一条记录的开头继续。
+func parseBridgeCalls(data []byte) []model.BridgeCall {
+	var out []model.BridgeCall
+	start := []byte(`{"t":"`)
+	for i := bytes.Index(data, start); i >= 0; {
+		var raw struct {
+			T    time.Time `json:"t"`
+			Call struct {
+				Event   string         `json:"hook_event_name"`
+				Session string         `json:"session_id"`
+				Tool    string         `json:"tool_name"`
+				Input   map[string]any `json:"tool_input"`
+				Error   string         `json:"error"`
+			} `json:"call"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(data[i:]))
+		next := i + 1
+		if err := dec.Decode(&raw); err == nil {
+			next = i + int(dec.InputOffset())
+			if tool, ok := strings.CutPrefix(raw.Call.Tool, bridgeMCPPrefix); ok {
+				c := model.BridgeCall{At: raw.T, Tool: tool, Session: raw.Call.Session}
+				c.Input, c.Pane = bridgeCallInput(raw.Call.Input)
+				if raw.Call.Event == "PostToolUseFailure" {
+					c.Failed = true
+					c.Error = truncate(strings.TrimSpace(strings.SplitN(strings.TrimSpace(raw.Call.Error), "\n", 2)[0]), 200)
+				}
+				out = append(out, c)
+			}
+		}
+		j := bytes.Index(data[next:], start)
+		if j < 0 {
+			break
+		}
+		i = next + j
+	}
+	return out
+}
+
+// bridgeCallInput 从工具的参数中取出要显示的内容：命令、按键或文字；其他工具取除 pane 以外的全部参数。
+func bridgeCallInput(in map[string]any) (text, pane string) {
+	pane, _ = in["paneId"].(string)
+	for _, k := range []string{"command", "keys", "text", "hex"} {
+		if s, ok := in[k].(string); ok {
+			return truncate(s, 300), pane
+		}
+	}
+	rest := map[string]any{}
+	for k, v := range in {
+		if k != "paneId" {
+			rest[k] = v
+		}
+	}
+	if len(rest) == 0 {
+		return "", pane
+	}
+	b, _ := json.Marshal(rest)
+	return truncate(string(b), 300), pane
 }

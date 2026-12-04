@@ -1,8 +1,8 @@
 // 端到端测试用的最小 MCP 客户端：在 worker 里启动 tmux-mcp-rs，经标准输入输出做一轮固定的调用，
 // 把结果作为一行 JSON 打印出来。调用的内容是写死的（列出、查看、执行 hostname），不经过任何模型。
-// 用法：node mcpclient.js <socket> <paneId>
+// 用法：node mcpclient.js <socket> <paneId> [list]；带 list 时只列出工具。
 const { spawn } = require('child_process');
-const [sock, pane] = process.argv.slice(2);
+const [sock, pane, only] = process.argv.slice(2);
 
 const p = spawn('tmux-mcp-rs', ['--socket', sock, '--config', '/etc/tmux-mcp/config.toml'], { stdio: ['pipe', 'pipe', 'ignore'] });
 let buf = '';
@@ -42,6 +42,11 @@ async function tool(name, args) {
   p.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   const out = {};
   out.tools = (await call('tools/list', {})).result.tools.map((t) => t.name);
+  if (only === 'list') {
+    console.log(JSON.stringify(out));
+    p.kill();
+    process.exit(0);
+  }
   out.sessions = await tool('list-sessions', {});
   out.otherSocket = await tool('list-sessions', { socket: '/tmp/not-allowed.sock' });
   out.exec = await tool('execute-command', { paneId: pane, command: 'hostname' });

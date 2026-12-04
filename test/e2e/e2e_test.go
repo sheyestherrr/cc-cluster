@@ -19,8 +19,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1859,6 +1861,35 @@ func TestEndToEnd(t *testing.T) {
 		if !got.OtherSocket.IsError {
 			t.Errorf("不在允许范围内的 socket 应被拒绝：%+v", got.OtherSocket)
 		}
+
+		// 新开启的桥接默认执行前确认：托管设置属于容器内的 root；槽内实际提供的工具中，
+		// 查看类以外的都要被询问规则覆盖（tmux-mcp 增加了工具而询问规则没有跟上时，这里会发现）。
+		managedPath := "/etc/claude-code/managed-settings.d/tmux-bridge.json"
+		e.expect("托管设置的属主与权限", `^root 644$`, e.exec(worker, "stat", "-c", "%U %a", managedPath))
+		e.expect("槽内不能改写托管设置", `denied`, e.exec(worker, "/bin/sh", "-c", "echo x >> "+managedPath+" 2>&1 || echo denied"))
+		managed := e.bridgeManaged(worker, managedPath)
+		readTool := regexp.MustCompile(`^(socket-for-path|list-.*|find-.*|get-.*|capture-pane|show-buffer|search-buffer|subsearch-buffer)$`)
+		for _, tool := range got.Tools {
+			asked := slices.ContainsFunc(managed.Permissions.Ask, func(rule string) bool {
+				ok, _ := path.Match(rule, "mcp__tmux__"+tool)
+				return ok
+			})
+			if asked == readTool.MatchString(tool) {
+				t.Errorf("工具 %s：查看类不应询问，其余的应询问（询问=%v）", tool, asked)
+			}
+		}
+		if !slices.Contains(managed.Permissions.Deny, "Bash(tmux *)") {
+			t.Errorf("执行前确认应禁止 Claude 用 Bash 调用 tmux：%+v", managed.Permissions)
+		}
+		// 记录钩子以槽内的用户执行，写进挂载的 socket 目录，宿主读得到。
+		hook := managed.Hooks["PostToolUse"][0].Hooks[0].Command
+		sample := `{"session_id":"e2e","hook_event_name":"PostToolUse","tool_name":"mcp__tmux__execute-command","tool_input":{"paneId":"` + pane + `","command":"hostname"}}`
+		e.exec(worker, "/bin/sh", "-c", `printf '%s' "$1" | /bin/sh -c "$2"`, "_", sample, hook)
+		calls, err := e.eng.TmuxCalls("t", 0)
+		must(t, err)
+		if len(calls) != 1 || calls[0].Tool != "execute-command" || calls[0].Input != "hostname" || calls[0].Pane != pane {
+			t.Errorf("桥接记录应有钩子写下的一条：%+v", calls)
+		}
 		// 命令的结束与退出码能取回来：tmux-mcp 让宿主的 pane 用同一个 socket 路径回报命令结束，
 		// 槽内外路径不同时这一步会失败（pane 里出现 error connecting）。
 		if got.Exec.IsError || got.Result.IsError ||
@@ -1870,6 +1901,29 @@ func TestEndToEnd(t *testing.T) {
 		if got.Screen.IsError || !strings.Contains(got.Screen.Text, hostName) ||
 			strings.Contains(got.Screen.Text, "error connecting") || hostName == e.exec(worker, "hostname") {
 			t.Errorf("hostname 应在宿主上执行（宿主是 %q），pane 里是：%s", hostName, truncateForLog(got.Screen.Text))
+		}
+
+		// 改为只读并重建 worker：tmux-mcp 只提供查看类工具，托管设置只禁止、不询问。
+		_, err = e.eng.SetTmuxBridge("t", engine.TmuxSettings{On: true, Mode: model.TmuxRead})
+		must(t, err)
+		_, err = e.eng.SlotUp(e.ctx, "t", engine.UpOptions{Recreate: true})
+		must(t, err)
+		raw = e.exec(worker, "node", filepath.Join(proj, "mcpclient.js"), sock, pane, "list")
+		var listed struct {
+			Fatal string   `json:"fatal"`
+			Tools []string `json:"tools"`
+		}
+		if err := json.Unmarshal([]byte(raw), &listed); err != nil || listed.Fatal != "" || len(listed.Tools) == 0 {
+			t.Fatalf("MCP 客户端没有列出工具：%v %s", err, truncateForLog(raw))
+		}
+		for _, tool := range listed.Tools {
+			if !readTool.MatchString(tool) {
+				t.Errorf("只读权限下不应提供 %s", tool)
+			}
+		}
+		managed = e.bridgeManaged(worker, managedPath)
+		if len(managed.Permissions.Ask) != 0 || !slices.Contains(managed.Permissions.Deny, "Bash(tmux *)") {
+			t.Errorf("只读权限的托管设置不对：%+v", managed.Permissions)
 		}
 
 		// 宿主的 server 重建后，worker 不用重建就能看到新的 socket。
@@ -1979,4 +2033,27 @@ func TestEndToEnd(t *testing.T) {
 			}
 		}
 	})
+}
+
+// bridgeManaged 读出 worker 中宿主桥接的托管设置。
+type bridgeManagedSettings struct {
+	Permissions struct {
+		Ask  []string `json:"ask"`
+		Deny []string `json:"deny"`
+	} `json:"permissions"`
+	Hooks map[string][]struct {
+		Hooks []struct {
+			Command string `json:"command"`
+		} `json:"hooks"`
+	} `json:"hooks"`
+}
+
+func (e *env) bridgeManaged(worker, path string) bridgeManagedSettings {
+	e.t.Helper()
+	var m bridgeManagedSettings
+	raw := e.exec(worker, "cat", path)
+	if err := json.Unmarshal([]byte(raw), &m); err != nil || len(m.Hooks["PostToolUse"]) == 0 || len(m.Hooks["PostToolUse"][0].Hooks) == 0 {
+		e.t.Fatalf("桥接的托管设置不对：%v %s", err, truncateForLog(raw))
+	}
+	return m
 }

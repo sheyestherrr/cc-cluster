@@ -515,6 +515,11 @@ func (s Slot) Validate() error {
 	default:
 		return fmt.Errorf("槽位 %s 的 tmux shell 类型 %q 不受支持，可选 bash、zsh、fish", s.ID, s.TmuxShell)
 	}
+	switch s.TmuxMode {
+	case "", TmuxRead, TmuxConfirm, TmuxOpen:
+	default:
+		return fmt.Errorf("槽位 %s 的宿主桥接权限 %q 不受支持，可选 read（只读）、confirm（执行前确认）、open（完全开放）", s.ID, s.TmuxMode)
+	}
 	return nil
 }
 

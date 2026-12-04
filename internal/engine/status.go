@@ -97,6 +97,7 @@ func (e *Engine) readSlotStatus(ctx context.Context, sl model.Slot) (SlotStatus,
 	}
 	if sl.TmuxBridge {
 		s.TmuxAlive = e.TmuxAlive(ctx, sl.ID)
+		rotateBridgeCalls(e.st.TmuxDir(sl.ID)) // 桥接记录不读也不会无限增长
 	}
 	if w, ok, _ := e.st.Watch(sl.ID); ok {
 		s.Watch = &w
