@@ -3,7 +3,8 @@
 #
 # 三个任务权限分开：
 #   build   只有读权限：跑检查、装前端依赖并构建（这一步会执行第三方包的代码），产出发布包。
-#   image   只多一个推镜像的权限：构建网关镜像和 worker 镜像并推到 GHCR。
+#   image   只多一个推镜像的权限：镜像版本（internal/update/images.go 的 ImagesRelease）等于本次的版本时，
+#           构建网关镜像和 worker 镜像并推到 GHCR；否则不重新构建，为镜像版本的镜像加上本次的标签（内容相同）。
 #   publish 只多一个写 Release 的权限：不检出代码、不执行仓库里的任何东西，只上传 build 的产物。
 #
 # 其余约定同 ci.yml：Action 按提交哈希固定，标签名等外部输入经环境变量传入并先校验。
@@ -33,10 +34,14 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       image_tags: ${{ steps.meta.outputs.image_tags }}
+      images: ${{ steps.images.outputs.images }}
+      build_images: ${{ steps.images.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # 核对镜像版本时要用到之前的版本标签
+          fetch-depth: 0
       - name: 确定版本
         id: meta
         run: |
@@ -54,6 +59,13 @@ jobs:
             echo "prerelease=${prerelease}"
             echo "image_tags=${image_tags}"
           } >> "${GITHUB_OUTPUT}"
+      - name: 核对镜像版本
+        id: images
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          out=$(sh scripts/ci/check-images-release.sh "${VERSION}")
+          printf '%s\n' "${out}" | tee -a "${GITHUB_OUTPUT}"
       - name: 提取该版本的更新记录
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -115,13 +127,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        # 只有重新构建时需要（在模拟器中构建 arm64 的一份）
+        if: needs.build.outputs.build_images == 'true'
         with:
           platforms: arm64
-      - name: 构建并推送到 GHCR（amd64 与 arm64）
+      - name: 推送到 GHCR：镜像有改动时构建（amd64 与 arm64），否则为镜像版本的镜像加标签
         env:
           GHCR_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
           IMAGE_TAGS: ${{ needs.build.outputs.image_tags }}
+          IMAGES: ${{ needs.build.outputs.images }}
+          BUILD_IMAGES: ${{ needs.build.outputs.build_images }}
           NAME: ${{ matrix.name }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cc-cluster-${NAME}"
@@ -132,14 +148,21 @@ jobs:
           for t in "${names[@]}"; do
             tags+=(--tag "${image}:${t}")
           done
-          docker buildx build \
-            --platform linux/amd64,linux/arm64 \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            --label "org.opencontainers.image.version=${VERSION}" \
-            "${tags[@]}" \
-            --push \
-            "images/${NAME}"
+          if [ "${BUILD_IMAGES}" = true ]; then
+            docker buildx build \
+              --platform linux/amd64,linux/arm64 \
+              --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+              --label "org.opencontainers.image.version=${VERSION}" \
+              "${tags[@]}" \
+              --push \
+              "images/${NAME}"
+          else
+            # images/ 自镜像版本起没有改动：不重新构建，本次的标签指向镜像版本的镜像，内容与摘要不变。
+            # v0.0.11 及更早的程序执行 update --images 时按程序的版本拉取镜像，需要这些标签。
+            docker buildx imagetools create "${tags[@]}" "${image}:${IMAGES}"
+            docker buildx imagetools inspect "${image}:${VERSION}"
+          fi
 
   publish:
     name: 发布 Release
@@ -161,6 +184,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
+          IMAGES: ${{ needs.build.outputs.images }}
           PRERELEASE: ${{ needs.build.outputs.prerelease }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/cc-cluster-gateway"
@@ -171,9 +195,13 @@ jobs:
             echo
             echo "---"
             echo
-            echo "网关镜像 / Gateway image：\`${image}:${VERSION}\`"
+            if [ "${IMAGES}" != "${VERSION}" ]; then
+              echo "本版本未修改镜像，使用 ${IMAGES} 的镜像。 / This release does not change the images and uses those of ${IMAGES}."
+              echo
+            fi
+            echo "网关镜像 / Gateway image：\`${image}:${IMAGES}\`"
             echo
-            echo "worker 镜像 / Worker image：\`${worker}:${VERSION}\`"
+            echo "worker 镜像 / Worker image：\`${worker}:${IMAGES}\`"
             echo
             echo "下载后可用 \`sha256sum --check SHA256SUMS\` 校验。 / Verify downloads with \`sha256sum --check SHA256SUMS\`."
           } > "${notes}"

@@ -83,8 +83,10 @@ web-test:
 	$(PNPM) --dir web test
 
 # 敏感信息检查：不应提交的路径，以及订阅地址、带密码的代理地址等内容。HISTORY=1 时同时检查全部历史提交。
+# 另核对镜像版本：images/ 有改动时须将其改为待发布的版本。
 repo-check:
 	sh scripts/ci/check-repo.sh $(if $(HISTORY),--history)
+	sh scripts/ci/check-images-release.sh >/dev/null
 
 images: image-gateway image-worker
 
