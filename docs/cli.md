@@ -367,3 +367,47 @@ cc-cluster node note kr-home-lg 韩国家宽 LG 备用                       # �
 ```
 
 备注最长 64 个字符，显示在各 `list`、`status` 和网页界面中，仅用于展示：可随时修改，不影响运行中的槽位。`sub`、`gateway`、`slot` 的用法相同。
+
+## 在脚本与 agent 中使用
+
+命令行可由脚本或运行在宿主上的 agent 调用。`cc-cluster` 只在宿主上运行：槽内没有这个命令，也无法访问 Docker，槽内的 Claude Code 不能管理槽位。
+
+### 运行方式
+
+- **数据目录**：用 `--data-dir` 或环境变量 `CC_CLUSTER_DATA` 指定，未指定时为 `~/.cc-cluster`。
+- **非交互**：标准输入与标准输出不都是终端时，命令不询问。
+  - 需要确认的操作不执行并报错，说明需要加的参数：`tmux <槽位> --kill` 与 `images prune` 需加 `--yes`；`enter`、`claude` 的目录不在挂载范围内时，加 `--yes` 挂载该目录并重建 worker，或用 `--mount` 指定挂载的目录。
+  - `completion install` 不带 `--yes` 时只列出要写入的内容，不修改启动文件。
+  - `slot stop`、`slot up --recreate` 不列出将中断的 Claude Code 会话，直接执行。
+  - 不带参数的 `cc-cluster` 输出帮助，退出码为 2；`panel` 报错退出。
+  - `claude` 在槽内尚未安装 Claude Code 时报错，不安装。
+- **输出**：结果写到标准输出，提醒与进度写到标准错误，出错时标准错误中为“错误：…”。输出供人阅读：表格以空格对齐，列宽随内容变化，文字可能随版本调整；目前没有 JSON 等机器可读的格式。
+- **退出码**：0 为成功，1 为出错，2 为用法错误。`slot exec` 以及带命令或参数的 `enter`、`claude` 的退出码即槽内命令的退出码；`slot check` 有未通过的项时为 1。
+- **时限**：一般命令以 10 分钟为限；`enter`、`claude`、`slot exec` 不设时限；`watch`、`forward`、`web --foreground` 持续运行，收到 SIGINT 或 SIGTERM 时结束。
+- **并发**：修改配置或容器的命令经数据目录中的锁依次执行，后发起的等待前一个结束。
+- **凭据**：节点的密码、订阅地址、通知渠道的地址与密钥从文件读取（`--password-file`、`--url-file`、`--secret-file`），不要写在命令行参数中。
+
+### 在槽内执行命令
+
+```sh
+cc-cluster slot exec work -- git status                          # 槽位须已就绪；命令结束后一并输出
+cc-cluster enter work /data/projects/shop -- make test          # 槽位未就绪时先启动；输出随命令进行
+cc-cluster claude work /data/projects/shop -- -p "总结最近的改动"   # 以非交互方式运行 Claude Code
+```
+
+`slot exec` 不传入标准输入；`enter` 与 `claude` 传入标准输入，可经管道提供输入。`enter` 与 `claude` 在槽位已手动断网时报错，不解除断网。
+
+### 命令的影响
+
+| 影响 | 命令 |
+| --- | --- |
+| 只读 | `status`、`version`、`doctor`、`slot list`、`node list`、`gateway list`、`sub list`、`notify list`、`sub nodes`、`slot mounts`、`slot sessions`、`traffic`、`render`（默认隐藏凭据）、`service status`、`tmux <槽位> --log`、`tmux <槽位> --socket`、`completion bash\|zsh\|fish`；不带参数的 `exit-report`、`images`、`sub auto-test`、`notify rounds` |
+| 访问外部地址，不改变槽位 | `slot check`（经出口探测，结果写入数据目录）、`sub test`、`sub report`、`node test`、`node report`、`notify test`（发送测试消息）、`update --check`；`sub add`、`sub set`、`sub refresh` 下载远程订阅 |
+| 只修改配置，执行 `slot up` 等之后生效 | `init`、各对象的 `add` 与 `note`、`sub enable\|disable`、`node resolve`、`slot set`（更换出口或网关除外）、`slot mount\|unmount`、`tmux <槽位> --on\|--off`；带参数的 `exit-report`、`images`、`sub auto-test`、`notify rounds` |
+| 启动或接线 | `slot up`、`up`、`gateway up`、`slot release`（只解除手动断网的标记），以及槽位未就绪时的 `enter`、`claude` |
+| 使槽位断网或中断槽内的程序 | `slot stop`、`slot hold`、`slot up --recreate`、`slot rm`、`slot set`（更换出口或网关时立即撤线）、`node set`（落地的连接改变时，使用它的槽位先撤线；中转的连接改变时，网关重新应用配置）、`sub set`、`sub refresh`（取自订阅且正在使用的节点，连接改变时与 `node set` 相同）、`gateway down --force`、`gateway set-transit\|unset-transit`（网关运行时立即生效）、`watch`（发现出口变更时断网并保持，含 `--once`）、带 `--yes` 挂载目录的 `enter`、`claude`（重建 worker） |
+| 删除数据 | `slot rm --purge`（HOME 与身份，不可恢复）、`node rm`、`sub rm`、`gateway rm`、`notify rm`、`images prune`；节点、网关仍被使用时拒绝删除 |
+| 输出凭据 | `sub show`（订阅地址或内容，含令牌或节点密码）、`render --show-secrets`、`export`（导出文件含节点与订阅的凭据，带 `--with-home` 时含登录状态） |
+| 修改宿主或在宿主上执行 | `update`（替换二进制文件，重启后台的网页界面与服务）、`service install\|uninstall`、`completion install --yes`（修改 shell 的启动文件）、`web`、`web stop`、`forward`（监听宿主 `127.0.0.1` 上的端口）、`tmux <槽位> --kill`（结束宿主 tmux 中的程序）、`import`（写入新的数据目录）；开启[宿主 tmux 桥接](tmux-bridge.md)后，槽内的 Claude Code 可在宿主上执行命令 |
+
+操作记录（网页界面的“系统”页）记下各修改操作的时间、对象与结果，不含凭据。
