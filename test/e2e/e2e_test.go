@@ -28,12 +28,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/sheyestherrr/cc-cluster/internal/cli"
 	"github.com/sheyestherrr/cc-cluster/internal/dockerapi"
 	"github.com/sheyestherrr/cc-cluster/internal/engine"
 	"github.com/sheyestherrr/cc-cluster/internal/forward"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
+	"github.com/sheyestherrr/cc-cluster/internal/web"
 )
 
 const (
@@ -1310,6 +1313,91 @@ func TestEndToEnd(t *testing.T) {
 		}
 		if e.state("b") != engine.StateReady {
 			t.Fatalf("进入之后槽位应是 ready: %s", e.state("b"))
+		}
+	})
+
+	t.Run("网页终端", func(t *testing.T) {
+		e.t = t
+		srv, err := web.New(web.Options{DataDir: e.st.Dir(), Version: "e2e", NoWatch: true, NoSample: true, NoUpdateCheck: true})
+		must(t, err)
+		hs := httptest.NewUnstartedServer(nil)
+		port := hs.Listener.Addr().(*net.TCPAddr).Port
+		hs.Config.Handler = srv.Handler(port)
+		hs.Start()
+		defer hs.Close()
+		call := func(method, path, body string) (int, string) {
+			req, _ := http.NewRequestWithContext(e.ctx, method, hs.URL+path, strings.NewReader(body))
+			req.Header.Set(web.TokenHeader, srv.Token())
+			resp, err := http.DefaultClient.Do(req)
+			must(t, err)
+			defer resp.Body.Close()
+			b, _ := io.ReadAll(resp.Body)
+			return resp.StatusCode, string(b)
+		}
+		var opened struct {
+			Data struct{ ID, Dir string } `json:"data"`
+		}
+		code, body := call("POST", "/api/slots/b/terminals", `{"kind":"shell","rows":30,"cols":100}`)
+		if code != 200 || json.Unmarshal([]byte(body), &opened) != nil || opened.Data.ID == "" {
+			t.Fatalf("打开终端: %d %s", code, body)
+		}
+		// 没有安装 Claude Code、也没有选安装方式时，说明须选择安装方式，不打开终端。
+		if code, body := call("POST", "/api/slots/b/terminals", `{"kind":"claude"}`); code == 200 || !strings.Contains(body, "尚未安装 Claude Code") {
+			t.Fatalf("未安装 Claude Code 时应报错: %d %s", code, body)
+		}
+		var tk struct {
+			Data struct{ Ticket string } `json:"data"`
+		}
+		_, body = call("POST", "/api/terminals/"+opened.Data.ID+"/ticket", "")
+		must(t, json.Unmarshal([]byte(body), &tk))
+		ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
+		defer cancel()
+		ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws://127.0.0.1:%d/api/terminals/%s/ws?ticket=%s&from=-1", port, opened.Data.ID, tk.Data.Ticket),
+			&websocket.DialOptions{HTTPHeader: http.Header{"Origin": {fmt.Sprintf("http://127.0.0.1:%d", port)}}})
+		must(t, err)
+		defer ws.CloseNow()
+		var out strings.Builder
+		readUntil := func(what, pattern string) {
+			t.Helper()
+			re := regexp.MustCompile(pattern)
+			for !re.MatchString(out.String()) {
+				typ, p, err := ws.Read(ctx)
+				if err != nil {
+					t.Fatalf("%s：读取终端输出失败（%v），已收到 %q", what, err, truncateForLog(out.String()))
+				}
+				if typ == websocket.MessageBinary {
+					out.Write(p)
+				} else if strings.Contains(string(p), `"exit"`) {
+					out.WriteString("<exit>")
+				}
+			}
+		}
+		input := func(s string) { must(t, ws.Write(ctx, websocket.MessageBinary, []byte(s))) }
+
+		// 登录 shell 在槽位的目录中运行，带终端，TERM 为 xterm-256color，尺寸为打开时给出的值。
+		input("echo T1-$((6*7)) $TERM $COLORTERM; tty; stty size; pwd; echo $$ >/tmp/e2e-term-shell; sleep 1234 & echo $! >/tmp/e2e-term-sleep\r")
+		readUntil("运行命令", `T1-42 xterm-256color truecolor\r\n/dev/pts/\d+\r\n30 100\r\n`+regexp.QuoteMeta(opened.Data.Dir))
+		// 调整尺寸后程序读到新的尺寸。
+		must(t, ws.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","rows":40,"cols":120}`)))
+		time.Sleep(300 * time.Millisecond)
+		input("stty size\r")
+		readUntil("调整尺寸", `40 120\r\n`)
+		shellPID := strings.TrimSpace(e.wsh("b", "cat /tmp/e2e-term-shell"))
+		sleepPID := strings.TrimSpace(e.wsh("b", "cat /tmp/e2e-term-sleep"))
+		alive := func() string {
+			return e.wsh("b", "for p in "+shellPID+" "+sleepPID+"; do kill -0 $p 2>/dev/null && echo alive || echo gone; done | tr '\\n' ' '")
+		}
+		e.expect("终端中的进程在运行", `^alive alive\s*$`, alive())
+
+		// 在网页中关闭：查看端收到结束的消息，shell 与它启动的后台进程都结束（与关闭普通终端相同）。
+		if code, body := call("DELETE", "/api/terminals/"+opened.Data.ID, ""); code != 200 {
+			t.Fatalf("关闭终端: %d %s", code, body)
+		}
+		readUntil("关闭后", `<exit>`)
+		time.Sleep(time.Second)
+		e.expect("关闭后终端中的进程都已结束", `^gone gone\s*$`, alive())
+		if _, body := call("GET", "/api/terminals", ""); strings.Contains(body, opened.Data.ID) {
+			t.Fatalf("关闭后不应在列表中: %s", body)
 		}
 	})
 

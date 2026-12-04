@@ -86,7 +86,9 @@ type Server struct {
 	upd updater
 	// fwd 是进行中的端口转发；ctx 是服务运行期间有效的 context，转发随它结束。
 	fwd forwards
-	ctx atomic.Pointer[context.Context]
+	// terms 是网页进程持有的终端，见 terminal.go。
+	terms *terminals
+	ctx   atomic.Pointer[context.Context]
 }
 
 // New 创建网页服务。没有给访问令牌时生成一个。
@@ -98,7 +100,7 @@ func New(opt Options) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{opt: opt, token: token, assets: opt.Assets, traffic: engine.NewTraffic()}
+	s := &Server{opt: opt, token: token, assets: opt.Assets, traffic: engine.NewTraffic(), terms: newTerminals()}
 	s.fwd.all = map[forwardKey]*forward.Forward{}
 	if s.assets == nil {
 		sub, err := fs.Sub(distFS, "dist")
@@ -130,6 +132,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	s.ctx.Store(&ctx)
 	defer s.fwd.stopAll()
+	// 退出时像关闭普通终端一样结束网页终端中的程序。
+	defer s.terms.closeAll()
 	srv := &http.Server{Handler: s.Handler(addr.Port), ReadHeaderTimeout: 10 * time.Second}
 	open := func(ctx context.Context) (*engine.Engine, error) {
 		st, err := store.Open(s.opt.DataDir)
@@ -422,13 +426,19 @@ func (s *Server) Handler(port int) http.Handler {
 	api("GET /api/slots/{id}/sessions", true, s.slotSessions)
 	api("GET /api/slots/{id}/bridge-calls", false, func(c *call) (any, error) { return c.eng.TmuxCalls(c.id, 100) })
 	api("POST /api/slots/{id}/check", true, func(c *call) (any, error) { return c.eng.SlotCheck(c.ctx, c.id) })
+	api("GET /api/terminals", false, s.termList)
+	api("POST /api/slots/{id}/terminals", true, s.termOpen)
+	api("DELETE /api/terminals/{id}", false, s.termClose)
+	api("POST /api/terminals/{id}/ticket", false, s.termTicket)
+	mux.HandleFunc("GET /api/terminals/{id}/ws", s.termSocket)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 	})
 
 	files := http.FileServerFS(s.assets)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+		// 网页终端的 WebSocket 只连本机的这个地址（Host 已核对）。
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://"+r.Host+"; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		files.ServeHTTP(w, r)
 	})
@@ -635,8 +645,10 @@ type slotView struct {
 	Watch *model.Watch `json:"watch,omitempty"`
 	// Check 是最近一次槽内自检的结果。
 	Check *model.SlotCheck `json:"check,omitempty"`
-	// EnterCommand 是在终端里进入这个槽位的命令；网页不提供终端。
+	// EnterCommand 是在本机终端里进入这个槽位的命令。
 	EnterCommand string `json:"enter_command"`
+	// ClaudeInstalled 表示槽位的 HOME 中已安装 Claude Code。
+	ClaudeInstalled bool `json:"claude_installed,omitempty"`
 }
 
 type stateView struct {
@@ -733,8 +745,8 @@ func (s *Server) state(c *call) (any, error) {
 			User: st.Identity.UserName(), Home: st.Identity.Home(), TZ: tz,
 			Mounts: sl.Mounts, Memory: sl.MemoryBytes, CPUs: sl.CPUs, FakeDMI: sl.FakeDMI, FakeProc: sl.FakeProc, GitReadOnly: sl.GitReadOnly,
 			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch, Check: st.Check,
-			EnterCommand: enterCommand(dataDir, sl.ID),
-			Restorable:   st.Restorable(),
+			EnterCommand: enterCommand(dataDir, sl.ID), ClaudeInstalled: c.eng.ClaudeInstalled(sl.ID),
+			Restorable: st.Restorable(),
 		}
 		if sl.TmuxBridge {
 			v.TmuxMode = sl.EffectiveTmuxMode()
