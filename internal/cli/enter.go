@@ -246,7 +246,7 @@ func (a *app) enter(ctx context.Context, req enterRequest) error {
 			fmt.Fprintf(a.errw, "宿主 tmux 桥接不可用：%v\n", err)
 		} else {
 			bridged = true
-			fmt.Fprintf(a.errw, "宿主 tmux 桥接已开启：槽内经其执行的命令使用宿主的权限与网络（可执行 cc-cluster tmux %s 接入查看）\n", req.Slot)
+			fmt.Fprintf(a.errw, "宿主 tmux 桥接已开启（权限：%s）：槽内经其执行的命令使用宿主的权限与网络（可执行 cc-cluster tmux %s 接入查看）\n", model.TmuxModeNames[sl.EffectiveTmuxMode()], req.Slot)
 		}
 	}
 

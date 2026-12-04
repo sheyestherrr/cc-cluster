@@ -51,6 +51,8 @@ func TestCompletionCandidates(t *testing.T) {
 		{[]string{"node", "add", "x", "--sub", ""}, []string{"air"}, ":4"},
 		{[]string{"node", "add", "x", "--role", ""}, []string{"transit\t中转", "landing\t落地"}, ":4"},
 		{[]string{"tmux", "a", "--shell", ""}, []string{"bash", "zsh", "fish"}, ":4"},
+		{[]string{"tmux", "a", "--mode", ""}, []string{"read\t只读", "confirm\t执行前确认", "open\t完全开放"}, ":4"},
+		{[]string{"slot", "add", "x", "--tmux-mode", ""}, []string{"read\t只读", "confirm\t执行前确认", "open\t完全开放"}, ":4"},
 		{[]string{"slot", "add", "x", "--memory", ""}, nil, ":4"},
 		{[]string{"export", ""}, nil, ":0"},
 		{[]string{"enter", "./"}, nil, ":16"},

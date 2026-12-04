@@ -244,6 +244,8 @@ func (a *app) flagValues(f *pflag.Flag) cobra.CompletionFunc {
 			items = append(items, cobra.CompletionWithDesc(k.ID, k.Label))
 		}
 		return fixed(items...)
+	case "tmux-mode":
+		return fixed(model.TmuxRead+"\t只读", model.TmuxConfirm+"\t执行前确认", model.TmuxOpen+"\t完全开放")
 	case "shell-type":
 		return fixed("bash", "zsh", "fish")
 	case "log-level":

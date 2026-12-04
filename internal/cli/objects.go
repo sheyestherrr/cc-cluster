@@ -1106,6 +1106,8 @@ func (a *app) slotAddCmd() *cobra.Command {
 	fs.BoolVar(&s.GitReadOnly, "git-readonly", false, "将挂载的目录本身及其下一级目录中的 .git 以只读方式挂载，防止槽内改写 Git 钩子与配置后在宿主上执行代码；槽内无法提交")
 	fs.BoolVar(&s.TmuxBridge, "tmux-bridge", false, "开启宿主 tmux 桥接：槽内的 Claude 可经 tmux-mcp 操作宿主上该槽位专用的 tmux（宿主上的命令不受该槽位的网络限制）")
 	fs.StringVar(&s.TmuxTools, "tmux-tools", "", "桥接开放的工具范围，格式为 deny:项,项 或 allow:项,项；默认为 "+model.DefaultTmuxTools)
+	fs.StringVar(&s.TmuxMode, "tmux-mode", "", tmuxModeHelp)
+	valueKind(fs, "tmux-mode", "tmux-mode")
 	fs.StringVar(&s.Note, "note", "", noteHelp)
 	valueKind(fs, "sub", "subref")
 	_ = fs.MarkHidden("direct") // 旧写法仍可使用，帮助与补全中不再列出
@@ -1129,6 +1131,12 @@ func (a *app) slotAddCmd() *cobra.Command {
 		}
 		if s.MemoryBytes, err = model.ParseBytes(*memory); err != nil {
 			return err
+		}
+		if (s.TmuxMode != "" || s.TmuxTools != "") && !s.TmuxBridge {
+			return usageErrorf(cmd, "--tmux-mode 与 --tmux-tools 须与 --tmux-bridge 同时使用")
+		}
+		if s.TmuxMode == model.TmuxRead && s.TmuxTools != "" {
+			return fmt.Errorf("只读权限的工具范围固定为 %s，不能另行指定 --tmux-tools", model.TmuxReadTools)
 		}
 		for _, m := range mounts {
 			parts := strings.Split(m, ":")
@@ -1183,7 +1191,7 @@ func (a *app) slotAddCmd() *cobra.Command {
 		}
 		fmt.Fprintf(a.out, "已创建槽位 %s（网关 %s，落地 %s，网段 %s）；请执行 slot up %s 启动\n", out.ID, out.Gateway, out.Landing, out.Subnet, out.ID)
 		if out.TmuxBridge {
-			fmt.Fprintln(a.errw, bridgeNotice)
+			fmt.Fprintf(a.errw, "%s桥接的权限为“%s”。\n", bridgeNotice, model.TmuxModeNames[out.EffectiveTmuxMode()])
 		}
 		return nil
 	}
@@ -1192,6 +1200,9 @@ func (a *app) slotAddCmd() *cobra.Command {
 
 // bridgeNotice 在开启桥接时给出：这是一条信任边界，要让用户每次都看到。
 const bridgeNotice = "提醒：已开启宿主 tmux 桥接。槽内经其执行的命令在宿主上运行，使用当前用户的权限与宿主网络，不受该槽位的网络限制，手动断网（hold）对其无效。"
+
+// tmuxModeHelp 是桥接权限参数的说明。
+const tmuxModeHelp = "宿主桥接的权限：read（只读：只能查看宿主的 tmux）、confirm（执行前确认：查看以外的每次操作在 Claude Code 中询问）、open（完全开放）；新开启时默认为 confirm"
 
 // parseSubRef 解析 --sub 的取值“订阅:节点名”；为空时返回 nil。
 func parseSubRef(s string) (*engine.SubRef, error) {
@@ -1225,11 +1236,11 @@ func (a *app) printSlots(ctx context.Context, eng *engine.Engine) error {
 			}
 		}
 		if s.Slot.TmuxBridge {
-			b := "宿主桥接"
+			b := "宿主桥接（" + model.TmuxModeNames[s.Slot.EffectiveTmuxMode()]
 			if !s.TmuxAlive {
-				b += "（tmux 未运行）"
+				b += "，tmux 未运行"
 			}
-			notes = append(notes, b)
+			notes = append(notes, b+"）")
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Slot.ID, s.State, s.Slot.Gateway, s.Slot.Landing,
 			orDash(s.ExitIP), orDash(s.ExitWhere), at, s.Identity.Hostname, orDash(strings.Join(notes, "；")))
