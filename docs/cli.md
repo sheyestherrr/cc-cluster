@@ -144,7 +144,7 @@ cc-cluster panel                   # 交互式菜单
 
 **在脚本中执行**：不在终端中运行时（脚本、管道），`enter` / `claude` 带命令或参数执行（例如 `cc-cluster claude work -- -p "…"`）与 `slot exec` 的退出码即槽内命令的退出码，管理器不另外输出；管理器自身出错时退出码为 1（用法错误为 2），并在 stderr 输出“错误：…”。这些命令不设时限。
 
-**持续检测**：`cc-cluster watch` 默认每 2 分钟检测一次各槽位的连通性与出口（`--interval` 可改）；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点。网页界面运行期间自动进行，间隔由 `web --watch` 指定（0 表示不检测）；`watch --once` 仅检测一次。
+**持续检测**：`cc-cluster watch` 默认每 2 分钟检测一次各槽位的连通性与出口（`--interval` 可改）；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点，并每 30 秒读取各槽位后台会话的状态，用于[通知](notify.md)。网页界面运行期间自动进行，间隔由 `web --watch` 指定（0 表示不检测，也不读取后台会话的状态）；`watch --once` 仅检测一次。
 
 **流量与连接**：`cc-cluster traffic` 列出各槽位的当前速率与最近 24 小时的流量；`cc-cluster traffic work` 列出该槽位的当前连接与这段时间内访问过的目标。
 
@@ -246,7 +246,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `status` / `traffic` / `watch` / `web` / `panel` | 状态 / 流量与连接 / 持续检测 / 网页界面 / 交互式菜单 |
 | `up` / `service install\|uninstall\|status` | 宿主重启后恢复此前已就绪的槽位 / 开机自动运行（systemd 用户服务） |
 | `render <网关>` | 预览网关的核心配置（默认隐藏凭据） |
-| `notify add\|list\|test\|rm\|rounds` | [通知渠道](notify.md)：出口变更、槽位无法连接等情况发生时发送通知 |
+| `notify add\|list\|test\|rm\|rounds` | [通知渠道](notify.md)：出口变更、槽位无法连接、后台会话等待确认等情况发生时发送通知 |
 | `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估 |
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
 | `images prune [--yes]` | 删除不再使用的旧版本镜像 |

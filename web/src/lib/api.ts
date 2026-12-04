@@ -105,6 +105,8 @@ export interface Slot {
   restorable?: boolean;
   /** 持续检测最近一次的结果。 */
   watch?: { at: string; since: string; status: "ok" | "unreachable" | "changed"; expect?: string; exit_ip?: string; detail?: string };
+  /** 等待确认的后台会话数（网页界面每 30 秒读取一次）。 */
+  sessions_blocked?: number;
   /** 最近一次槽内自检的结果；重新接线后清除。 */
   check?: SlotCheck;
   exit_ip?: string;
@@ -732,6 +734,7 @@ export interface Notifier {
   /** 要通知的事件；为空表示全部。 */
   events: string[];
   with_ip: boolean;
+  with_session: boolean;
 }
 
 export interface NotifySettings {
@@ -751,6 +754,7 @@ export interface NotifierInput {
   chat: string;
   events: string[];
   with_ip: boolean;
+  with_session: boolean;
 }
 
 /** 槽位里可以修改的配置；memory 的写法与新建时相同，空串表示不限。 */

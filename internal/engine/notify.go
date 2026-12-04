@@ -149,6 +149,16 @@ func (e *Engine) TestNotifier(ctx context.Context, id string) (err error) {
 // 为空时各渠道都用 plain。
 type notification struct {
 	event, title, plain, detail string
+	// session 为真时 detail 中是后台会话的名称与目录，按渠道的 WithSession 决定是否使用；否则 detail 中是出口 IP，按 WithIP。
+	session bool
+}
+
+// textFor 是发给渠道 t 的正文。
+func (nt notification) textFor(t model.Notifier) string {
+	if nt.detail != "" && (nt.session && t.WithSession || !nt.session && t.WithIP) {
+		return nt.detail
+	}
+	return nt.plain
 }
 
 // dispatch 把通知发给要这个事件的各个渠道，返回是否至少送达一个；没有渠道要它时返回 false。
@@ -163,10 +173,7 @@ func (e *Engine) dispatch(ctx context.Context, cfg model.Notify, nt notification
 	errs := make([]error, len(targets))
 	var wg sync.WaitGroup
 	for i, t := range targets {
-		text := nt.plain
-		if t.WithIP && nt.detail != "" {
-			text = nt.detail
-		}
+		text := nt.textFor(t)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

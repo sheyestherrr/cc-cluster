@@ -39,7 +39,7 @@ const FIELDS: Record<string, { url: { label: string; hint: string; optional?: bo
   },
 };
 
-const emptyInput = (): NotifierInput => ({ id: "", kind: "webhook", url: "", secret: "", chat: "", events: [], with_ip: false });
+const emptyInput = (): NotifierInput => ({ id: "", kind: "webhook", url: "", secret: "", chat: "", events: [], with_ip: false, with_session: false });
 
 function NotifierDialog({ settings, editing, open, onClose, onSaved }: { settings: NotifySettings; editing: Notifier | null; open: boolean; onClose: () => void; onSaved: (text: string) => void }) {
   const [form, setForm] = useState<NotifierInput>(emptyInput);
@@ -49,7 +49,7 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
   const eventsLegend = useId();
   useEffect(() => {
     if (!open) return;
-    setForm(editing ? { id: editing.id, kind: editing.kind, url: "", secret: "", chat: editing.chat ?? "", events: editing.events, with_ip: editing.with_ip } : emptyInput());
+    setForm(editing ? { id: editing.id, kind: editing.kind, url: "", secret: "", chat: editing.chat ?? "", events: editing.events, with_ip: editing.with_ip, with_session: editing.with_session } : emptyInput());
     setAll(!editing || editing.events.length === 0);
     setError("");
   }, [open, editing]);
@@ -137,6 +137,7 @@ function NotifierDialog({ settings, editing, open, onClose, onSaved }: { setting
             </fieldset>
           )}
           <SwitchItem wide label="通知内容包含出口 IP" hint={form.with_ip ? "出口变更的通知中给出变更前后的地址" : "通知中不包含出口 IP"} checked={form.with_ip} onChange={(with_ip) => setForm({ ...form, with_ip })} />
+          <SwitchItem wide label="通知内容包含会话名称与目录" hint={form.with_session ? "后台会话的通知中逐个给出会话名称与所在目录；会话名称取自任务内容，可能含有项目信息" : "后台会话的通知中只给出槽位与数量"} checked={form.with_session} onChange={(with_session) => setForm({ ...form, with_session })} />
         </FormGrid>
       </div>
     </Dialog>
@@ -205,7 +206,7 @@ export function NotifyPanel({ onChanged }: { onChanged: () => void }) {
               <div className="min-w-0 flex-1 basis-[240px]">
                 <p className="font-semibold"><span className="mono">{t.id}</span> · {kindLabel(t.kind)}</p>
                 <p className="break-words text-[12px] text-muted">
-                  {t.host || "官方接口"}{t.chat ? ` · Chat ${t.chat}` : ""} · {eventText(t)}{t.with_ip ? " · 包含出口 IP" : ""}
+                  {t.host || "官方接口"}{t.chat ? ` · Chat ${t.chat}` : ""} · {eventText(t)}{t.with_ip ? " · 包含出口 IP" : ""}{t.with_session ? " · 包含会话名称与目录" : ""}
                 </p>
               </div>
               <Button variant="outline" size="sm" disabled={!!busy} onClick={() => act(`test:${t.id}`, () => api.notifyTest(t.id), `已向通知渠道 ${t.id} 发送测试消息`)}>

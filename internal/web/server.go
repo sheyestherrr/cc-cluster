@@ -82,6 +82,8 @@ type Server struct {
 	assets fs.FS
 	// traffic 是采样循环在内存里的状态：各槽位此刻的速率与连接。
 	traffic *engine.Traffic
+	// sessions 是后台会话状态读取在内存里的记录：各槽位等待确认的后台会话数。
+	sessions *engine.SessionWatch
 	// upd 是版本检查在内存里的结果。
 	upd updater
 	// fwd 是进行中的端口转发；ctx 是服务运行期间有效的 context，转发随它结束。
@@ -100,7 +102,7 @@ func New(opt Options) (*Server, error) {
 			return nil, err
 		}
 	}
-	s := &Server{opt: opt, token: token, assets: opt.Assets, traffic: engine.NewTraffic(), terms: newTerminals()}
+	s := &Server{opt: opt, token: token, assets: opt.Assets, traffic: engine.NewTraffic(), sessions: engine.NewSessionWatch(), terms: newTerminals()}
 	s.fwd.all = map[forwardKey]*forward.Forward{}
 	if s.assets == nil {
 		sub, err := fs.Sub(distFS, "dist")
@@ -147,8 +149,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		return engine.New(st, dk, io.Discard)
 	}
 	// 网页开着的时候顺带做持续检测：隔一段时间看一眼各槽的连通性与出口，出口变了就断网保持。
+	// 同时读取后台会话的状态：转为等待确认或结束时发通知。
 	if !s.opt.NoWatch {
 		go engine.Watch(ctx, s.opt.WatchInterval, open)
+		go engine.SessionLoop(ctx, s.sessions, 0, open)
 	}
 	// 没有浏览器开着页面时也按时查看新版本，有新版本时发通知。
 	go s.notifyUpdateLoop(ctx)
@@ -643,6 +647,8 @@ type slotView struct {
 	TmuxMode string `json:"tmux_mode,omitempty"`
 	// Watch 是持续检测最近一次的结果。
 	Watch *model.Watch `json:"watch,omitempty"`
+	// SessionsBlocked 是等待确认的后台会话数（后台会话状态读取的最近一次结果）。
+	SessionsBlocked int `json:"sessions_blocked,omitempty"`
 	// Check 是最近一次槽内自检的结果。
 	Check *model.SlotCheck `json:"check,omitempty"`
 	// EnterCommand 是在本机终端里进入这个槽位的命令。
@@ -746,7 +752,7 @@ func (s *Server) state(c *call) (any, error) {
 			Mounts: sl.Mounts, Memory: sl.MemoryBytes, CPUs: sl.CPUs, FakeDMI: sl.FakeDMI, FakeProc: sl.FakeProc, GitReadOnly: sl.GitReadOnly,
 			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch, Check: st.Check,
 			EnterCommand: enterCommand(dataDir, sl.ID), ClaudeInstalled: c.eng.ClaudeInstalled(sl.ID),
-			Restorable: st.Restorable(),
+			Restorable: st.Restorable(), SessionsBlocked: s.sessions.Blocked(sl.ID),
 		}
 		if sl.TmuxBridge {
 			v.TmuxMode = sl.EffectiveTmuxMode()

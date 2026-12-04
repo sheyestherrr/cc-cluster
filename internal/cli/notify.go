@@ -48,13 +48,14 @@ func (a *app) notifyAddCmd() *cobra.Command {
 	chat := fs.String("chat", "", "Telegram 的 chat ID")
 	events := fs.String("events", "", "只通知列出的事件，以逗号分隔；不指定时通知全部。可用的事件："+notifyEventList())
 	withIP := fs.Bool("with-ip", false, "通知内容包含出口 IP")
+	withSession := fs.Bool("with-session", false, "后台会话的通知包含会话名称与目录")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		id := args[0]
 		var err error
 		if *kind == "" {
 			return usageErrorf(cmd, "须用 --kind 指定渠道的类型：%s", notifyKindList())
 		}
-		n := model.Notifier{ID: id, Kind: *kind, Chat: *chat, WithIP: *withIP}
+		n := model.Notifier{ID: id, Kind: *kind, Chat: *chat, WithIP: *withIP, WithSession: *withSession}
 		if _, ok := model.LabelOf(model.NotifyKinds, n.Kind); !ok {
 			return fmt.Errorf("通知渠道的类型 %q 无效，可用的类型：%s", n.Kind, notifyKindList())
 		}
@@ -144,14 +145,14 @@ func (a *app) notifyListCmd() *cobra.Command {
 				return nil
 			}
 			w := a.table()
-			fmt.Fprintln(w, "名称\t类型\t服务器\t事件\t包含出口 IP")
+			fmt.Fprintln(w, "名称\t类型\t服务器\t事件\t包含出口 IP\t包含会话名称")
 			for _, t := range cfg.Targets {
 				kind, _ := model.LabelOf(model.NotifyKinds, t.Kind)
 				events := "全部"
 				if len(t.Events) > 0 {
 					events = strings.Join(t.Events, ",")
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", t.ID, kind, notifyHost(t), events, yesNo(t.WithIP))
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, kind, notifyHost(t), events, yesNo(t.WithIP), yesNo(t.WithSession))
 			}
 			if err := w.Flush(); err != nil {
 				return err

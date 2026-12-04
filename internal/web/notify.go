@@ -16,9 +16,10 @@ type notifierView struct {
 	Host string `json:"host,omitempty"`
 	Chat string `json:"chat,omitempty"`
 	// HasSecret 表示保存了密钥（不返回内容）。
-	HasSecret bool     `json:"has_secret"`
-	Events    []string `json:"events"`
-	WithIP    bool     `json:"with_ip"`
+	HasSecret   bool     `json:"has_secret"`
+	Events      []string `json:"events"`
+	WithIP      bool     `json:"with_ip"`
+	WithSession bool     `json:"with_session"`
 }
 
 type notifyView struct {
@@ -31,17 +32,18 @@ type notifyView struct {
 }
 
 type notifierInput struct {
-	ID     string   `json:"id"`
-	Kind   string   `json:"kind"`
-	URL    string   `json:"url"`
-	Secret string   `json:"secret"`
-	Chat   string   `json:"chat"`
-	Events []string `json:"events"`
-	WithIP bool     `json:"with_ip"`
+	ID          string   `json:"id"`
+	Kind        string   `json:"kind"`
+	URL         string   `json:"url"`
+	Secret      string   `json:"secret"`
+	Chat        string   `json:"chat"`
+	Events      []string `json:"events"`
+	WithIP      bool     `json:"with_ip"`
+	WithSession bool     `json:"with_session"`
 }
 
 func (in notifierInput) notifier(id string) model.Notifier {
-	return model.Notifier{ID: id, Kind: in.Kind, URL: in.URL, Secret: in.Secret, Chat: in.Chat, Events: in.Events, WithIP: in.WithIP}
+	return model.Notifier{ID: id, Kind: in.Kind, URL: in.URL, Secret: in.Secret, Chat: in.Chat, Events: in.Events, WithIP: in.WithIP, WithSession: in.WithSession}
 }
 
 func (s *Server) notifyList(c *call) (any, error) {
@@ -51,7 +53,7 @@ func (s *Server) notifyList(c *call) (any, error) {
 	}
 	out := notifyView{Targets: []notifierView{}, Rounds: cfg.Rounds(), Kinds: model.NotifyKinds, Events: model.NotifyEvents}
 	for _, t := range cfg.Targets {
-		v := notifierView{ID: t.ID, Kind: t.Kind, Chat: t.Chat, HasSecret: t.Secret != "", Events: orEmpty(t.Events), WithIP: t.WithIP}
+		v := notifierView{ID: t.ID, Kind: t.Kind, Chat: t.Chat, HasSecret: t.Secret != "", Events: orEmpty(t.Events), WithIP: t.WithIP, WithSession: t.WithSession}
 		if u, err := url.Parse(t.URL); err == nil {
 			v.Host = u.Host
 		}

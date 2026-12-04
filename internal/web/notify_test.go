@@ -68,7 +68,7 @@ func TestNotifyAPI(t *testing.T) {
 		return out.Data
 	}
 
-	if v := list(); len(v.Targets) != 0 || v.Rounds != 3 || len(v.Kinds) != 7 || len(v.Events) != 6 {
+	if v := list(); len(v.Targets) != 0 || v.Rounds != 3 || len(v.Kinds) != 7 || len(v.Events) != 8 {
 		t.Fatalf("初始的设置不对: %+v", v)
 	}
 	if code, _, _ := do(t, h, "POST", "/api/notify", "127.0.0.1:7878", "", `{"id":"hook"}`); code != http.StatusUnauthorized {
@@ -89,11 +89,11 @@ func TestNotifyAPI(t *testing.T) {
 		t.Fatalf("列表应只给出主机与是否保存了密钥: %+v", v.Targets)
 	}
 
-	// 修改：不重新填写地址与密钥，只改事件与是否包含出口 IP。
-	if code, raw := call("POST", "/api/notify/hook", map[string]any{"kind": "webhook", "events": []string{}, "with_ip": true}); code != http.StatusOK {
+	// 修改：不重新填写地址与密钥，只改事件、是否包含出口 IP 与会话名称。
+	if code, raw := call("POST", "/api/notify/hook", map[string]any{"kind": "webhook", "events": []string{}, "with_ip": true, "with_session": true}); code != http.StatusOK {
 		t.Fatalf("修改失败: %d %s", code, raw)
 	}
-	if v = list(); !v.Targets[0].WithIP || len(v.Targets[0].Events) != 0 || !v.Targets[0].HasSecret {
+	if v = list(); !v.Targets[0].WithIP || !v.Targets[0].WithSession || len(v.Targets[0].Events) != 0 || !v.Targets[0].HasSecret {
 		t.Fatalf("修改后的渠道不对: %+v", v.Targets[0])
 	}
 	if code, raw := call("POST", "/api/notify/none", map[string]any{"kind": "webhook", "url": push.URL}); code != http.StatusBadRequest {

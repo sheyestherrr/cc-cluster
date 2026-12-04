@@ -150,7 +150,7 @@ func (a *app) webCmd() *cobra.Command {
 	cmd.AddCommand(a.webStopCmd())
 	fs := cmd.Flags()
 	port := fs.Int("port", DefaultWebPort, "监听的本机端口；未指定且默认端口被占用时，自动改用后续的空闲端口；0 表示由系统分配")
-	interval := fs.Duration("watch", engine.DefaultWatchInterval, "持续检测的间隔：定期检测各槽位的连通性与出口，出口变更时为该槽位断网并保持；0 表示不检测")
+	interval := fs.Duration("watch", engine.DefaultWatchInterval, "持续检测的间隔：定期检测各槽位的连通性与出口，出口变更时为该槽位断网并保持；0 表示不检测，也不读取后台会话的状态")
 	foreground := fs.Bool("foreground", false, "在前台运行，按 Ctrl-C 停止（适用于由 systemd 等管理的场景）")
 	restore := fs.Bool("restore", false, "启动后重新启动此前已就绪、现未接线的槽位（与 --foreground 同用，供开机自动运行）")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -424,7 +424,7 @@ func (a *app) watchCmd() *cobra.Command {
 		}
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		fmt.Fprintf(a.out, "每 %s 检测一次已就绪槽位的连通性与出口；出口变更时为该槽位断网并保持。运行期间同时记录各槽位的流量与连接，并按设置自动刷新订阅、定期测试订阅节点。按 Ctrl-C 停止。\n", *interval)
+		fmt.Fprintf(a.out, "每 %s 检测一次已就绪槽位的连通性与出口；出口变更时为该槽位断网并保持。运行期间同时记录各槽位的流量与连接，读取后台会话的状态，并按设置自动刷新订阅、定期测试订阅节点。按 Ctrl-C 停止。\n", *interval)
 		open := func(ctx context.Context) (*engine.Engine, error) {
 			eng, _, err := a.open(ctx, true)
 			return eng, err
@@ -434,6 +434,7 @@ func (a *app) watchCmd() *cobra.Command {
 			defer close(sampled)
 			engine.SampleLoop(ctx, engine.NewTraffic(), 0, open)
 		}()
+		go engine.SessionLoop(ctx, engine.NewSessionWatch(), 0, open)
 		engine.Watch(ctx, *interval, open)
 		<-sampled // 等采样循环把还没落盘的那一段写完
 		return nil

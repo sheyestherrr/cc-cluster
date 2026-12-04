@@ -47,6 +47,7 @@ function notices(state: State): Notice[] {
     if (s.state === "hold") out.push({ key: `slot:${s.id}:hold`, tone: "warning", text: `槽位 ${s.id} 已手动断网${s.hold_reason ? `：${s.hold_reason}` : ""}`, ...at });
     else if (s.state === "offline") out.push({ key: `slot:${s.id}:offline`, tone: "warning", text: `槽位 ${s.id} 正在运行，但未接线（无网络）`, ...at });
     else if (s.state === "pending") out.push({ key: `slot:${s.id}:pending`, tone: "warning", text: `槽位 ${s.id} 的配置已修改，尚未应用`, ...at });
+    if (s.sessions_blocked) out.push({ key: `slot:${s.id}:sessions`, tone: "warning", text: `槽位 ${s.id} 中有 ${s.sessions_blocked} 个后台会话等待确认，在“运维”页签中附加后处理`, ...at });
   }
   for (const g of state.gateways) {
     if (g.container === "running" && !g.core_ready) out.push({ key: `gw:${g.id}`, tone: "warning", text: `网关 ${g.id} 正在运行，但核心未就绪`, page: "network", path: ["gateway", g.id] });

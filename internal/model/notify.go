@@ -22,12 +22,14 @@ const (
 
 // 通知的事件。
 const (
-	EventExitChanged   = "exit-changed"   // 持续检测发现出口变更，已自动断网
-	EventUnreachable   = "unreachable"    // 连续多轮检测无法连接
-	EventRecovered     = "recovered"      // 发过无法连接的通知之后恢复
-	EventRestoreFailed = "restore-failed" // 宿主重启后的自动恢复未能完成
-	EventSubFailed     = "sub-failed"     // 订阅的自动刷新失败
-	EventUpdate        = "update"         // 有新版本
+	EventExitChanged    = "exit-changed"    // 持续检测发现出口变更，已自动断网
+	EventUnreachable    = "unreachable"     // 连续多轮检测无法连接
+	EventRecovered      = "recovered"       // 发过无法连接的通知之后恢复
+	EventRestoreFailed  = "restore-failed"  // 宿主重启后的自动恢复未能完成
+	EventSubFailed      = "sub-failed"      // 订阅的自动刷新失败
+	EventSessionBlocked = "session-blocked" // Claude Code 的后台会话由执行中转为等待确认
+	EventSessionEnded   = "session-ended"   // Claude Code 的后台会话完成或失败
+	EventUpdate         = "update"          // 有新版本
 )
 
 // Label 是给人看的名称。
@@ -54,6 +56,8 @@ var NotifyEvents = []Label{
 	{EventRecovered, "恢复连接"},
 	{EventRestoreFailed, "宿主重启后槽位未能恢复"},
 	{EventSubFailed, "订阅自动刷新失败"},
+	{EventSessionBlocked, "后台会话等待确认"},
+	{EventSessionEnded, "后台会话完成或失败"},
 	{EventUpdate, "有新版本"},
 }
 
@@ -91,6 +95,8 @@ type Notifier struct {
 	Events []string `json:"events,omitempty"`
 	// WithIP 为真时通知内容包含出口 IP。
 	WithIP bool `json:"with_ip,omitempty"`
+	// WithSession 为真时后台会话的通知包含会话名称与目录（会话名称取自任务内容，可能含有项目信息）。
+	WithSession bool `json:"with_session,omitempty"`
 }
 
 // Wants 报告这个渠道是否要 event 的通知。

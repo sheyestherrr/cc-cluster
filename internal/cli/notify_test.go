@@ -55,7 +55,7 @@ func TestNotifyCommand(t *testing.T) {
 		t.Fatalf("同名的渠道应被拒绝: %d %s", code, out)
 	}
 	out, code := run("notify", "list")
-	if code != 0 || !strings.Contains(out, "hook") || !strings.Contains(out, "通用 Webhook") || !strings.Contains(out, "exit-changed,unreachable") ||
+	if code != 0 || !strings.Contains(out, "hook") || !strings.Contains(out, "通用 Webhook") || !strings.Contains(out, "exit-changed,unreachable") || !strings.Contains(out, "包含会话名称") ||
 		!strings.Contains(out, "连续 3 轮") || strings.Contains(out, "PATH-CREDENTIAL") || strings.Contains(out, "/hook/") {
 		t.Fatalf("列表应显示类型、服务器与事件，不显示地址中的路径: %d %s", code, out)
 	}

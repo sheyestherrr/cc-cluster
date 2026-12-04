@@ -1,6 +1,6 @@
 # 通知（可选）
 
-槽位的出口变更、无法连接等情况发生时，向指定的渠道发送一条通知。不配置渠道时不发送。
+槽位的出口变更、无法连接，或 Claude Code 的后台会话等待确认、完成或失败等情况发生时，向指定的渠道发送一条通知。不配置渠道时不发送。
 
 通知由本机直接发出，不经过任何槽位的出口。渠道的地址与密钥保存在数据目录的 `notify.json` 中（权限 0600），保存后不再显示，也不写入日志与操作记录。
 
@@ -13,12 +13,15 @@
 | 恢复连接 | `recovered` | 发出“无法连接”的通知之后，槽位恢复连接 |
 | 宿主重启后槽位未能恢复 | `restore-failed` | 开机自动恢复（`service install`）重试结束后，仍有槽位未接线 |
 | 订阅自动刷新失败 | `sub-failed` | 远程订阅的自动刷新由成功转为失败；持续失败时不重复通知 |
+| 后台会话等待确认 | `session-blocked` | 槽位中 Claude Code 的后台会话由执行中转为等待确认 |
+| 后台会话完成或失败 | `session-ended` | 槽位中 Claude Code 的后台会话完成或失败；手动停止的不通知 |
 | 有新版本 | `update` | 发布了新版本；同一个版本只通知一次 |
 
 - 同一轮检测中多个槽位出现同一种情况时，合并为一条通知。
 - “出口变更”与“无法连接”的通知未能送达时（推送服务出错、本机断网），下一轮检测时重发，送达后不再重复。其余事件只发送一次。
 - 通知在运行持续检测的进程中发出：网页界面（`cc-cluster web`，或 `service install` 安装的服务）与 `cc-cluster watch`。两者均未运行时不检测，也不通知。
-- 通知的内容默认只包含槽位名称与宿主的主机名。为渠道开启“通知内容包含出口 IP”后，出口变更的通知中给出变更前后的地址。
+- 后台会话的状态每 30 秒读取一次，只读取 HOME 中有后台会话记录的槽位。网页界面启动时已处于等待确认或已结束的会话不通知；停止或重建 worker 时被中断的会话不通知。等待确认的后台会话同时列入总览的“需要关注”。
+- 通知的内容默认只包含槽位名称与宿主的主机名。为渠道开启“通知内容包含出口 IP”后，出口变更的通知中给出变更前后的地址；开启“通知内容包含会话名称与目录”后，后台会话的通知中逐个给出会话名称与所在目录，否则只给出槽位与数量。会话名称取自任务内容，可能含有项目信息。
 - 每次发送的结果写入操作记录（“系统”页），失败时附原因。
 
 ## 渠道
@@ -55,6 +58,8 @@ cc-cluster notify add ops --kind telegram --chat 123456789 --secret-file bot.tok
 cc-cluster notify add team --kind feishu --url-file feishu.url --secret-file feishu.secret \
   --events exit-changed,unreachable,recovered            # 只通知列出的事件；不指定时通知全部
 cc-cluster notify add hook --kind webhook --url-file hook.url --with-ip   # 通知内容包含出口 IP
+cc-cluster notify add me --kind bark --url-file bark.url --events session-blocked,session-ended --with-session
+                                   # 只通知后台会话，内容包含会话名称与目录
 
 cc-cluster notify list             # 列出渠道：类型、服务器、事件；不显示地址中的路径与密钥
 cc-cluster notify test phone       # 发送测试消息
