@@ -123,6 +123,8 @@ export interface Slot {
   git_read_only?: boolean;
   tmux_bridge?: boolean;
   tmux_alive?: boolean;
+  /** 宿主桥接的权限，仅在开启桥接时给出。 */
+  tmux_mode?: TmuxMode;
   enter_command: string;
 }
 
@@ -562,9 +564,24 @@ export interface SlotInput {
   fake_proc: boolean;
   git_read_only: boolean;
   tmux_bridge: boolean;
+  tmux_mode: TmuxMode;
   /** 出口为订阅中的节点时给出这两项，landing 留空；gateway 为空表示不经中转。 */
   exit_sub?: string;
   exit_name?: string;
+}
+
+/** 宿主桥接的权限：只读、执行前确认、完全开放。 */
+export type TmuxMode = "read" | "confirm" | "open";
+
+/** 桥接记录的一条：槽内的 Claude Code 经宿主桥接进行的一次查看以外的操作。 */
+export interface BridgeCall {
+  at: string;
+  tool: string;
+  input?: string;
+  pane?: string;
+  failed?: boolean;
+  error?: string;
+  session?: string;
 }
 
 /** 能设置备注的对象种类，取值就是接口地址里的那一段。 */
@@ -659,6 +676,7 @@ export const api = {
   setNotifyRounds: (rounds: number) => post("settings/notify-rounds", { rounds }),
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
   slotSessions: (slot: string) => get<ClaudeSession[]>(`slots/${id(slot)}/sessions`),
+  bridgeCalls: (slot: string) => get<BridgeCall[]>(`slots/${id(slot)}/bridge-calls`),
   slotCheck: (slot: string) => post<SlotCheck>(`slots/${id(slot)}/check`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),
   slotForwardRemove: (slot: string, port: number) => del(`slots/${id(slot)}/forwards/${port}`),

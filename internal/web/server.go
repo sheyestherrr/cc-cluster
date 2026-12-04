@@ -420,6 +420,7 @@ func (s *Server) Handler(port int) http.Handler {
 		return c.eng.ConnLog(c.id, time.Now(), hoursParam(c.r), limit)
 	})
 	api("GET /api/slots/{id}/sessions", true, s.slotSessions)
+	api("GET /api/slots/{id}/bridge-calls", false, func(c *call) (any, error) { return c.eng.TmuxCalls(c.id, 100) })
 	api("POST /api/slots/{id}/check", true, func(c *call) (any, error) { return c.eng.SlotCheck(c.ctx, c.id) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
@@ -628,6 +629,8 @@ type slotView struct {
 	// TmuxBridge 为真时，槽内可以经宿主 tmux 执行不受该槽网络约束的宿主命令；页面要明确显示。
 	TmuxBridge bool `json:"tmux_bridge,omitempty"`
 	TmuxAlive  bool `json:"tmux_alive,omitempty"`
+	// TmuxMode 是桥接的权限（read、confirm、open），仅在开启桥接时给出。
+	TmuxMode string `json:"tmux_mode,omitempty"`
 	// Watch 是持续检测最近一次的结果。
 	Watch *model.Watch `json:"watch,omitempty"`
 	// Check 是最近一次槽内自检的结果。
@@ -732,6 +735,9 @@ func (s *Server) state(c *call) (any, error) {
 			TmuxBridge: sl.TmuxBridge, TmuxAlive: st.TmuxAlive, Watch: st.Watch, Check: st.Check,
 			EnterCommand: enterCommand(dataDir, sl.ID),
 			Restorable:   st.Restorable(),
+		}
+		if sl.TmuxBridge {
+			v.TmuxMode = sl.EffectiveTmuxMode()
 		}
 		if v.Mounts == nil {
 			v.Mounts = []model.Mount{}
@@ -1356,6 +1362,7 @@ func (s *Server) slotAdd(c *call) (any, error) {
 		FakeProc bool     `json:"fake_proc"`
 		GitRO    bool     `json:"git_read_only"`
 		Tmux     bool     `json:"tmux_bridge"`
+		TmuxMode string   `json:"tmux_mode"`
 		// 出口为订阅中的节点时给出订阅和其中的节点名，不给 landing；gateway 为空表示不经中转。
 		ExitSub  string `json:"exit_sub"`
 		ExitName string `json:"exit_name"`
@@ -1366,6 +1373,9 @@ func (s *Server) slotAdd(c *call) (any, error) {
 	sl := model.Slot{
 		ID: in.ID, Note: strings.TrimSpace(in.Note), Gateway: in.Gateway, Landing: in.Landing, UID: os.Getuid(), GID: os.Getgid(),
 		CPUs: in.CPUs, TZ: in.TZ, FakeDMI: in.FakeDMI, FakeProc: in.FakeProc, GitReadOnly: in.GitRO, TmuxBridge: in.Tmux,
+	}
+	if in.Tmux {
+		sl.TmuxMode = in.TmuxMode // 为空时按新开启的默认值
 	}
 	var err error
 	if sl.MemoryBytes, err = model.ParseBytes(in.Memory); err != nil {

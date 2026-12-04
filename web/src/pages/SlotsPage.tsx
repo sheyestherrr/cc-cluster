@@ -11,6 +11,7 @@ import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
+import { SlotBridgeCalls, tmuxModeHints, tmuxModeNames } from "@/components/SlotBridgeCalls";
 import { SlotCheckCard } from "@/components/SlotCheck";
 import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
@@ -20,9 +21,9 @@ import { SlotTraffic } from "@/components/SlotTraffic";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
-import { Input, Textarea } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type SlotState, type State } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type SlotState, type State, type TmuxMode } from "@/lib/api";
 import { usePolling } from "@/lib/live";
 import { routeHash } from "@/lib/route";
 import { dotTone, isRunning, isWired } from "@/lib/slot-state";
@@ -360,7 +361,7 @@ function StateBadges({ s }: { s: Slot }) {
       {s.watch?.status === "changed" && <Badge variant="danger" title={s.watch.detail}>出口已变更</Badge>}
       {s.watch?.status === "unreachable" && <Badge variant="warning" title={s.watch.detail}>无法连接</Badge>}
       {s.tmux_bridge && (
-        <Badge variant="warning" title={`宿主桥接已开启：槽内经它执行的命令在宿主上运行，使用宿主的权限与网络，不受该槽位的网络限制，断网对其无效。${s.tmux_alive ? "宿主 tmux 正在运行。" : "宿主 tmux 未运行。"}`}>
+        <Badge variant="warning" title={`宿主桥接已开启，权限为“${tmuxModeNames[s.tmux_mode ?? "open"]}”：槽内经它执行的命令在宿主上运行，使用宿主的权限与网络，不受该槽位的网络限制，断网对其无效。${s.tmux_alive ? "宿主 tmux 正在运行。" : "宿主 tmux 未运行。"}`}>
           宿主桥接
         </Badge>
       )}
@@ -604,7 +605,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
             {s.tmux_bridge && (
               <div className="callout callout-warning">
                 <Terminal size={15} />
-                <span>宿主桥接已开启，宿主 tmux {s.tmux_alive ? "正在运行" : "未运行"}。经它执行的命令在宿主上运行，不经该出口。</span>
+                <span>宿主桥接已开启，权限为“{tmuxModeNames[s.tmux_mode ?? "open"]}”，宿主 tmux {s.tmux_alive ? "正在运行" : "未运行"}。经它执行的命令在宿主上运行，不经该出口。</span>
               </div>
             )}
 
@@ -638,6 +639,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
         {tab === "ops" && (
           <div className="platform-detail-tabpanel platform-ops-tabpanel">
             <SlotSessions s={s} />
+            {s.tmux_bridge && <SlotBridgeCalls s={s} />}
             <SlotForwards s={s} />
             <div className="platform-drawer-section-head">
               <h4>运维操作</h4>
@@ -692,7 +694,7 @@ function Op({ title, hint, children }: { title: string; hint: string; children: 
   );
 }
 
-const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, git_read_only: false, tmux_bridge: false });
+const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, git_read_only: false, tmux_bridge: false, tmux_mode: "confirm" });
 
 function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[]) => void }) {
   const [slot, setSlot] = useState<SlotInput>(emptySlot);
@@ -788,6 +790,13 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
             <SwitchItem label="覆盖机型信息" hint={slot.fake_dmi ? "使用该槽位自己的机型信息覆盖 DMI" : "默认屏蔽 DMI 信息"} checked={slot.fake_dmi} onChange={(fake_dmi) => setSlot({ ...slot, fake_dmi })} />
             <SwitchItem label="按限额显示 CPU 与内存" hint={slot.fake_proc ? "/proc/cpuinfo 与 meminfo 按上述限额显示（需填写 CPU 或内存）" : "默认显示宿主的 CPU 与内存"} checked={slot.fake_proc} onChange={(fake_proc) => setSlot({ ...slot, fake_proc })} />
             <SwitchItem wide label="宿主 tmux 桥接" hint={slot.tmux_bridge ? "槽内的 Claude 可操作宿主上该槽位专用的 tmux；其中的命令使用宿主的权限与网络，不受该槽位的网络限制" : "默认关闭：槽内无法访问宿主"} checked={slot.tmux_bridge} onChange={(tmux_bridge) => setSlot({ ...slot, tmux_bridge })} />
+            {slot.tmux_bridge && (
+              <Field label="桥接权限" wide hint={`${tmuxModeHints[slot.tmux_mode]}。用于防止 Claude 误操作，不是安全边界。`}>
+                <Select aria-label="桥接权限" value={slot.tmux_mode} onChange={(e) => setSlot({ ...slot, tmux_mode: e.target.value as TmuxMode })}>
+                  {(["read", "confirm", "open"] as const).map((m) => <option key={m} value={m}>{tmuxModeNames[m]}</option>)}
+                </Select>
+              </Field>
+            )}
           </FormGrid>
         </FormSection>
       </div>
