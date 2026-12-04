@@ -4,6 +4,46 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.10
+
+Claude Code 的会话可在关闭终端后继续运行并再次附加，新增槽内自检，宿主桥接分为三种权限并写下桥接记录，宿主重启后恢复时核对出口，持续检测的默认间隔改为 2 分钟。
+
+- **行为变化：关闭终端**：关闭终端（关闭窗口、SSH 断开）时，`enter`、`claude` 在槽内启动的程序随之结束，与普通终端相同。此前 Claude Code 在无人看管的情况下继续执行当前任务，之后留在槽内，无法再进入。要在关闭终端后继续运行，在 Claude Code 中于输入框为空时按 `←` 或输入 `/bg`，将会话转入后台。
+- **Claude Code 的后台会话**：执行 `cc-cluster claude` 时，该目录有后台会话则先列出，可选择新建会话、附加到其中一个，或打开 agent view（`claude agents`）。`cc-cluster slot sessions <槽位>` 与网页中槽位详情的“运维”页签列出槽内的后台会话与交互式会话。有终端时，`slot stop`、`slot up --recreate` 与面板在将中断正在执行的会话时先列出并询问，网页在确认对话框中写明。开启“.git 只读”的槽位中，后台会话直接修改项目的工作副本，不另建工作树（另建工作树需要写 `.git`，会失败）。
+- **槽内自检**：`cc-cluster slot check <槽位>` 或网页中槽位详情“概况”页签的“运行自检”，在 worker 的位置逐项检查网卡与路由、路由只进核心、私网与宿主、UDP、DNS、IPv6、出口、时区与语言，每项给出通过、未通过或未验证，以及依据。只检查，不改变槽位的状态；有未通过的项时命令的退出码为 1。
+- **恢复时核对出口**：宿主重启后恢复槽位（`cc-cluster up`、开机自动恢复、网页的“恢复接线”）时，配置自上次启动以来未改动的槽位，出口须与上次核对过的相同，否则不接线；开机自动恢复时以“出口变更”通知。确认使用新的出口后执行 `slot up <槽位>`。手动启动槽位时不作此比较，出口与上次不同时给出提醒。
+- **宿主桥接的权限**：分为只读（只提供查看类工具）、执行前确认（查看类以外的每次操作在 Claude Code 中询问，跳过权限的模式下同样询问；以非交互方式运行时这些操作被拒绝）与完全开放。用 `cc-cluster tmux <槽位> --on --mode read|confirm|open`、`slot add --tmux-mode` 或网页新建槽位时的“桥接权限”指定，新开启的桥接默认为执行前确认。只读与执行前确认同时禁止 Claude 用 Bash 调用 `tmux`。权限只约束槽内的 Claude Code，不是安全边界。此前已开启桥接的槽位仍为完全开放。
+- **桥接记录**：Claude Code 经桥接进行的查看以外的每次操作，记下时间、工具、pane、命令或按键，以及是否失败；用 `cc-cluster tmux <槽位> --log` 或网页中槽位详情的“运维”页签查看。此前已开启桥接的槽位在重建 worker 后开始记录。
+- **持续检测**：默认间隔由 5 分钟改为 2 分钟：出口变更后更早断网，连续 3 轮无法连接的通知由约 15 分钟后提前到约 6 分钟后。后台运行的网页界面在更新后重新启动时改用新的默认值；此前以 `--watch 5m` 明确指定的同样改为 2 分钟，需要时重新指定。
+- **文档**：命令行文档增加“在脚本与 agent 中使用”一节：非交互运行的方式、在槽内执行命令，以及各命令的影响（只读、使槽位断网或中断槽内的程序、删除数据等）。
+- 修复：没有终端时（脚本、管道），`enter`、`claude` 与 `slot exec` 受 10 分钟时限，超时后槽内的命令被中断，例如经较慢的出口执行 `npm install`。现与面板、网页一样不设时限。
+
+升级：
+
+1. 执行 `cc-cluster update`。本版本没有修改镜像，不需要执行 `update --images`，已有槽位无需重建 worker。
+2. 已开启桥接的槽位要使用权限与桥接记录时，执行 `cc-cluster tmux <槽位> --on --mode confirm`（或 `read`、`open`），再执行 `cc-cluster slot up <槽位> --recreate`。
+3. 依赖关闭终端后 Claude Code 继续运行的，改为先将会话转入后台（`←` 或 `/bg`）。
+
+---
+
+Claude Code sessions can keep running after the terminal closes and be attached again, slots gain a self-check, the host tmux bridge gets three permission levels and a call log, restoring after a host reboot checks the exit, and continuous checks run every 2 minutes by default.
+
+- **Behavior change: closing the terminal**: when the terminal closes (window closed, SSH disconnected), the programs that `enter` and `claude` started in the slot end with it, as in an ordinary terminal. Previously Claude Code carried on with its current task unattended and then stayed in the slot with no way to return to it. To keep a session running after closing the terminal, press `←` with an empty prompt or type `/bg` in Claude Code to move it to the background.
+- **Claude Code background sessions**: `cc-cluster claude` first lists the directory's background sessions, if any, and offers to start a new session, attach to one of them, or open agent view (`claude agents`). `cc-cluster slot sessions <slot>` and the 运维 (operations) tab of the slot details in the web UI list the slot's background and interactive sessions. With a terminal, `slot stop`, `slot up --recreate` and the panel list the running sessions that would be interrupted and ask first; the web UI states them in the confirmation dialog. In slots with read-only .git, background sessions edit the project's working copy directly instead of creating a worktree, which needs to write `.git` and would fail.
+- **Slot self-check**: `cc-cluster slot check <slot>`, or 运行自检 (run self-check) on the 概况 (overview) tab of the slot details, checks from the worker's position: interface and routes, routing only into the core, private networks and the host, UDP, DNS, IPv6, exit, and time zone and language. Each item is passed, failed or unverified, with its evidence. It only checks and does not change the slot's state; the command exits with 1 if any item failed.
+- **Exit check on restore**: when slots are restored after a host reboot (`cc-cluster up`, automatic restore at boot, or 恢复接线 (restore connections) in the web UI), a slot whose configuration has not changed since its last start must have the same exit as last verified, or it is not connected; automatic restore at boot sends an 出口变更 (exit changed) notification. After accepting the new exit, run `slot up <slot>`. Starting a slot manually does not compare, but warns if the exit differs from last time.
+- **Bridge permissions**: the host tmux bridge has three permission levels: 只读 (read-only; viewing tools only), 执行前确认 (confirm first; every operation other than viewing is asked in Claude Code, also in the skip-permissions mode, and is denied in non-interactive runs) and 完全开放 (open). Set it with `cc-cluster tmux <slot> --on --mode read|confirm|open`, `slot add --tmux-mode`, or 桥接权限 (bridge permission) when creating a slot in the web UI; newly enabled bridges default to confirm first. Read-only and confirm first also stop Claude from running `tmux` through Bash. The permission only constrains Claude Code in the slot and is not a security boundary. Slots that already had the bridge enabled stay open.
+- **Bridge log**: every operation other than viewing that Claude Code performs through the bridge is recorded with the time, tool, pane, command or keys, and whether it failed; view it with `cc-cluster tmux <slot> --log` or on the 运维 (operations) tab of the slot details. Slots that already had the bridge enabled start recording after the worker is recreated.
+- **Continuous checks**: the default interval changes from 5 to 2 minutes, so a slot is cut off sooner after its exit changes, and the notification after 3 consecutive unreachable rounds comes after about 6 minutes instead of about 15. A background web UI uses the new default when it restarts after the update; this includes one started with an explicit `--watch 5m`, so specify it again if you want 5 minutes.
+- **Docs**: the command-line docs add a section on use in scripts and by agents: running non-interactively, running commands in a slot, and the effect of each command (read-only, cutting off the slot's network or interrupting its programs, deleting data, etc.).
+- Fix: without a terminal (scripts, pipes), `enter`, `claude` and `slot exec` were subject to a 10-minute limit that interrupted the command in the slot, for example `npm install` over a slow exit. Like the panel and the web UI, they now have no time limit.
+
+To upgrade:
+
+1. Run `cc-cluster update`. This release does not change the images, so `update --images` is not needed and existing slots need no recreation.
+2. To use the permissions and the bridge log on a slot that already has the bridge enabled, run `cc-cluster tmux <slot> --on --mode confirm` (or `read`, `open`), then `cc-cluster slot up <slot> --recreate`.
+3. If you relied on Claude Code continuing after the terminal closes, move the session to the background first (`←` or `/bg`).
+
 ## v0.0.9
 
 命令行改用新的参数解析并支持 Tab 补全，网关可加上或去掉中转，worker 镜像由 1.84 GB 减至 1.07 GB，槽内安装 Claude Code 时可选用 npm，新增旧版本镜像的清理与“.git 只读”选项。
