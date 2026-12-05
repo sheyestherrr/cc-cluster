@@ -27,8 +27,12 @@
 #     这里在构建时就运行一次让它落在镜像里（否则每个槽位第一次使用时都要各自经出口去下载），
 #     再把命令直接指向这个二进制，槽内不需要额外的环境变量。
 #
+# dtach 持有网页终端中的程序：网页界面停止或重启后程序继续运行，网页界面再次启动后重新连接。
+# 它只转发字节，不做终端模拟（tmux 多一层终端模拟，Claude Code 在其中显示更慢）。
+#
 # 需要别的工具链时，以此为基础另建镜像，再用 slot add --image 指定。
-# 自定义镜像至少要有 /bin/sh、sleep、rm、ln；想让时区生效还需要 tzdata。
+# 自定义镜像至少要有 /bin/sh、sleep、rm、ln；想让时区生效还需要 tzdata；
+# 没有 dtach 时，网页终端中的程序在网页界面停止或重启时结束。
 ARG BASE_IMAGE=node:24-bookworm-slim
 
 FROM ${BASE_IMAGE} AS tmux-build
@@ -48,7 +52,7 @@ RUN mkdir -p /out \
 FROM ${BASE_IMAGE}
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        bash build-essential ca-certificates curl file fzf gh git gnupg2 jq less locales nano \
+        bash build-essential ca-certificates curl dtach file fzf gh git gnupg2 jq less locales nano \
         netbase openssh-client procps python3 ripgrep tmux tzdata unzip vim wget zsh \
     && rm -rf /var/lib/apt/lists/* \
     && sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
