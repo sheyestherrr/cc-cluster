@@ -204,6 +204,7 @@ func (s *Server) Handler(port int) http.Handler {
 	api("GET /api/doctor", true, func(c *call) (any, error) { return checks(c.eng.Doctor(c.ctx)), nil })
 	api("GET /api/ops", false, s.ops)
 	api("GET /api/update", false, s.updateInfo)
+	api("GET /api/service", false, s.serviceInfo)
 	api("GET /api/notify", false, s.notifyList)
 	api("POST /api/notify", false, s.notifyAdd)
 	api("POST /api/notify/{id}", false, s.notifyUpdate)

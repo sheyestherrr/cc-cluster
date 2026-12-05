@@ -106,7 +106,7 @@ This starts the web UI in the background and prints a local address carrying an 
 - **The token is fixed.** After opening the tokenised address once, the same browser can use `http://127.0.0.1:7878` directly.
 - **It listens on `127.0.0.1` only.** From another machine, forward the port first: `ssh -L 7878:127.0.0.1:7878 <host>`.
 - **The port** defaults to 7878. If it is taken (for example by another user on the same machine) the next free port is used, so go by the printed address.
-- The background process also runs the continuous exit checks, records traffic and refreshes subscriptions, so leave it running. After a reboot, run the command again (entering a slot also starts it); to have it start at boot, run `cc-cluster service install`.
+- The background process also runs the continuous exit checks, records traffic and refreshes subscriptions, so leave it running. After a reboot, run the command again (entering a slot also starts it); to have it start at boot, run `cc-cluster service install`. "开机自动运行" (Start at boot) on the "系统" (System) page shows whether this is set up.
 
 On first use, the "开始使用" (Getting started) card at the top of the overview lists three steps: add an exit, create a slot, open a terminal. Each step's button opens the matching dialog. The card disappears once all three are done (a slot has Claude Code installed) or after you click "不再显示" (Don't show again).
 

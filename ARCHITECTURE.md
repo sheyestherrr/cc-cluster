@@ -257,6 +257,7 @@ ip rule add pref 1005 iif cs2 unreachable                       # TUN 不存在�
 | `internal/forward` | 宿主回环端口到槽内回环端口的转发 |
 | `internal/notify` | 向各通知渠道发送一条消息；返回的错误不含渠道的地址与密钥 |
 | `internal/backup` | 数据目录的导出与导入（tar.gz） |
+| `internal/service` | 开机自动运行的 systemd 用户服务：单元文件的生成、systemctl 的调用、按数据目录查找已安装的服务 |
 | `internal/cli`、`internal/web` | 命令行与交互面板、网页服务（含网页终端） |
 | `images/gateway`、`images/worker` | 两个镜像 |
 | `test/e2e` | 端到端测试：两个 internal 网络与模拟节点，不访问外部地址 |

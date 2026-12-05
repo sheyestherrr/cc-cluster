@@ -1,7 +1,7 @@
 // 版本与更新：当前版本、最新版本、发布日期，下面是发布页上写的更新说明。
 // 页面只负责告诉使用者有新版本、该执行哪条命令；更新本身在终端里做。
 import { ArrowUpCircle, CheckCircle2, ExternalLink, Info, RefreshCw, TriangleAlert } from "lucide-react";
-import { CopyButton } from "@/components/CopyButton";
+import { CommandLine } from "@/components/CopyButton";
 import { Markdown } from "@/components/Markdown";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -32,15 +32,6 @@ function Fact({ k, v, strong }: { k: string; v?: string; strong?: boolean }) {
     <div className="kv">
       <span>{k}</span>
       <strong className={strong ? "mono text-[var(--primary-strong)]" : "mono"}>{v || "—"}</strong>
-    </div>
-  );
-}
-
-function Command({ text }: { text: string }) {
-  return (
-    <div className="flex items-stretch gap-2">
-      <code className="code-line min-w-0 flex-1">{text}</code>
-      <CopyButton text={text} variant="outline" size="sm" aria-label={`复制命令 ${text}`} />
     </div>
   );
 }
@@ -112,7 +103,7 @@ export function UpdateDialog({ open, onClose, version, info, checking, error, on
         <section className="mt-4">
           <h4 className="update-heading">更新方法</h4>
           <p className="field-hint mb-2">在运行 cc-cluster 的主机上执行：</p>
-          <Command text={info.command} />
+          <CommandLine text={info.command} />
           <p className="field-hint mt-2 leading-5">仅替换 cc-cluster 程序文件，槽位、节点、订阅与设置不变，运行中的容器不受影响。完成后刷新本页面。</p>
         </section>
       )}
@@ -123,7 +114,7 @@ export function UpdateDialog({ open, onClose, version, info, checking, error, on
           <p className="field-hint mb-2 leading-5">
             镜像设置仍为 <span className="mono">{info.images_from}</span>，可继续使用。更新至 <span className="mono">{info.images_to}</span> 后，运行中的槽位变为“配置待应用”，其持续检测暂停；重启网关并重建 worker 后生效（HOME 与身份保留）。
           </p>
-          <Command text={info.images_command} />
+          <CommandLine text={info.images_command} />
         </section>
       )}
 

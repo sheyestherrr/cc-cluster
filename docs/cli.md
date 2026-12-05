@@ -270,7 +270,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 - `service install [--port 端口] [--name 名称]`：安装并启动一个 systemd 用户服务，运行 `cc-cluster web --foreground --restore`：网页界面、持续检测、流量记录与订阅刷新随之常驻，启动时恢复此前已就绪的槽位（Docker 或网络尚未就绪时每 30 秒重试，至多 10 次）。后台已在运行的网页界面先停止，改由服务运行，访问令牌不变。单元文件位于 `~/.config/systemd/user/<名称>.service`，日志用 `journalctl --user -u <名称>` 查看。
 - 当前用户未开启 linger 时，开机后需该用户登录服务才会启动；安装时给出提示，开启的命令为 `sudo loginctl enable-linger <用户名>`。
 - `service uninstall [--name 名称]`：停止并移除该服务，开机后不再自动运行；槽位与网关不受影响。之后需要网页界面时执行 `cc-cluster web`。
-- `service status [--name 名称]`：显示是否已安装、是否开机自动运行与当前状态。
+- `service status [--name 名称]`：显示是否已安装、是否开机自动运行与当前状态。网页界面中，“系统”页的“开机自动运行”按数据目录查找已安装的服务并显示其状态；未安装时给出安装命令，未开启 linger 时给出开启的命令。网页不代为安装。
 - 名称默认为 `cc-cluster`；同一用户使用多个数据目录时，为每个目录指定不同的 `--name`。`cc-cluster update` 更新后自动重启该服务。
 
 `update`：从 GitHub Releases 下载与本机系统和架构对应的安装包，验证 `SHA256SUMS` 中的校验和，解出其中的 `cc-cluster` 并运行 `version` 确认版本，然后原子替换当前的二进制文件。任一步骤失败，原文件保持不变。更新只替换这一个文件：槽位、节点、订阅与设置不变，运行中的容器不受影响。后台运行的网页界面会自动重启为新版本，端口、令牌与启动选项不变；以 `--foreground` 运行的（例如由 systemd 管理）需手动重启。

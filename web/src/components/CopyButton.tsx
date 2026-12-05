@@ -25,3 +25,13 @@ export function CopyButton({ text, label = "复制", ...props }: { text: string;
     </Button>
   );
 }
+
+/** 一行需要使用者在终端中执行的命令，右侧带复制按钮。 */
+export function CommandLine({ text }: { text: string }) {
+  return (
+    <div className="flex items-stretch gap-2">
+      <code className="code-line min-w-0 flex-1">{text}</code>
+      <CopyButton text={text} variant="outline" size="sm" aria-label={`复制命令 ${text}`} />
+    </div>
+  );
+}

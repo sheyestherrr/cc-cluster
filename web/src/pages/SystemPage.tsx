@@ -4,6 +4,7 @@ import { CheckCircle2, Loader2, Pencil, RefreshCw, Stethoscope, Trash2, XCircle 
 import { useCallback, useEffect, useState } from "react";
 import { Field, FormGrid, SwitchItem } from "@/components/Form";
 import { NotifyPanel } from "@/components/NotifyPanel";
+import { ServiceStatus } from "@/components/ServiceStatus";
 import { ErrorBox, Page, PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
@@ -176,6 +177,7 @@ export function SystemPage({ state, loadError, refresh }: Props) {
               {subTestOptions(state?.sub_test_every_min ?? 60).map(([m, label]) => <option key={m} value={m}>{label}</option>)}
             </Select>
           </div>
+          <ServiceStatus />
         </Card>
 
         <Card className="panel">

@@ -322,6 +322,25 @@ export interface Release {
   notes?: string;
 }
 
+/** 开机自动运行（systemd 用户服务）的状态。网页不代为安装，只给出命令。 */
+export interface ServiceInfo {
+  /** 假表示不能使用 systemd 用户服务，原因见 reason。 */
+  supported: boolean;
+  reason?: string;
+  /** 为该数据目录安装的服务名；未安装时为空。 */
+  name?: string;
+  enabled_text?: string;
+  active_text?: string;
+  /** 当前网页界面由该服务运行。 */
+  current: boolean;
+  /** "yes"、"no"；查不到时为空。 */
+  linger?: string;
+  /** 安装命令；不支持或已安装时为空。 */
+  install?: string;
+  /** 开启 linger 的命令；已开启或查不到时为空。 */
+  linger_command?: string;
+}
+
 /** 版本检查的结果：由 cc-cluster 去问 GitHub，浏览器不直接访问外面。 */
 export interface UpdateInfo {
   current: string;
@@ -645,6 +664,7 @@ export const api = {
   ops: () => get<Op[]>("ops"),
   /** 版本检查；refresh 为真是使用者点了“重新检查”。 */
   update: (refresh = false) => get<UpdateInfo>(`update${refresh ? "?refresh=1" : ""}`),
+  service: () => get<ServiceInfo>("service"),
 
   /** 各槽位此刻的流量（来自 cc-cluster web 进程里的采样）。 */
   traffic: () => get<Traffic>("traffic"),

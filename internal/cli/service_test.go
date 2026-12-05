@@ -8,28 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-)
 
-func TestRenderUnitQuotesPaths(t *testing.T) {
-	unit := renderUnit("/opt/my bin/cc-cluster", `/data/it's "50%"/d`, 7900, map[string]string{"PATH": "/usr/bin:/bin", "DOCKER_HOST": ""})
-	for _, want := range []string{
-		unitMarker,
-		`ExecStart="/opt/my bin/cc-cluster" --data-dir "/data/it's \"50%%\"/d" web --foreground --restore --port 7900`,
-		`Environment="PATH=/usr/bin:/bin"`,
-		"Restart=on-failure",
-		"WantedBy=default.target",
-	} {
-		if !strings.Contains(unit, want) {
-			t.Errorf("单元文件中应有 %q：\n%s", want, unit)
-		}
-	}
-	if strings.Contains(unit, "DOCKER_HOST") {
-		t.Error("没有设置的环境变量不应写入")
-	}
-	if strings.Contains(renderUnit("/b", "/d", 0, nil), "--port") {
-		t.Error("未指定端口时不应带 --port")
-	}
-}
+	"github.com/sheyestherrr/cc-cluster/internal/service"
+)
 
 func TestServiceInstallAndUninstall(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -40,9 +21,9 @@ func TestServiceInstallAndUninstall(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "data")
 	var calls []string
 	fail := ""
-	oldCtl, oldLinger := systemctl, lingerEnabled
-	t.Cleanup(func() { systemctl, lingerEnabled = oldCtl, oldLinger })
-	systemctl = func(_ context.Context, args ...string) (string, error) {
+	oldCtl, oldLinger := service.Systemctl, service.LingerEnabled
+	t.Cleanup(func() { service.Systemctl, service.LingerEnabled = oldCtl, oldLinger })
+	service.Systemctl = func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
 		if fail != "" && args[0] == fail {
 			return "Failed to connect to bus", errors.New("exit status 1")
@@ -55,7 +36,7 @@ func TestServiceInstallAndUninstall(t *testing.T) {
 		}
 		return "", nil
 	}
-	lingerEnabled = func(context.Context, string) (bool, bool) { return false, true }
+	service.LingerEnabled = func(context.Context, string) (bool, bool) { return false, true }
 	run := func(args ...string) (string, int) {
 		var out, errOut strings.Builder
 		code := Run(append([]string{"--data-dir", dir}, args...), strings.NewReader(""), &out, &errOut)
