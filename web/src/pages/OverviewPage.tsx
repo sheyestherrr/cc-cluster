@@ -17,9 +17,8 @@ import { usePolled, usePolling } from "@/lib/live";
 import { hasExit, type AddKind } from "@/lib/onboarding";
 import { opDetail, opName } from "@/lib/ops";
 import type { Navigate } from "@/lib/route";
-import { dotTone, failedChecks, isWired } from "@/lib/slot-state";
+import { dotTone, failedChecks, isWired, stateText } from "@/lib/slot-state";
 import { bytesText, rateText, relativeTime } from "@/lib/utils";
-import { stateText } from "@/pages/SlotsPage";
 
 interface Props {
   state: State | null;

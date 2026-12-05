@@ -464,7 +464,7 @@ func (s *Server) Handler(port int) http.Handler {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 	})
 
-	files := http.FileServerFS(s.assets)
+	files := newStaticFiles(s.assets)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// 网页终端的 WebSocket 只连本机的这个地址（Host 已核对）。
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://"+r.Host+"; frame-ancestors 'none'")

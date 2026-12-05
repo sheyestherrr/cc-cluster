@@ -2,7 +2,7 @@
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
 import { ArrowDown, ArrowLeftRight, Ban, Box, CopyPlus, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useActions } from "@/components/Actions";
 import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
 import { ExitCard } from "@/components/ExitCard";
@@ -17,17 +17,18 @@ import { SlotEditDialog, memoryInput, type SlotEditMode } from "@/components/Slo
 import { SlotForwards } from "@/components/SlotForwards";
 import { interruptNote, SlotSessions } from "@/components/SlotSessions";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
-import { SlotTraffic } from "@/components/SlotTraffic";
+// “流量与连接”页签带着图表（recharts），用到时才加载，槽位列表不需要它。
+const SlotTraffic = lazy(() => import("@/components/SlotTraffic").then((m) => ({ default: m.SlotTraffic })));
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type SlotState, type State, type TmuxMode } from "@/lib/api";
+import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type State, type TmuxMode } from "@/lib/api";
 import { usePolled, usePolling } from "@/lib/live";
 import { hasExit } from "@/lib/onboarding";
 import { routeHash } from "@/lib/route";
-import { dotTone, failedChecks, isRunning, isWired } from "@/lib/slot-state";
+import { dotTone, failedChecks, isRunning, isWired, stateText } from "@/lib/slot-state";
 import { formatBytes, rateText, relativeTime, workerStatsText } from "@/lib/utils";
 
 /** 槽位中将被中断的 Claude Code 会话与网页终端中的 shell，如“1 个正在执行的后台会话、1 个网页终端中的 shell”；
@@ -63,15 +64,6 @@ interface Props {
   onAddHandled: () => void;
 }
 
-export const stateText: Record<SlotState, string> = {
-  ready: "已接线",
-  pending: "已接线 · 配置待应用",
-  offline: "运行中 · 未接线",
-  stopped: "已停止",
-  absent: "未创建",
-  hold: "手动断网",
-  unknown: "状态未知",
-};
 
 /** 还不能新建槽位时的说明：槽位需要一个出口。 */
 const NEED_EXIT = "请先在“节点与网关”页添加落地节点，或在“订阅管理”页添加订阅";
@@ -632,7 +624,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
           </div>
         )}
 
-        {tab === "traffic" && <SlotTraffic s={s} live={live} history={history} />}
+        {tab === "traffic" && <Suspense fallback={null}><SlotTraffic s={s} live={live} history={history} /></Suspense>}
 
         {tab === "env" && (
           <div className="platform-detail-tabpanel">

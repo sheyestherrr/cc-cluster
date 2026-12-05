@@ -1,7 +1,18 @@
-// 槽位状态的判断与配色：各页共用，同一状态在各处的颜色一致。
-import type { Slot } from "./api";
+// 槽位状态的判断、名称与配色：各页共用，同一状态在各处的名称与颜色一致。
+import type { Slot, SlotState } from "./api";
 
 type HasState = Pick<Slot, "state">;
+
+/** 各状态的名称。 */
+export const stateText: Record<SlotState, string> = {
+  ready: "已接线",
+  pending: "已接线 · 配置待应用",
+  offline: "运行中 · 未接线",
+  stopped: "已停止",
+  absent: "未创建",
+  hold: "手动断网",
+  unknown: "状态未知",
+};
 
 /** 已接线：有网络。配置待应用（pending）时仍按上次的配置在线。 */
 export const isWired = (s: HasState) => s.state === "ready" || s.state === "pending";

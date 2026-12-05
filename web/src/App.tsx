@@ -6,13 +6,13 @@ import { UpdateDialog } from "@/components/UpdateDialog";
 import { api, errorText, isUnauthorized, type State, type UpdateInfo } from "@/lib/api";
 import { useRoute } from "@/lib/route";
 import { isWired } from "@/lib/slot-state";
-import { NetworkPage } from "@/pages/NetworkPage";
-import { OverviewPage } from "@/pages/OverviewPage";
-import { SlotsPage } from "@/pages/SlotsPage";
-import { PoolPage } from "@/pages/PoolPage";
-import { SubsPage } from "@/pages/SubsPage";
-import { SystemPage } from "@/pages/SystemPage";
-// 终端页带着 xterm.js，按需加载，不计入其他页面的加载量。
+// 各页面按需加载：主包只含外壳与公共部分；图表（recharts）随用到它的页面加载，终端页带着 xterm.js。
+const OverviewPage = lazy(() => import("@/pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const SlotsPage = lazy(() => import("@/pages/SlotsPage").then((m) => ({ default: m.SlotsPage })));
+const NetworkPage = lazy(() => import("@/pages/NetworkPage").then((m) => ({ default: m.NetworkPage })));
+const SubsPage = lazy(() => import("@/pages/SubsPage").then((m) => ({ default: m.SubsPage })));
+const PoolPage = lazy(() => import("@/pages/PoolPage").then((m) => ({ default: m.PoolPage })));
+const SystemPage = lazy(() => import("@/pages/SystemPage").then((m) => ({ default: m.SystemPage })));
 const TerminalPage = lazy(() => import("@/pages/TerminalPage").then((m) => ({ default: m.TerminalPage })));
 import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
 import { ADD_PAGE, type AddKind } from "@/lib/onboarding";
@@ -144,12 +144,14 @@ export default function App() {
       onVersionClick={() => setUpdateOpen(true)}
       status={state ? { ready, total: state.slots.length } : null}
     >
-      {page === "overview" && <OverviewPage state={state} loadError={loadError} go={go} add={requestAdd} openTerminal={() => openTerminal({})} />}
-      {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} openTerminal={openTerminal} addRequested={addRequest === "slot"} onAddHandled={addHandled} />}
-      {page === "network" && <NetworkPage state={state} loadError={loadError} refresh={refresh} goSubs={() => go("subs")} open={networkOpen} setOpen={(o) => (o ? go("network", o.kind, o.id) : go("network"))} addRequested={addRequest === "node"} onAddHandled={addHandled} />}
-      {page === "subs" && <SubsPage state={state} loadError={loadError} refresh={refresh} open={one} setOpen={(id) => (id ? go("subs", id) : go("subs"))} addRequested={addRequest === "sub"} onAddHandled={addHandled} />}
-      {page === "pool" && <PoolPage state={state} loadError={loadError} refresh={refresh} goSub={(id) => go("subs", id)} />}
-      {page === "system" && <SystemPage state={state} loadError={loadError} refresh={refresh} />}
+      <Suspense fallback={null}>
+        {page === "overview" && <OverviewPage state={state} loadError={loadError} go={go} add={requestAdd} openTerminal={() => openTerminal({})} />}
+        {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} openTerminal={openTerminal} addRequested={addRequest === "slot"} onAddHandled={addHandled} />}
+        {page === "network" && <NetworkPage state={state} loadError={loadError} refresh={refresh} goSubs={() => go("subs")} open={networkOpen} setOpen={(o) => (o ? go("network", o.kind, o.id) : go("network"))} addRequested={addRequest === "node"} onAddHandled={addHandled} />}
+        {page === "subs" && <SubsPage state={state} loadError={loadError} refresh={refresh} open={one} setOpen={(id) => (id ? go("subs", id) : go("subs"))} addRequested={addRequest === "sub"} onAddHandled={addHandled} />}
+        {page === "pool" && <PoolPage state={state} loadError={loadError} refresh={refresh} goSub={(id) => go("subs", id)} />}
+        {page === "system" && <SystemPage state={state} loadError={loadError} refresh={refresh} />}
+      </Suspense>
       {termMounted && (
         <div hidden={page !== "terminal"}>
           <Suspense fallback={null}>
