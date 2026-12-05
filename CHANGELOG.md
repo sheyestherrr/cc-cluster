@@ -4,6 +4,58 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.13
+
+Claude Code 的后台会话在等待确认或结束时发送通知，并可在网页中停止与移除；网页终端中的程序在网页界面重启后继续运行，网页终端可上传文件、在输出中搜索；槽位接线后自动自检；网页中可导出设置、批量启动与停止槽位、以已有槽位为模板新建，并显示开机自动运行的状态与 worker 的资源占用。
+
+- **后台会话的通知**：网页界面与 `watch` 运行期间，每 30 秒读取各槽位中 Claude Code 的后台会话；会话由执行中转为等待确认，或完成、失败时发送通知，对应新增的事件 `session-blocked`、`session-ended`，同一轮合并为一条。通知默认只给出槽位与数量；为渠道开启“通知内容包含会话名称与目录”（`notify add --with-session`）后逐个给出会话名称与目录，会话名称取自任务内容，会发给推送服务。等待确认的会话同时列入总览的“需要关注”。
+- **在网页中管理后台会话**：槽位详情“运维”页签的会话列表包括已结束的后台会话。运行中的可以停止（先确认），已结束的可以从列表中移除，对话记录均保留。各后台会话下方显示任务与最新结果。`slot sessions` 增加“最新结果”一列。
+- **网页终端不中断**：网页终端中的程序改由 worker 中的 dtach 持有。网页界面停止或重启后程序继续运行，网页界面再次启动后重新连接，页面随之恢复；此前的输出不保留。需要本版本的 worker 镜像，见“升级”；worker 中没有 dtach 时，程序仍在网页界面停止时结束。
+- **网页终端**：可在输出中搜索（Ctrl+Shift+F），字号可在 10 至 22 之间调整（保存在浏览器中），专注模式（Ctrl+Shift+Enter）使终端铺满窗口。
+- **上传文件**：网页终端的“上传文件”、将文件拖入终端或在终端中粘贴截图，均将文件写入槽位 HOME 下的 `~/uploads/`，并把路径粘贴进当前终端，供 Claude Code 读取。单个文件最大 100 MB，重名时在名称后加序号。
+- **接线后自动自检**：槽位接线后，网页界面或 `watch` 运行期间在后台运行一次槽内自检，有未通过的项时在槽位卡片与总览的“需要关注”中标出。默认开启；在“系统”页的“槽位接线后自动自检”或用 `cc-cluster auto-check on|off` 开关。网页界面以 `--watch 0` 运行时不自动自检，“系统”页注明这一点并给出改为进行的命令。
+- **以已有槽位为模板新建**：槽位卡片菜单中的“以此为模板新建…”填入该槽位的项目目录、线路、资源上限、机型与 /proc 的显示方式、.git 只读与宿主桥接。名称与出口不复制，身份重新生成。
+- **批量启动与停止**：“槽位”页的“批量操作”菜单可启动全部已停止的槽位、停止全部运行中的槽位。逐个进行，某个失败时继续其余的，结束后汇总失败的个数；手动断网的槽位不在“全部启动”之内。
+- **worker 的资源占用**：槽位运行时，槽位详情的页头在实时流量下方显示 worker 的 CPU（按核数）与内存占用及上限，每 5 秒更新。
+- **开机自动运行的状态**：“系统”页显示为本数据目录安装的 systemd 用户服务是否开机启用、当前状态，以及网页界面是否由该服务运行；未安装时给出安装命令，未开启 linger 时给出开启的命令。
+- **在网页中导出**：“系统”页的“备份与迁移”可导出设置，可选包含各槽位的 HOME，由浏览器下载。导入仍用 `cc-cluster import`。
+- **节点池**：显示速度，可按速度排序；“测试速度”测试当前筛选结果中延迟最低的至多 10 个可用节点，开始前确认（每个节点最多下载 50 MB）。
+- **开始使用**：没有出口、没有槽位或尚未在槽位中安装 Claude Code 时，总览页顶部依次列出添加出口、新建槽位、打开终端三步，可选择不再显示。
+- **网页加载**：各页面按需加载，主包由约 1000 KB 降至约 290 KB。网页服务以 gzip 发送脚本、样式等文本文件，文件名带内容哈希的文件由浏览器长期缓存。
+- **文档**：英文 README 补齐至与中文版一致。
+
+升级：
+
+1. 执行 `cc-cluster update`。
+2. 本版本的 worker 镜像加入了 dtach；网关镜像随之重新构建，内容未改动，核心仍为 Mihomo v1.19.33。要让网页终端中的程序在网页界面停止或重启后继续运行，在槽位空闲时执行 `cc-cluster update --images`，再重建各槽位的 worker：命令行为 `cc-cluster slot up <槽位> --recreate`，网页中为槽位的“重建 worker 并接线”。槽位的 HOME（含已安装的 Claude Code）与身份保留，已有网关无需重启。之后可执行 `cc-cluster images prune` 删除旧版本的镜像。不更新镜像时其余功能不受影响，网页终端中的程序仍在网页界面停止时结束。
+3. 未指定事件的通知渠道（接收全部事件）此后也会收到后台会话的通知。不需要时在“系统”页修改该渠道的事件；命令行中先 `notify rm`，再 `notify add --events …`。
+
+---
+
+Claude Code background sessions send notifications when they wait for confirmation or end, and can be stopped and removed in the web UI; programs in web terminals keep running when the web UI restarts, and web terminals can upload files and search their output; slots run a self-check after they are connected; the web UI can export the settings, start and stop slots in bulk, create a slot from an existing one, and shows the boot service status and the worker's resource usage.
+
+- **Background session notifications**: while the web UI or `watch` runs, the Claude Code background sessions in each slot are read every 30 seconds; when a session changes from running to waiting for confirmation, or completes or fails, a notification is sent for the new events `session-blocked` and `session-ended`, merged into one per round. By default a notification gives only the slot and the count; with 通知内容包含会话名称与目录 (include session names and directories, `notify add --with-session`) enabled for a channel, it lists each session's name and directory. Session names come from the task text and are sent to the push service. Sessions waiting for confirmation are also listed under 需要关注 (needs attention) on the overview.
+- **Managing background sessions in the web UI**: the session list on the 运维 (operations) tab of the slot details includes ended background sessions. Running ones can be stopped (after confirmation), and ended ones removed from the list; conversation transcripts are kept in both cases. Each background session shows its task and latest result. `slot sessions` gains a 最新结果 (latest result) column.
+- **Web terminals survive restarts**: programs in web terminals are now held by dtach in the worker. They keep running when the web UI stops or restarts; when the web UI starts again it reconnects to them and the page follows. Earlier output is not kept. This needs this release's worker image (see the upgrade steps); without dtach in the worker, programs still end when the web UI stops.
+- **Web terminals**: search the output (Ctrl+Shift+F), adjust the font size from 10 to 22 (saved in the browser), and use focus mode (Ctrl+Shift+Enter) to fill the window with the terminal.
+- **Uploading files**: 上传文件 (upload files) in the web terminal, dragging files into the terminal, or pasting a screenshot into it writes the files to `~/uploads/` in the slot's HOME and pastes the path into the current terminal for Claude Code to read. Each file can be up to 100 MB; a number is appended to duplicate names.
+- **Self-check after connecting**: after a slot is connected, the slot self-check runs once in the background while the web UI or `watch` runs, and failed items are flagged on the slot card and under 需要关注 (needs attention) on the overview. It is on by default; switch it with 槽位接线后自动自检 (self-check after connecting) on the 系统 (system) page or with `cc-cluster auto-check on|off`. A web UI running with `--watch 0` does not run it; the 系统 (system) page says so and gives the commands to turn it on.
+- **New slot from an existing one**: 以此为模板新建… (new from this template) in the slot card menu fills in the slot's project directory, route, resource limits, machine model and /proc display, read-only .git and host bridge. The name and exit are not copied, and a new identity is generated.
+- **Bulk start and stop**: the 批量操作 (bulk actions) menu on the 槽位 (slots) page starts all stopped slots or stops all running ones, one at a time; if one fails the rest continue, and the number of failures is summarized at the end. Manually disconnected slots are not included in 全部启动 (start all).
+- **Worker resource usage**: while a slot runs, the header of the slot details shows the worker's CPU (in cores) and memory usage with their limits below the live traffic, updated every 5 seconds.
+- **Boot service status**: the 系统 (system) page shows whether the systemd user service installed for this data directory is enabled at boot, its current state, and whether the web UI is run by it; if it is not installed, the install command is given, and if linger is off, the command to turn it on.
+- **Export in the web UI**: 备份与迁移 (backup and migration) on the 系统 (system) page exports the settings, optionally with each slot's HOME, as a browser download. Importing still uses `cc-cluster import`.
+- **Node pool**: shows speeds and can sort by speed; 测试速度 (test speed) tests up to 10 available nodes with the lowest latency in the current filter, after confirmation (up to 50 MB downloaded per node).
+- **Getting started**: when there is no exit, no slot, or no slot with Claude Code installed, the top of the overview lists three steps: add an exit, create a slot, open a terminal. It can be hidden.
+- **Web UI loading**: pages load on demand, and the main bundle drops from about 1000 KB to about 290 KB. The web server sends scripts, styles and other text files with gzip, and the browser caches files with a content hash in their name for a long time.
+- **Docs**: the English README now matches the Chinese one.
+
+To upgrade:
+
+1. Run `cc-cluster update`.
+2. This release adds dtach to the worker image; the gateway image is rebuilt with unchanged content, and the core is still Mihomo v1.19.33. To keep programs in web terminals running when the web UI stops or restarts, run `cc-cluster update --images` while the slots are idle, then recreate each slot's worker: `cc-cluster slot up <slot> --recreate` on the command line, or 重建 worker 并接线 (recreate worker and connect) for the slot in the web UI. Slot HOMEs (including installed Claude Code) and identities are kept, and existing gateways need no restart. Then run `cc-cluster images prune` to delete the old images. If you do not update the images, everything else works, and programs in web terminals still end when the web UI stops.
+3. Notification channels without an event list (which receive all events) now also receive the background session notifications. If you do not want them, change the channel's events on the 系统 (system) page; on the command line, run `notify rm` and then `notify add --events …`.
+
 ## v0.0.12
 
 镜像只在其内容有改动的版本中更新；新建槽位时可直接启动，停止或重建 worker 前的确认计入网页终端中的 shell，槽位详情中的链路改为竖排。
