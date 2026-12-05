@@ -32,7 +32,7 @@ func interruptible(sessions []engine.ClaudeSession) (bg, fg int) {
 // interruptNote 说明槽内将被中断的会话，如“1 个正在执行的后台会话、1 个交互式会话、1 个网页终端中的 shell”；
 // 没有时为空。claude 报告其中是否有 Claude Code 的会话（它们的对话记录保留）。
 // worker 未运行、槽内没有安装 Claude Code 或查询失败时，Claude Code 的会话不计入。
-// 网页终端中的 Claude Code 已作为交互式会话计入；其中的 shell 从本机运行的网页界面读取。
+// 网页终端中的 Claude Code 已作为交互式会话计入；其中的 shell 见 webShells。
 func (a *app) interruptNote(ctx context.Context, eng *engine.Engine, slot string) (note string, claude bool) {
 	var parts []string
 	if sessions, err := eng.ClaudeSessions(ctx, slot, "", false); err == nil {
@@ -45,51 +45,67 @@ func (a *app) interruptNote(ctx context.Context, eng *engine.Engine, slot string
 		}
 	}
 	claude = len(parts) > 0
-	if n := webShells(ctx, a.dataDir, slot); n > 0 {
+	held, _ := eng.WebTerminals(ctx, slot)
+	if n := webShells(ctx, a.dataDir, slot, held); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d 个网页终端中的 shell", n))
 	}
 	return strings.Join(parts, "、"), claude
 }
 
-// webShells 统计本机运行的网页界面中，槽位 slot 的网页终端里运行 shell 的个数。
-// 网页界面未运行时没有网页终端；读取失败时同样为 0，不妨碍停止与重建。
-func webShells(ctx context.Context, dataDir, slot string) int {
+// webShells 统计槽位 slot 的网页终端里运行 shell 的个数：held 是 worker 中由 dtach 持有的终端（网页界面未运行时同样存在），
+// 再加上本机运行的网页界面列出的终端（worker 中没有 dtach 时，终端只在网页界面中），按终端 ID 去重。
+// 读取失败的部分不计，不妨碍停止与重建。
+func webShells(ctx context.Context, dataDir, slot string, held []engine.TerminalInfo) int {
+	ids := map[string]bool{}
+	for _, t := range held {
+		if t.Kind == engine.TermShell {
+			ids[t.ID] = true
+		}
+	}
+	for _, t := range webTerminals(ctx, dataDir) {
+		if t.Slot == slot && t.Kind == engine.TermShell {
+			ids[t.ID] = true
+		}
+	}
+	return len(ids)
+}
+
+// webTerm 是本机运行的网页界面列出的一个终端。
+type webTerm struct {
+	ID   string `json:"id"`
+	Slot string `json:"slot"`
+	Kind string `json:"kind"`
+}
+
+// webTerminals 读取本机运行的网页界面中的终端；网页界面未运行或读取失败时为空。
+func webTerminals(ctx context.Context, dataDir string) []webTerm {
 	if dataDir == "" {
-		return 0
+		return nil
 	}
 	r, ok := runningWeb(dataDir)
 	if !ok || r.Token == "" {
-		return 0
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/terminals", r.Port), nil)
 	if err != nil {
-		return 0
+		return nil
 	}
 	req.Header.Set(web.TokenHeader, r.Token)
 	// 不经代理：访问的是本机。
 	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
 	if err != nil {
-		return 0
+		return nil
 	}
 	defer resp.Body.Close()
 	var out struct {
-		Data []struct {
-			Slot string `json:"slot"`
-			Kind string `json:"kind"`
-		} `json:"data"`
+		Data []webTerm `json:"data"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out) != nil {
-		return 0
+		return nil
 	}
-	n := 0
-	for _, t := range out.Data {
-		if t.Slot == slot && t.Kind == engine.TermShell {
-			n++
-		}
-	}
-	return n
+	return out.Data
 }
 
 // confirmInterrupt 在有终端、且槽内有会被中断的会话时请使用者确认；what 是将要做的操作，如“停止槽位”。

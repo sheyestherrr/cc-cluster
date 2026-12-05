@@ -134,7 +134,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	s.ctx.Store(&ctx)
 	defer s.fwd.stopAll()
-	// 退出时像关闭普通终端一样结束网页终端中的程序。
+	// 退出时断开网页终端：程序由 worker 中的 dtach 继续持有，下次启动时接管（见 terminal.go）。
 	defer s.terms.closeAll()
 	srv := &http.Server{Handler: s.Handler(addr.Port), ReadHeaderTimeout: 10 * time.Second}
 	open := func(ctx context.Context) (*engine.Engine, error) {
@@ -148,6 +148,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		}
 		return engine.New(st, dk, io.Discard)
 	}
+	// 接管上一次运行时留下的网页终端。
+	go s.adoptTerminals(ctx, open, s.terms.adopting())
 	// 网页开着的时候顺带做持续检测：隔一段时间看一眼各槽的连通性与出口，出口变了就断网保持。
 	// 同时读取后台会话的状态：转为等待确认或结束时发通知。
 	if !s.opt.NoWatch {

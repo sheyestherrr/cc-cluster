@@ -36,7 +36,6 @@ import (
 	"github.com/sheyestherrr/cc-cluster/internal/forward"
 	"github.com/sheyestherrr/cc-cluster/internal/model"
 	"github.com/sheyestherrr/cc-cluster/internal/store"
-	"github.com/sheyestherrr/cc-cluster/internal/web"
 )
 
 const (
@@ -1318,87 +1317,60 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("网页终端", func(t *testing.T) {
 		e.t = t
-		srv, err := web.New(web.Options{DataDir: e.st.Dir(), Version: "e2e", NoWatch: true, NoSample: true, NoUpdateCheck: true})
-		must(t, err)
-		hs := httptest.NewUnstartedServer(nil)
-		port := hs.Listener.Addr().(*net.TCPAddr).Port
-		hs.Config.Handler = srv.Handler(port)
-		hs.Start()
-		defer hs.Close()
-		call := func(method, path, body string) (int, string) {
-			req, _ := http.NewRequestWithContext(e.ctx, method, hs.URL+path, strings.NewReader(body))
-			req.Header.Set(web.TokenHeader, srv.Token())
-			resp, err := http.DefaultClient.Do(req)
-			must(t, err)
-			defer resp.Body.Close()
-			b, _ := io.ReadAll(resp.Body)
-			return resp.StatusCode, string(b)
-		}
-		var opened struct {
-			Data struct{ ID, Dir string } `json:"data"`
-		}
-		code, body := call("POST", "/api/slots/b/terminals", `{"kind":"shell","rows":30,"cols":100}`)
-		if code != 200 || json.Unmarshal([]byte(body), &opened) != nil || opened.Data.ID == "" {
-			t.Fatalf("打开终端: %d %s", code, body)
-		}
+		// 槽位 b 用网关镜像作 worker 镜像，其中没有 dtach：网页终端沿用直接运行的做法，网页界面退出时程序随之结束。
+		// dtach 持有的情形见“网页终端由dtach持有”。
+		ctx, cancel := context.WithTimeout(e.ctx, 2*time.Minute)
+		defer cancel()
+		wt := &webTest{e: e, ctx: ctx}
+		w1 := wt.start()
+		id, dir := wt.open(w1, "b")
 		// 没有安装 Claude Code、也没有选安装方式时，说明须选择安装方式，不打开终端。
-		if code, body := call("POST", "/api/slots/b/terminals", `{"kind":"claude"}`); code == 200 || !strings.Contains(body, "尚未安装 Claude Code") {
+		if code, body := wt.call(w1, "POST", "/api/slots/b/terminals", `{"kind":"claude"}`); code == 200 || !strings.Contains(body, "尚未安装 Claude Code") {
 			t.Fatalf("未安装 Claude Code 时应报错: %d %s", code, body)
 		}
-		var tk struct {
-			Data struct{ Ticket string } `json:"data"`
-		}
-		_, body = call("POST", "/api/terminals/"+opened.Data.ID+"/ticket", "")
-		must(t, json.Unmarshal([]byte(body), &tk))
-		ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
-		defer cancel()
-		ws, _, err := websocket.Dial(ctx, fmt.Sprintf("ws://127.0.0.1:%d/api/terminals/%s/ws?ticket=%s&from=-1", port, opened.Data.ID, tk.Data.Ticket),
-			&websocket.DialOptions{HTTPHeader: http.Header{"Origin": {fmt.Sprintf("http://127.0.0.1:%d", port)}}})
-		must(t, err)
-		defer ws.CloseNow()
-		var out strings.Builder
-		readUntil := func(what, pattern string) {
-			t.Helper()
-			re := regexp.MustCompile(pattern)
-			for !re.MatchString(out.String()) {
-				typ, p, err := ws.Read(ctx)
-				if err != nil {
-					t.Fatalf("%s：读取终端输出失败（%v），已收到 %q", what, err, truncateForLog(out.String()))
-				}
-				if typ == websocket.MessageBinary {
-					out.Write(p)
-				} else if strings.Contains(string(p), `"exit"`) {
-					out.WriteString("<exit>")
-				}
-			}
-		}
-		input := func(s string) { must(t, ws.Write(ctx, websocket.MessageBinary, []byte(s))) }
+		v1 := wt.connect(w1, id, -1)
 
 		// 登录 shell 在槽位的目录中运行，带终端，TERM 为 xterm-256color，尺寸为打开时给出的值。
-		input("echo T1-$((6*7)) $TERM $COLORTERM; tty; stty size; pwd; echo $$ >/tmp/e2e-term-shell; sleep 1234 & echo $! >/tmp/e2e-term-sleep\r")
-		readUntil("运行命令", `T1-42 xterm-256color truecolor\r\n/dev/pts/\d+\r\n30 100\r\n`+regexp.QuoteMeta(opened.Data.Dir))
+		wt.input(v1, "echo T1-$((6*7)) $TERM $COLORTERM; tty; stty size; pwd; echo $$ >/tmp/e2e-term-shell; sleep 1234 & echo $! >/tmp/e2e-term-sleep\r")
+		wt.readUntil(v1, "运行命令", `T1-42 xterm-256color truecolor\r\n/dev/pts/\d+\r\n30 100\r\n`+regexp.QuoteMeta(dir))
 		// 调整尺寸后程序读到新的尺寸。
-		must(t, ws.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","rows":40,"cols":120}`)))
+		must(t, v1.ws.Write(ctx, websocket.MessageText, []byte(`{"type":"resize","rows":40,"cols":120}`)))
 		time.Sleep(300 * time.Millisecond)
-		input("stty size\r")
-		readUntil("调整尺寸", `40 120\r\n`)
+		wt.input(v1, "stty size\r")
+		wt.readUntil(v1, "调整尺寸", `40 120\r\n`)
 		shellPID := strings.TrimSpace(e.wsh("b", "cat /tmp/e2e-term-shell"))
 		sleepPID := strings.TrimSpace(e.wsh("b", "cat /tmp/e2e-term-sleep"))
-		alive := func() string {
-			return e.wsh("b", "for p in "+shellPID+" "+sleepPID+"; do kill -0 $p 2>/dev/null && echo alive || echo gone; done | tr '\\n' ' '")
-		}
-		e.expect("终端中的进程在运行", `^alive alive\s*$`, alive())
+		e.expect("终端中的进程在运行", `^alive alive\s*$`, wt.alive("b", shellPID, sleepPID))
 
-		// 在网页中关闭：查看端收到结束的消息，shell 与它启动的后台进程都结束（与关闭普通终端相同）。
-		if code, body := call("DELETE", "/api/terminals/"+opened.Data.ID, ""); code != 200 {
+		// 在网页中关闭：查看端收到结束的消息，shell 与它启动的后台进程都结束（与关闭普通终端相同），记录目录删除。
+		if code, body := wt.call(w1, "DELETE", "/api/terminals/"+id, ""); code != 200 {
 			t.Fatalf("关闭终端: %d %s", code, body)
 		}
-		readUntil("关闭后", `<exit>`)
+		wt.readUntil(v1, "关闭后", `<exit>`)
 		time.Sleep(time.Second)
-		e.expect("关闭后终端中的进程都已结束", `^gone gone\s*$`, alive())
-		if _, body := call("GET", "/api/terminals", ""); strings.Contains(body, opened.Data.ID) {
-			t.Fatalf("关闭后不应在列表中: %s", body)
+		e.expect("关闭后终端中的进程都已结束", `^gone gone\s*$`, wt.alive("b", shellPID, sleepPID))
+		e.expect("关闭后记录目录已删除", `^gone\s*$`, e.wsh("b", "[ -e /tmp/.cc-term/"+id+" ] && echo exists || echo gone"))
+		if wt.listed(w1, id) {
+			t.Fatal("关闭后不应在列表中")
 		}
+
+		// 网页界面退出：查看端只是断开，不收到结束的消息；没有 dtach，程序随之结束，再次启动后没有可接管的终端。
+		id2, _ := wt.open(w1, "b")
+		v2 := wt.connect(w1, id2, -1)
+		wt.input(v2, "echo $$ >/tmp/e2e-term-shell2; echo T2-$((6*7))\r")
+		wt.readUntil(v2, "第二个终端运行命令", `T2-42\r\n`)
+		shell2 := strings.TrimSpace(e.wsh("b", "cat /tmp/e2e-term-shell2"))
+		w1.stop()
+		wt.readUntil(v2, "网页界面退出后", `<closed>$`)
+		if strings.Contains(v2.out.String(), "<exit>") {
+			t.Fatal("网页界面退出时不应发送结束的消息")
+		}
+		e.expect("没有 dtach 时网页界面退出后程序结束", `^gone\s*$`, wt.alive("b", shell2))
+		w2 := wt.start()
+		if wt.listed(w2, id2) {
+			t.Fatal("没有 dtach 时不应接管终端")
+		}
+		w2.stop()
 	})
 
 	t.Run(".git只读", func(t *testing.T) {
@@ -2044,6 +2016,98 @@ func TestEndToEnd(t *testing.T) {
 		}
 		must(t, e.eng.TmuxKill(e.ctx, "t"))
 		must(t, e.eng.SlotRemove(e.ctx, "t", true))
+	})
+
+	t.Run("网页终端由dtach持有", func(t *testing.T) {
+		e.t = t
+		wimg := os.Getenv("CC_E2E_WORKER_IMAGE")
+		if wimg == "" {
+			wimg = model.DefaultWorkerImage
+		}
+		if has, err := e.dk.ImageExists(e.ctx, wimg); err != nil || !has {
+			t.Skipf("本地没有 worker 镜像 %s；先执行 make image-worker", wimg)
+		}
+		proj := filepath.Join(filepath.Dir(e.bin), "term-proj")
+		must(t, os.RemoveAll(proj))
+		must(t, os.MkdirAll(proj, 0o755))
+		t.Cleanup(func() { _ = e.eng.SlotRemove(e.ctx, "dt", true) })
+		_, _, err := e.eng.AddSlot(e.ctx, model.Slot{
+			ID: "dt", Gateway: "main", Landing: "la", Shell: "/bin/bash", UID: os.Getuid(), GID: os.Getgid(),
+			Image: wimg, Mounts: []model.Mount{{Source: proj, Target: proj}},
+		}, engine.SlotOptions{})
+		must(t, err)
+		_, err = e.eng.SlotUp(e.ctx, "dt", engine.UpOptions{})
+		must(t, err)
+		if out := e.wsh("dt", "command -v dtach || echo missing"); strings.Contains(out, "missing") {
+			t.Skipf("worker 镜像 %s 里没有 dtach；先执行 make image-worker 重建", wimg)
+		}
+
+		ctx, cancel := context.WithTimeout(e.ctx, 2*time.Minute)
+		defer cancel()
+		wt := &webTest{e: e, ctx: ctx}
+		w1 := wt.start()
+		id, dir := wt.open(w1, "dt")
+		v1 := wt.connect(w1, id, -1)
+		wt.input(v1, "echo $$ >/tmp/e2e-dt-shell; sleep 1234 & echo $! >/tmp/e2e-dt-sleep; echo T1-$((6*7)) $TERM; stty size\r")
+		wt.readUntil(v1, "运行命令", `T1-42 xterm-256color\r\n30 100\r\n`)
+		shellPID := strings.TrimSpace(e.wsh("dt", "cat /tmp/e2e-dt-shell"))
+		sleepPID := strings.TrimSpace(e.wsh("dt", "cat /tmp/e2e-dt-sleep"))
+		e.expect("终端中的进程在运行", `^alive alive\s*$`, wt.alive("dt", shellPID, sleepPID))
+		// 程序由 dtach 持有：dtach -c 的进程有两个（主进程与客户端），重新连接的客户端是 dtach -a。
+		rec := "/tmp/.cc-term/" + id
+		dtach := func(mode string) string {
+			return e.wsh("dt", "ps -eo args | grep -c '^dtach "+mode+" "+rec+"/sock' || true")
+		}
+		e.expect("dtach 的主进程与客户端", `^2\s*$`, dtach("-c"))
+		e.expect("记录目录的权限", `^700\s*$`, e.wsh("dt", "stat -c %a "+rec))
+
+		// 网页界面退出：查看端只是断开，不收到结束的消息；客户端结束，程序继续运行。
+		w1.stop()
+		wt.readUntil(v1, "网页界面退出后", `<closed>$`)
+		if strings.Contains(v1.out.String(), "<exit>") {
+			t.Fatal("网页界面退出时不应发送结束的消息")
+		}
+		e.expect("网页界面退出后终端中的进程仍在运行", `^alive alive\s*$`, wt.alive("dt", shellPID, sleepPID))
+		e.expect("网页界面退出后只剩 dtach 的主进程", `^1\s*$`, dtach("-c"))
+
+		// 再次启动：接管该终端，ID 与目录不变。页面带着旧的位置重新连接时回放，之后可以继续输入，仍是原来的 shell。
+		w2 := wt.start()
+		if _, body := wt.call(w2, "GET", "/api/terminals", ""); !strings.Contains(body, `"id":"`+id+`"`) || !strings.Contains(body, `"dir":"`+dir+`"`) {
+			t.Fatalf("重启后的终端列表: %s", body)
+		}
+		v2 := wt.connect(w2, id, int64(v1.out.Len()))
+		wt.readUntil(v2, "重新连接", `<replay>`)
+		wt.input(v2, "echo T2-$((6*7)) $$\r")
+		wt.readUntil(v2, "接管后运行命令", `T2-42 `+shellPID+`\r\n`)
+		e.expect("接管后的客户端", `^1\s*$`, dtach("-a"))
+
+		// 上一个网页界面被强制结束（来不及断开）时，下一个接管时结束它留下的客户端。这里不停止 w2，直接再启动一个：
+		// w2 的客户端被结束，其中的查看端收到结束的消息；程序仍在运行，由 w3 接管。
+		w3 := wt.start()
+		if !wt.listed(w3, id) {
+			t.Fatal("再次接管后应在列表中")
+		}
+		wt.readUntil(v2, "客户端被结束后", `<exit>`)
+		e.expect("再次接管后只有一个客户端", `^1\s*$`, dtach("-a"))
+		e.expect("客户端被结束后程序仍在运行", `^alive alive\s*$`, wt.alive("dt", shellPID, sleepPID))
+		v3 := wt.connect(w3, id, -1)
+		wt.input(v3, "echo T3-$((6*7))\r")
+		wt.readUntil(v3, "再次接管后运行命令", `T3-42\r\n`)
+
+		// 在网页中关闭：查看端收到结束的消息，shell 与它启动的后台进程都结束，dtach 退出，记录目录删除。
+		if code, body := wt.call(w3, "DELETE", "/api/terminals/"+id, ""); code != 200 {
+			t.Fatalf("关闭终端: %d %s", code, body)
+		}
+		wt.readUntil(v3, "关闭后", `<exit>`)
+		time.Sleep(time.Second)
+		e.expect("关闭后终端中的进程都已结束", `^gone gone\s*$`, wt.alive("dt", shellPID, sleepPID))
+		e.expect("关闭后 dtach 已退出", `^0\s*$`, dtach("-[ac]"))
+		e.expect("关闭后记录目录已删除", `^gone\s*$`, e.wsh("dt", "[ -e "+rec+" ] && echo exists || echo gone"))
+		if wt.listed(w3, id) {
+			t.Fatal("关闭后不应在列表中")
+		}
+		w2.stop()
+		w3.stop()
 	})
 
 	t.Run("导出导入与环境检查", func(t *testing.T) {

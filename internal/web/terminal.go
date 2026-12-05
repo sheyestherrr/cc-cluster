@@ -21,7 +21,10 @@ import (
 
 // 网页终端：容器内的终端由网页进程持有，浏览器只是它的查看端。关闭页面、页面隐藏或网络中断时只是不再显示，
 // 容器内的程序照常运行。重新连接时，断开期间的输出仍在缓冲中的只补发这一段；否则回放缓冲中最近的输出，
-// 再由查看端请求重绘。在网页中关闭终端或网页进程退出时，像关闭普通终端一样结束其中的程序（见 engine.EndTerminal）。
+// 再由查看端请求重绘。在网页中关闭终端时，像关闭普通终端一样结束其中的程序（见 engine.EndWebTerminal）。
+//
+// 网页进程退出时只断开：程序由 worker 中的 dtach 继续持有，下一个网页进程启动时接管（见 engine.DetachedTerminals），
+// 终端的 ID 不变，页面随之重新连接；画面由程序重绘，此前的输出不保留。worker 中没有 dtach 时，程序随网页进程退出而结束。
 //
 // 连接：页面先用访问令牌换一张一次性的票据，再带着票据建立 WebSocket（浏览器的 WebSocket 不能带自定义请求头）。
 // 下行的终端输出是二进制帧，原样转发，不压缩；控制消息是文本帧中的 JSON。上行的键盘输入是二进制帧。
@@ -36,6 +39,7 @@ const (
 	writeTimeout = 10 * time.Second
 	inputLimit   = 1 << 20 // 一条上行消息的上限（粘贴大段文字）
 	endTimeout   = 10 * time.Second
+	adoptTimeout = 15 * time.Second // 接管上一个网页进程留下的终端所用的时间上限
 )
 
 // termBackend 是终端在容器一侧的操作；测试中用假的替换。
@@ -44,8 +48,8 @@ type termBackend interface {
 	Resize(rows, cols int) error
 	// ExitCode 在程序结束后返回退出码；读不到时 ok 为假。
 	ExitCode() (code int, ok bool)
-	// End 在终端结束时清理；hangup 为真时先像关闭终端一样结束其中的程序。
-	End(hangup bool)
+	// End 在终端结束时清理，方式见 engine.TermEnd。
+	End(how engine.TermEnd)
 }
 
 // engineTerm 是经引擎打开的终端。
@@ -70,10 +74,10 @@ func (t engineTerm) ExitCode() (int, bool) {
 	return t.eng.TerminalExitCode(ctx, t.Terminal)
 }
 
-func (t engineTerm) End(hangup bool) {
+func (t engineTerm) End(how engine.TermEnd) {
 	ctx, cancel := context.WithTimeout(context.Background(), endTimeout)
 	defer cancel()
-	_ = t.eng.EndTerminal(ctx, t.Slot, t.File, hangup)
+	_ = t.eng.EndWebTerminal(ctx, t.Terminal, how)
 }
 
 // termView 是接口中的一个终端。
@@ -93,6 +97,8 @@ type terminals struct {
 	all     map[string]*term
 	tickets map[string]ticket
 	closed  bool
+	// ready 在没有进行接管时是关闭的（见 adopting）。
+	ready chan struct{}
 }
 
 type ticket struct {
@@ -101,7 +107,31 @@ type ticket struct {
 }
 
 func newTerminals() *terminals {
-	return &terminals{all: map[string]*term{}, tickets: map[string]ticket{}}
+	ready := make(chan struct{})
+	close(ready)
+	return &terminals{all: map[string]*term{}, tickets: map[string]ticket{}, ready: ready}
+}
+
+// adopting 标记开始接管上一个网页进程留下的终端，返回接管结束时调用的函数。接管结束前，终端的列表、打开、关闭
+// 与票据都先等它（见 wait）：否则网页界面刚重启时，重新连接的页面会被告知终端已结束，新打开的终端也会与接管冲突。
+func (ts *terminals) adopting() (done func()) {
+	ch := make(chan struct{})
+	ts.mu.Lock()
+	ts.ready = ch
+	ts.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { close(ch) }) }
+}
+
+// wait 等接管结束，或 ctx 结束。
+func (ts *terminals) wait(ctx context.Context) {
+	ts.mu.Lock()
+	ch := ts.ready
+	ts.mu.Unlock()
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
 }
 
 // full 报告是否已达上限。
@@ -115,18 +145,38 @@ var errTermFull = fmt.Errorf("网页终端已达上限（%d 个）；请先关�
 
 // add 登记一个新打开的终端并开始转发；达到上限或网页进程正在退出时结束它并报错。
 func (ts *terminals) add(v termView, be termBackend, rows, cols int) (*term, error) {
-	t := &term{view: v, be: be, ring: newRing(termBuffer), viewers: map[*viewer]struct{}{},
+	return ts.put(v, be, rows, cols, false)
+}
+
+// adopt 登记一个接管来的终端。登记不了时只断开，不结束其中的程序。
+//
+// 它的输出位置从当前时间的微秒数开始计，大于页面在上一个网页进程中收到的位置（那里每微秒输出超过一个字节才会追上）：
+// 页面带着旧的位置重新连接时，这个位置早于缓冲的开头，于是回放缓冲中的全部输出并请求重绘，不会按旧的位置补发。
+func (ts *terminals) adopt(v termView, be termBackend, rows, cols int) (*term, error) {
+	return ts.put(v, be, rows, cols, true)
+}
+
+func (ts *terminals) put(v termView, be termBackend, rows, cols int, adopted bool) (*term, error) {
+	r, fail := newRing(termBuffer), engine.TermHangup
+	if adopted {
+		r, fail = newRingAt(termBuffer, time.Now().UnixMicro()), engine.TermDetach
+	}
+	t := &term{view: v, be: be, ring: r, viewers: map[*viewer]struct{}{},
 		rows: rows, cols: cols, in: make(chan []byte, viewerQueue), done: make(chan struct{})}
 	ts.mu.Lock()
 	switch {
 	case ts.closed:
 		ts.mu.Unlock()
-		t.end(true)
+		t.end(fail)
 		return nil, errors.New("网页界面正在退出")
 	case len(ts.all) >= termMax:
 		ts.mu.Unlock()
-		t.end(true)
+		t.end(fail)
 		return nil, errTermFull
+	case ts.all[v.ID] != nil:
+		ts.mu.Unlock()
+		t.end(fail)
+		return nil, fmt.Errorf("终端 %s 已存在", v.ID)
 	}
 	ts.all[v.ID] = t
 	ts.mu.Unlock()
@@ -196,7 +246,8 @@ func (ts *terminals) redeem(id, k string) *term {
 	return ts.all[id]
 }
 
-// closeAll 在网页进程退出时结束全部终端，至多等 endTimeout。
+// closeAll 在网页进程退出时断开全部终端，至多等 endTimeout：程序由 dtach 继续持有，下一个网页进程启动时接管；
+// worker 中没有 dtach 时程序随之结束。
 func (ts *terminals) closeAll() {
 	ts.mu.Lock()
 	ts.closed = true
@@ -210,7 +261,7 @@ func (ts *terminals) closeAll() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			t.end(true)
+			t.leave()
 		}()
 	}
 	done := make(chan struct{})
@@ -234,6 +285,7 @@ type term struct {
 	viewers    map[*viewer]struct{}
 	rows, cols int
 	exit       []byte // 结束时发给查看端的消息；结束前为空
+	leaving    bool   // 网页进程退出时断开（见 leave）
 
 	in      chan []byte
 	done    chan struct{}
@@ -272,15 +324,23 @@ func (t *term) snapshot() termView {
 	return v
 }
 
-// end 结束终端，只执行一次：hangup 为真时（在网页中关闭、网页进程退出）先结束其中的程序。
-func (t *term) end(hangup bool) {
+// end 结束终端，只执行一次，方式见 engine.TermEnd。
+func (t *term) end(how engine.TermEnd) {
 	t.endOnce.Do(func() {
-		t.be.End(hangup)
+		t.be.End(how)
 		_ = t.be.Close()
 	})
 }
 
-// readLoop 把终端的输出写进缓冲并转给各查看端，直到程序结束。
+// leave 在网页进程退出时断开终端。查看端只是断开连接，不会收到结束的消息，随后重新连接到下一个网页进程。
+func (t *term) leave() {
+	t.mu.Lock()
+	t.leaving = true
+	t.mu.Unlock()
+	t.end(engine.TermDetach)
+}
+
+// readLoop 把终端的输出写进缓冲并转给各查看端，直到程序结束或终端断开。
 func (t *term) readLoop() {
 	buf := make([]byte, termChunk)
 	for {
@@ -299,11 +359,22 @@ func (t *term) readLoop() {
 		}
 	}
 	close(t.done)
+	t.mu.Lock()
+	leaving := t.leaving
+	if leaving {
+		for v := range t.viewers {
+			v.kick()
+		}
+	}
+	t.mu.Unlock()
+	if leaving {
+		return
+	}
 	msg := map[string]any{"type": "exit"}
 	if code, ok := t.be.ExitCode(); ok {
 		msg["code"] = code
 	}
-	t.end(false)
+	t.end(engine.TermCleanup)
 	b, _ := json.Marshal(msg)
 	t.mu.Lock()
 	t.exit = b
@@ -367,11 +438,11 @@ func (t *term) redraw() {
 
 // attach 登记一个查看端，返回先要发给它的内容：from 是它已收到的输出的位置，这之后的输出仍在缓冲中时只补发这一段
 // （mode 为 delta），否则发送缓冲中的全部输出（mode 为 replay，查看端须先清空画面）。在同一把锁下取出缓冲并登记，
-// 之后的输出进入查看端的队列，不丢也不重复。程序已结束时 v 为 nil。
+// 之后的输出进入查看端的队列，不丢也不重复。程序已结束或终端已断开时 v 为 nil。
 func (t *term) attach(from int64) (v *viewer, hello []byte, data []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.exit != nil {
+	if t.exit != nil || t.leaving {
 		return nil, nil, nil
 	}
 	mode, pos := "delta", from
@@ -394,7 +465,10 @@ func (t *term) detach(v *viewer) {
 
 // ---- 接口 ----
 
-func (s *Server) termList(*call) (any, error) { return s.terms.list(), nil }
+func (s *Server) termList(c *call) (any, error) {
+	s.terms.wait(c.ctx)
+	return s.terms.list(), nil
+}
 
 func (s *Server) termOpen(c *call) (any, error) {
 	var in struct {
@@ -411,20 +485,22 @@ func (s *Server) termOpen(c *call) (any, error) {
 	if in.Rows < 1 || in.Cols < 1 || in.Rows > 1000 || in.Cols > 1000 {
 		in.Rows, in.Cols = 24, 80
 	}
+	s.terms.wait(c.ctx)
 	if s.terms.full() {
 		return nil, errTermFull
 	}
+	token, err := NewToken()
+	if err != nil {
+		return nil, err
+	}
+	id := "t" + token[:11]
 	t, err := c.eng.StartTerminal(c.ctx, c.id, engine.TerminalRequest{
-		Dir: in.Dir, Kind: in.Kind, Attach: in.Attach, Install: in.Install, Rows: in.Rows, Cols: in.Cols,
+		ID: id, Dir: in.Dir, Kind: in.Kind, Attach: in.Attach, Install: in.Install, Rows: in.Rows, Cols: in.Cols,
 	})
 	if err != nil {
 		return nil, err
 	}
-	id, err := NewToken()
-	if err != nil {
-		return nil, err
-	}
-	v := termView{ID: "t" + id[:11], Slot: c.id, Dir: t.Dir, Kind: in.Kind, Attach: in.Attach, Started: time.Now()}
+	v := termView{ID: id, Slot: c.id, Dir: t.Info.Dir, Kind: in.Kind, Attach: in.Attach, Started: t.Info.Started}
 	if _, err := s.terms.add(v, engineTerm{Terminal: t, eng: c.eng}, in.Rows, in.Cols); err != nil {
 		return nil, err
 	}
@@ -432,20 +508,49 @@ func (s *Server) termOpen(c *call) (any, error) {
 }
 
 func (s *Server) termClose(c *call) (any, error) {
+	s.terms.wait(c.ctx)
 	t := s.terms.get(c.id)
 	if t == nil {
 		return nil, fmt.Errorf("终端 %s 不存在或已结束", c.id)
 	}
-	t.end(true)
+	t.end(engine.TermHangup)
 	return nil, nil
 }
 
 func (s *Server) termTicket(c *call) (any, error) {
+	s.terms.wait(c.ctx)
 	k, err := s.terms.issue(c.id)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]string{"ticket": k}, nil
+}
+
+// adoptTerminals 接管上一个网页进程留下的终端：列出各槽位的 worker 中仍由 dtach 持有的网页终端，重新连接，
+// 至多用 adoptTimeout。结束时调用 done。
+func (s *Server) adoptTerminals(ctx context.Context, open func(context.Context) (*engine.Engine, error), done func()) {
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, adoptTimeout)
+	defer cancel()
+	e, err := open(ctx)
+	if err != nil {
+		return
+	}
+	infos, err := e.DetachedTerminals(ctx)
+	if err != nil {
+		return
+	}
+	for _, info := range infos {
+		if info.Rows < 1 || info.Cols < 1 || info.Rows > 1000 || info.Cols > 1000 {
+			info.Rows, info.Cols = 24, 80
+		}
+		t, err := e.ResumeTerminal(ctx, info)
+		if err != nil {
+			continue
+		}
+		v := termView{ID: info.ID, Slot: info.Slot, Dir: info.Dir, Kind: info.Kind, Attach: info.Attach, Started: info.Started}
+		_, _ = s.terms.adopt(v, engineTerm{Terminal: t, eng: e}, info.Rows, info.Cols)
+	}
 }
 
 // termSocket 是查看端的 WebSocket：GET /api/terminals/{id}/ws?ticket=<票据>&from=<已收到的位置>。
@@ -573,11 +678,15 @@ func isExit(b []byte) bool {
 
 // ring 保留最近写入的 size 个字节，按自开始以来的位置读取。
 type ring struct {
-	b []byte
-	n int64 // 自开始以来写入的总字节数，即下一个字节的位置
+	b     []byte
+	n     int64 // 下一个字节的位置
+	first int64 // 第一个字节的位置
 }
 
 func newRing(size int) *ring { return &ring{b: make([]byte, size)} }
+
+// newRingAt 返回位置从 base 开始计的缓冲。
+func newRingAt(size int, base int64) *ring { return &ring{b: make([]byte, size), n: base, first: base} }
 
 func (r *ring) write(p []byte) {
 	size := int64(len(r.b))
@@ -593,7 +702,7 @@ func (r *ring) write(p []byte) {
 }
 
 // start 是缓冲中最早一个字节的位置。
-func (r *ring) start() int64 { return max(0, r.n-int64(len(r.b))) }
+func (r *ring) start() int64 { return max(r.first, r.n-int64(len(r.b))) }
 
 // since 返回从位置 from 到现在的输出；from 早于缓冲中最早的字节或晚于现在时 ok 为假。
 func (r *ring) since(from int64) ([]byte, bool) {

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/sheyestherrr/cc-cluster/internal/engine"
 )
 
 func TestRing(t *testing.T) {
@@ -56,7 +58,7 @@ type fakeTerm struct {
 	mu      sync.Mutex
 	input   bytes.Buffer
 	sizes   []string
-	hangups []bool
+	hangups []engine.TermEnd
 }
 
 func newFakeTerm() *fakeTerm {
@@ -79,16 +81,16 @@ func (f *fakeTerm) Resize(rows, cols int) error {
 	return nil
 }
 func (f *fakeTerm) ExitCode() (int, bool) { return 3, true }
-func (f *fakeTerm) End(hangup bool) {
+func (f *fakeTerm) End(how engine.TermEnd) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.hangups = append(f.hangups, hangup)
+	f.hangups = append(f.hangups, how)
 }
 
-func (f *fakeTerm) state() (string, []string, []bool) {
+func (f *fakeTerm) state() (string, []string, []engine.TermEnd) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.input.String(), append([]string(nil), f.sizes...), append([]bool(nil), f.hangups...)
+	return f.input.String(), append([]string(nil), f.sizes...), append([]engine.TermEnd(nil), f.hangups...)
 }
 
 // waitFor 等 cond 成立，至多 2 秒。
@@ -236,7 +238,7 @@ func TestTerminalSocket(t *testing.T) {
 		t.Fatalf("结束: %v %s", text, m)
 	}
 	_, _, hangups := ft.state()
-	if len(hangups) != 1 || !hangups[0] {
+	if len(hangups) != 1 || hangups[0] != engine.TermHangup {
 		t.Fatalf("应以 hangup 结束一次: %v", hangups)
 	}
 	waitFor(t, "从列表中移除", func() bool { return srv.terms.get("t1") == nil })
@@ -266,7 +268,7 @@ func TestTerminalEndsByItself(t *testing.T) {
 		t.Fatalf("查看端收到: %q", got)
 	}
 	_, _, hangups := ft.state()
-	if len(hangups) != 1 || hangups[0] {
+	if len(hangups) != 1 || hangups[0] != engine.TermCleanup {
 		t.Fatalf("自行结束时只清理、不 hangup: %v", hangups)
 	}
 	waitFor(t, "从列表中移除", func() bool { return srv.terms.get("t2") == nil })
@@ -287,12 +289,103 @@ func TestTerminalLimit(t *testing.T) {
 	if _, err := srv.terms.add(termView{ID: "over"}, extra, 24, 80); err != errTermFull {
 		t.Fatalf("超过上限应报错: %v", err)
 	}
-	if _, _, h := extra.state(); len(h) != 1 || !h[0] {
+	if _, _, h := extra.state(); len(h) != 1 || h[0] != engine.TermHangup {
 		t.Fatalf("超过上限的终端应被结束: %v", h)
 	}
 	srv.terms.closeAll()
 	if _, err := srv.terms.add(termView{ID: "late"}, newFakeTerm(), 24, 80); err == nil {
 		t.Fatal("退出后不应再接受终端")
+	}
+}
+
+func TestRingAt(t *testing.T) {
+	r := newRingAt(8, 1000)
+	if r.start() != 1000 {
+		t.Fatalf("start = %d", r.start())
+	}
+	for _, from := range []int64{0, 999, 1001} {
+		if _, ok := r.since(from); ok {
+			t.Fatalf("位置 %d 应不可用", from)
+		}
+	}
+	if b, ok := r.since(1000); !ok || len(b) != 0 {
+		t.Fatalf("since(1000) = %q %v", b, ok)
+	}
+	r.write([]byte("abcdefghij"))
+	if b, ok := r.since(r.start()); !ok || string(b) != "cdefghij" || r.start() != 1002 {
+		t.Fatalf("写满后: %q %v start=%d", b, ok, r.start())
+	}
+}
+
+// 网页进程退出时只断开：程序继续运行（TermDetach），查看端被断开、不收到结束的消息，此后不再接受查看端。
+func TestTerminalLeave(t *testing.T) {
+	srv, _ := newTestServer(t)
+	ft := newFakeTerm()
+	tm, err := srv.terms.add(termView{ID: "t3", Started: time.Now()}, ft, 24, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, _ := tm.attach(-1)
+	srv.terms.closeAll()
+	if _, _, h := ft.state(); len(h) != 1 || h[0] != engine.TermDetach {
+		t.Fatalf("应以 detach 结束一次: %v", h)
+	}
+	select {
+	case <-v.kicked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("查看端应被断开")
+	}
+	for len(v.out) > 0 {
+		if f := <-v.out; f.text {
+			t.Fatalf("断开时不应发送 %s", f.data)
+		}
+	}
+	if v, _, _ := tm.attach(-1); v != nil {
+		t.Fatal("断开后不应接受查看端")
+	}
+}
+
+// 接管：接管结束前，票据与列表先等它；接管来的终端以回放开始（页面在上一个网页进程中收到的位置不可用），
+// 登记不了时只断开。
+func TestTerminalAdopt(t *testing.T) {
+	srv, h := newTestServer(t)
+	done := srv.terms.adopting()
+	ft := newFakeTerm()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		if _, err := srv.terms.adopt(termView{ID: "t4", Kind: "claude", Started: time.Now()}, ft, 30, 100); err != nil {
+			t.Error(err)
+		}
+		done()
+	}()
+	if code, _, body := do(t, h, "POST", "/api/terminals/t4/ticket", "127.0.0.1:7878", srv.Token(), ""); code != 200 {
+		t.Fatalf("接管中取票据应等接管结束: %d %s", code, body)
+	}
+	if _, _, body := do(t, h, "GET", "/api/terminals", "127.0.0.1:7878", srv.Token(), ""); !strings.Contains(body, `"id":"t4"`) {
+		t.Fatalf("列表: %s", body)
+	}
+	tm := srv.terms.get("t4")
+	ft.Emit("redrawn")
+	waitFor(t, "输出进入缓冲", func() bool { return buffered(tm) == "redrawn" })
+	for _, from := range []int64{-1, 0, 7, 5 << 20} {
+		v, hello, data := tm.attach(from)
+		var m struct {
+			Mode       string
+			Pos        int64
+			Rows, Cols int
+		}
+		if v == nil || json.Unmarshal(hello, &m) != nil || m.Mode != "replay" || m.Pos < time.Now().Add(-time.Minute).UnixMicro() || string(data) != "redrawn" || m.Rows != 30 {
+			t.Fatalf("from=%d: %s %q", from, hello, data)
+		}
+		tm.detach(v)
+	}
+	srv.terms.closeAll()
+	late := newFakeTerm()
+	if _, err := srv.terms.adopt(termView{ID: "t5"}, late, 24, 80); err == nil {
+		t.Fatal("退出后不应再接管终端")
+	}
+	if _, _, h := late.state(); len(h) != 1 || h[0] != engine.TermDetach {
+		t.Fatalf("登记不了的接管终端应只断开: %v", h)
 	}
 }
 
