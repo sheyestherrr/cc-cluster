@@ -773,6 +773,8 @@ export const api = {
   terminalOpen: (slot: string, input: TermInput) => post<TermView>(`slots/${id(slot)}/terminals`, input),
   terminalClose: (term: string) => del(`terminals/${id(term)}`),
   terminalTicket: async (term: string) => (await post<{ ticket: string }>(`terminals/${id(term)}/ticket`)).data.ticket,
+  /** 导出下载用的一次性票据；随后以 GET ./api/export?ticket= 下载。 */
+  exportTicket: async (withHome: boolean) => (await post<{ ticket: string }>("export", { with_home: withHome })).data.ticket,
   upload: uploadFile,
 };
 

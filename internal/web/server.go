@@ -90,7 +90,9 @@ type Server struct {
 	fwd forwards
 	// terms 是网页进程持有的终端，见 terminal.go。
 	terms *terminals
-	ctx   atomic.Pointer[context.Context]
+	// exports 是导出下载的票据，见 export.go。
+	exports exportTickets
+	ctx     atomic.Pointer[context.Context]
 }
 
 // New 创建网页服务。没有给访问令牌时生成一个。
@@ -456,6 +458,8 @@ func (s *Server) Handler(port int) http.Handler {
 	api("DELETE /api/terminals/{id}", false, s.termClose)
 	api("POST /api/terminals/{id}/ticket", false, s.termTicket)
 	mux.HandleFunc("GET /api/terminals/{id}/ws", s.termSocket)
+	api("POST /api/export", false, s.exportStart)
+	mux.HandleFunc("GET /api/export", s.exportDownload)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "接口不存在"})
 	})

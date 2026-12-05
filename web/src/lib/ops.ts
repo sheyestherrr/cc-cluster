@@ -42,6 +42,7 @@ const names: Record<string, string> = {
   "notify.send": "发送通知",
   "cluster.exit-report": "设置出口评估",
   "cluster.auto-check": "设置自动自检",
+  export: "导出",
   "cluster.sub-test": "设置定期测试",
   "cluster.images": "更换镜像",
   "images.prune": "清理旧版本镜像",

@@ -84,7 +84,7 @@ cc-cluster completion install    # enable tab completion (optional)
 
 </details>
 
-**Data directory.** Slot HOMEs, identities and node configuration live in `~/.cc-cluster` by default. To put it elsewhere, set `CC_CLUSTER_DATA=/some/dir` or pass `--data-dir` each time. To back it up or move it to another directory or machine, export it to a single file with `cc-cluster export` and restore it with `cc-cluster import`; see the [CLI documentation](docs/cli.md#备份与迁移) (Chinese).
+**Data directory.** Slot HOMEs, identities and node configuration live in `~/.cc-cluster` by default. To put it elsewhere, set `CC_CLUSTER_DATA=/some/dir` or pass `--data-dir` each time. To back it up or move it to another directory or machine, export it to a single file with `cc-cluster export` (in the web UI, "备份与迁移" (Backup and migration) on the "系统" (System) page) and restore it with `cc-cluster import`; see the [CLI documentation](docs/cli.md#备份与迁移) (Chinese).
 
 **Upgrading.** Run `cc-cluster update`. It downloads the new release, verifies its checksum and replaces only the `cc-cluster` binary: slots, nodes, subscriptions and settings are unchanged, running containers are not affected, and a web UI running in the background is restarted on the new version. The web UI shows the current version at the top of the sidebar, with an indicator dot when a newer version is available; click it to see the latest version and the release notes. `cc-cluster update --check` only checks for updates. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 

@@ -84,7 +84,7 @@ cc-cluster completion install    # 启用命令补全（可选）
 
 </details>
 
-**数据目录**保存槽位的 HOME、身份与节点配置，默认为 `~/.cc-cluster`；可用环境变量 `CC_CLUSTER_DATA` 或参数 `--data-dir` 指定其他目录。备份，或迁移到其他目录、其他机器时，用 `cc-cluster export` 导出为一个文件，再用 `cc-cluster import` 恢复，见[命令行文档](docs/cli.md#备份与迁移)。
+**数据目录**保存槽位的 HOME、身份与节点配置，默认为 `~/.cc-cluster`；可用环境变量 `CC_CLUSTER_DATA` 或参数 `--data-dir` 指定其他目录。备份，或迁移到其他目录、其他机器时，用 `cc-cluster export` 导出为一个文件（网页界面中为“系统”页的“备份与迁移”），再用 `cc-cluster import` 恢复，见[命令行文档](docs/cli.md#备份与迁移)。
 
 **升级**：执行 `cc-cluster update`。它下载新版本并验证校验和，然后只替换 `cc-cluster` 二进制文件：槽位、节点、订阅与设置不变，运行中的容器不受影响，后台运行的网页界面自动重启为新版本。网页侧栏左上角显示当前版本，有新版本时版本号旁出现提示点；点击版本号可查看最新版本与更新说明。`cc-cluster update --check` 仅检查，不安装。各版本的变更见 [CHANGELOG.md](CHANGELOG.md)。
 

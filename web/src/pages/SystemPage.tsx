@@ -3,7 +3,9 @@
 import { CheckCircle2, Loader2, Pencil, RefreshCw, Stethoscope, Trash2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Field, FormGrid, SwitchItem } from "@/components/Form";
+import { ExportPanel } from "@/components/ExportPanel";
 import { NotifyPanel } from "@/components/NotifyPanel";
+import { PanelHead } from "@/components/PanelHead";
 import { ServiceStatus } from "@/components/ServiceStatus";
 import { ErrorBox, Page, PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -13,6 +15,7 @@ import { Input, Select } from "@/components/ui/input";
 import { useErrorToast, useToast } from "@/components/ui/toast";
 import { api, errorText, type Check, type OldImages, type Op, type State } from "@/lib/api";
 import { opDetail, opName } from "@/lib/ops";
+import { isRunning } from "@/lib/slot-state";
 import { bytesText, clockTime, cn, dateText, imageName } from "@/lib/utils";
 import { SUB_TEST_HINT, subTestOptions } from "@/pages/PoolPage";
 
@@ -32,17 +35,6 @@ function KV({ k, v, title, wide }: { k: string; v?: string; title?: string; wide
   );
 }
 
-function PanelHead({ title, hint, children }: { title: string; hint: string; children?: React.ReactNode }) {
-  return (
-    <div className="panel-head">
-      <div>
-        <h3>{title}</h3>
-        <p>{hint}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
 
 export function SystemPage({ state, loadError, refresh }: Props) {
   const [checks, setChecks] = useState<Check[] | null>(null);
@@ -211,6 +203,8 @@ export function SystemPage({ state, loadError, refresh }: Props) {
       </div>
 
       <NotifyPanel onChanged={() => void loadOps()} />
+
+      <ExportPanel running={(state?.slots ?? []).filter(isRunning).map((s) => s.id)} onDone={() => void loadOps()} />
 
       <Card className="panel">
         <PanelHead title="操作记录" hint="最近 40 条">

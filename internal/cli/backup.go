@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -69,31 +68,11 @@ func (a *app) exportCmd() *cobra.Command {
 			return fmt.Errorf("文件 %s 已存在，请指定其他文件名", out)
 		}
 
-		unlock, err := st.Lock()
-		if err != nil {
-			return err
-		}
-		locked := true
-		release := func() {
-			if locked {
-				unlock()
-				locked = false
-			}
-		}
-		defer release()
-		cl, err := st.Cluster()
-		if err != nil {
-			return err
-		}
-		slots, err := st.Slots()
-		if err != nil {
-			return err
-		}
-		m := backup.Manifest{Version: Version, Created: time.Now().UTC().Truncate(time.Second), Cluster: cl.Name, WithHome: *withHome}
-		for _, sl := range slots {
-			m.Slots = append(m.Slots, sl.ID)
-		}
 		if *withHome {
+			slots, err := st.Slots()
+			if err != nil {
+				return err
+			}
 			if running := a.runningSlots(ctx, st, slots); len(running) > 0 {
 				fmt.Fprintf(a.errw, "提醒：槽位 %s 正在运行，其 HOME 中的文件可能在导出期间变化；需要一致的备份时，先执行 slot stop 再导出\n", someOf(running))
 			}
@@ -109,8 +88,7 @@ func (a *app) exportCmd() *cobra.Command {
 			tmp.Close()
 			return err
 		}
-		// 设置部分写完即释放数据目录的锁：HOME 可能很大，导出它时不占着锁。
-		res, err := backup.Export(st.Dir(), tmp, m, release)
+		m, res, err := backup.ExportStore(st, tmp, Version, *withHome)
 		if err == nil {
 			err = tmp.Sync()
 		}
