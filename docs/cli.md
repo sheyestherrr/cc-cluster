@@ -138,7 +138,7 @@ cc-cluster panel                   # 交互式菜单
 **关闭终端与后台会话**：关闭终端（关闭窗口、SSH 断开）时，`enter`、`claude` 在槽内启动的程序随之结束，与普通终端相同；Claude Code 的对话记录保存在槽位的 HOME 中，可在 Claude Code 中用 `/resume` 继续。
 
 - 要在关闭终端后继续运行，在 Claude Code 中于输入框为空时按 `←`，或输入 `/bg`，将当前会话转入后台；也可在槽内执行 `claude --bg "任务"` 直接启动后台会话。后台会话由 Claude Code 的后台服务运行，worker 停止前一直保留。
-- 再次执行 `cc-cluster claude` 时，该目录有后台会话则先列出，可选择新建会话、附加到其中一个，或打开 agent view（`claude agents`）。也可直接附加：`cc-cluster claude <槽位> <目录> -- attach <ID>`。`slot sessions <槽位>` 列出槽内的后台会话与交互式会话及其 ID，网页界面在槽位详情的“运维”页签中列出。
+- 再次执行 `cc-cluster claude` 时，该目录有后台会话则先列出，可选择新建会话、附加到其中一个，或打开 agent view（`claude agents`）。也可直接附加：`cc-cluster claude <槽位> <目录> -- attach <ID>`。`slot sessions <槽位>` 列出槽内的后台会话与交互式会话及其 ID，后台会话附有最新结果（取自 Claude Code 的会话记录）。停止后台会话：`cc-cluster slot exec <槽位> -- claude stop <ID>`，对话记录保留，之后可再附加；把已结束的从列表中移除：`cc-cluster slot exec <槽位> -- claude rm <ID>`，对话记录保留，可用 `/resume` 继续。网页界面在槽位详情的“运维”页签中列出各会话的任务与最新结果，可停止运行中的会话、移除已结束的会话。
 - 停止或重建 worker 会中断正在执行的后台会话与交互式会话，以及网页终端中的程序；有终端时，`slot stop`、`slot up --recreate` 与面板先列出将中断的会话并询问（网页终端中的 shell 从 worker 与本机运行的网页界面读取），网页界面在确认对话框中写明。worker 再次启动后，被中断的后台会话显示为失败，附加时从对话记录恢复。
 - 网页界面的“终端”页中的终端由网页界面持有：关闭页面时其中的程序继续运行；在网页中关闭终端时，其中的程序随之结束，与关闭本机终端相同。网页界面停止或重启时，程序由槽内的 dtach 继续运行，网页界面再次启动后重新连接，画面由程序重绘，此前的输出不再显示；worker 的镜像中没有 dtach（自定义镜像，或尚未更新的旧镜像）时，程序随网页界面停止而结束。
 

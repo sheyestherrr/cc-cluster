@@ -162,8 +162,10 @@ func (a *app) slotSessionsCmd() *cobra.Command {
 			fmt.Fprintln(a.out, "暂无会话")
 			return nil
 		}
+		// 后台会话的最新结果（读不到时照常列出，结果一栏为空）。
+		details, _ := eng.ClaudeSessionDetails(ctx, id)
 		w := a.table()
-		fmt.Fprintln(w, "ID\t类型\t状态\t启动时间\t目录\t名称")
+		fmt.Fprintln(w, "ID\t类型\t状态\t启动时间\t目录\t名称\t最新结果")
 		for _, s := range sessions {
 			kind, state := "交互式", "运行中"
 			if s.Background() {
@@ -176,13 +178,27 @@ func (a *app) slotSessionsCmd() *cobra.Command {
 			if s.StartedAt > 0 {
 				started = time.UnixMilli(s.StartedAt).Format("01-02 15:04")
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", orDash(s.ID), kind, state, started, s.Cwd, s.Name)
+			result := ""
+			if s.Background() {
+				result = oneLine(details[s.ID].Detail, 40)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", orDash(s.ID), kind, state, started, s.Cwd, s.Name, result)
 		}
 		if err := w.Flush(); err != nil {
 			return err
 		}
 		fmt.Fprintf(a.out, "附加到后台会话：cc-cluster claude %s <目录> -- attach <ID>；或在该目录执行 cc-cluster claude %s 后选择\n", id, id)
+		fmt.Fprintf(a.out, "停止：cc-cluster slot exec %s -- claude stop <ID>；移除已结束的：cc-cluster slot exec %s -- claude rm <ID>（对话记录保留）\n", id, id)
 		return nil
 	}
 	return cmd
+}
+
+// oneLine 把文字合成一行（换行与连续空白换成一个空格），超过 n 个字符时截短并加省略号。
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }

@@ -1,5 +1,5 @@
 // 定时取数的小钩子：页面可见时每隔一段时间取一次，切到后台就停。
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "./api";
 
 export interface Polled<T> {
@@ -7,6 +7,8 @@ export interface Polled<T> {
   data: T | null;
   /** 最近一次读取失败的原因；成功后清空。 */
   error: string;
+  /** 立即重新读取（例如操作完成后），不清掉已有的结果。 */
+  reload: () => void;
 }
 
 /**
@@ -14,7 +16,8 @@ export interface Polled<T> {
  * 避免旧数据显示在新条件的标题下；条件不变时读取失败则保留上一次的结果，同时给出原因。
  */
 export function usePolled<T>(load: () => Promise<T>, ms: number, deps: readonly unknown[] = []): Polled<T> {
-  const [state, setState] = useState<Polled<T>>({ data: null, error: "" });
+  const tickRef = useRef<() => void>(() => {});
+  const [state, setState] = useState<Omit<Polled<T>, "reload">>({ data: null, error: "" });
   const fn = useRef(load);
   fn.current = load;
   useEffect(() => {
@@ -27,6 +30,7 @@ export function usePolled<T>(load: () => Promise<T>, ms: number, deps: readonly 
         (e) => !stale && setState((s) => ({ data: s.data, error: errorText(e) })),
       );
     };
+    tickRef.current = tick;
     tick();
     const timer = setInterval(tick, ms);
     document.addEventListener("visibilitychange", tick);
@@ -37,7 +41,8 @@ export function usePolled<T>(load: () => Promise<T>, ms: number, deps: readonly 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ms, ...deps]);
-  return state;
+  const reload = useCallback(() => tickRef.current(), []);
+  return { ...state, reload };
 }
 
 /** 只要结果、不关心失败原因时用这个（例如每几秒刷新一次的实时速率）。 */

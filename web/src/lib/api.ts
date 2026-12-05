@@ -457,6 +457,11 @@ export interface ClaudeSession {
   /** 启动会话的目录（槽内路径）。 */
   cwd: string;
   started_at?: string;
+  /** 后台会话启动时的要求（只在 all 时给出）。 */
+  intent?: string;
+  /** 后台会话最新的状态或结果，取自 Claude Code 的会话记录（只在 all 时给出）。 */
+  detail?: string;
+  updated_at?: string;
 }
 
 /** 一条当前的连接。看得到目标、流量和时长，看不到 HTTPS 的路径与内容。 */
@@ -716,7 +721,10 @@ export const api = {
   notifyTest: (target: string) => post(`notify/${id(target)}/test`),
   setNotifyRounds: (rounds: number) => post("settings/notify-rounds", { rounds }),
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
-  slotSessions: (slot: string) => get<ClaudeSession[]>(`slots/${id(slot)}/sessions`),
+  /** all 为真时包括已结束的后台会话，并附上任务与最新结果（“运维”页签）。 */
+  slotSessions: (slot: string, all = false) => get<ClaudeSession[]>(`slots/${id(slot)}/sessions${all ? "?all=1" : ""}`),
+  sessionStop: (slot: string, session: string) => post(`slots/${id(slot)}/sessions/${id(session)}/stop`),
+  sessionRemove: (slot: string, session: string) => post(`slots/${id(slot)}/sessions/${id(session)}/rm`),
   bridgeCalls: (slot: string) => get<BridgeCall[]>(`slots/${id(slot)}/bridge-calls`),
   slotCheck: (slot: string) => post<SlotCheck>(`slots/${id(slot)}/check`),
   slotForwardAdd: (slot: string, port: number, hostPort: number) => post<Forward>(`slots/${id(slot)}/forwards`, { port, host_port: hostPort }),

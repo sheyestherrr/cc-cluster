@@ -430,6 +430,12 @@ func (s *Server) Handler(port int) http.Handler {
 		return c.eng.ConnLog(c.id, time.Now(), hoursParam(c.r), limit)
 	})
 	api("GET /api/slots/{id}/sessions", true, s.slotSessions)
+	api("POST /api/slots/{id}/sessions/{sid}/stop", true, func(c *call) (any, error) {
+		return nil, c.eng.StopClaudeSession(c.ctx, c.id, c.r.PathValue("sid"))
+	})
+	api("POST /api/slots/{id}/sessions/{sid}/rm", true, func(c *call) (any, error) {
+		return nil, c.eng.RemoveClaudeSession(c.ctx, c.id, c.r.PathValue("sid"))
+	})
 	api("GET /api/slots/{id}/bridge-calls", false, func(c *call) (any, error) { return c.eng.TmuxCalls(c.id, 100) })
 	api("POST /api/slots/{id}/check", true, func(c *call) (any, error) { return c.eng.SlotCheck(c.ctx, c.id) })
 	api("GET /api/terminals", false, s.termList)
@@ -1508,9 +1514,14 @@ type claudeSession struct {
 	Interrupt bool   `json:"interrupt"`
 	Cwd       string `json:"cwd"`
 	StartedAt string `json:"started_at,omitempty"`
+	// 以下只在 all=1 时给出（见 engine.SessionDetail）：启动时的要求、最新的状态或结果、记录的更新时间。
+	Intent    string `json:"intent,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
-// slotSessions 列出槽内的 Claude Code 会话（不含已完成的后台会话）；worker 未运行时为空。
+// slotSessions 列出槽内的 Claude Code 会话；worker 未运行时为空。查询参数 all=1 时（“运维”页签的会话列表）
+// 包括已结束的后台会话，并附上各后台会话的任务与最新结果；不带时（附加、停止前的确认）只列运行中的。
 func (s *Server) slotSessions(c *call) (any, error) {
 	status, err := c.eng.SlotStatus(c.ctx, c.id)
 	if err != nil {
@@ -1520,15 +1531,24 @@ func (s *Server) slotSessions(c *call) (any, error) {
 	if status.State == engine.StateAbsent || status.State == engine.StateStopped {
 		return out, nil
 	}
-	sessions, err := c.eng.ClaudeSessions(c.ctx, c.id, "", false)
+	all := c.r.URL.Query().Get("all") == "1"
+	sessions, err := c.eng.ClaudeSessions(c.ctx, c.id, "", all)
 	if err != nil {
 		return nil, fmt.Errorf("无法列出槽位 %s 中的 Claude Code 会话：%w", c.id, err)
+	}
+	var details map[string]engine.SessionDetail
+	if all {
+		// 读不到记录时照常列出会话，只是没有任务与结果。
+		details, _ = c.eng.ClaudeSessionDetails(c.ctx, c.id)
 	}
 	for _, x := range sessions {
 		cs := claudeSession{ID: x.ID, Name: x.Name, Background: x.Background(), State: x.State,
 			Running: x.Running(), Interrupt: x.Interruptible(), Cwd: x.Cwd}
 		if x.StartedAt > 0 {
 			cs.StartedAt = time.UnixMilli(x.StartedAt).Format(time.RFC3339)
+		}
+		if d, ok := details[x.ID]; ok && x.Background() {
+			cs.Intent, cs.Detail, cs.UpdatedAt = d.Intent, d.Detail, d.UpdatedAt
 		}
 		out = append(out, cs)
 	}

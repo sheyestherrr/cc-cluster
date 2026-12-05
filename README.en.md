@@ -140,7 +140,7 @@ $ cc-cluster
 
 It lists the slots with their state and exit, asks which one, then whether to start Claude Code or a shell. A stopped slot is started first. The last choice is remembered per directory, so next time two Enter presses take you in. The first time Claude Code is started in a slot you are asked whether to install it.
 
-Closing the terminal ends the programs it started inside the slot. To keep Claude Code running after you close the terminal, press `←` or type `/bg` in Claude Code to send the session to the background; the next time you enter from that directory you can attach to it.
+Closing the terminal ends the programs it started inside the slot. To keep Claude Code running after you close the terminal, press `←` or type `/bg` in Claude Code to send the session to the background; the next time you enter from that directory you can attach to it. The "运维" (Operations) tab of the slot detail lists each background session with its task and latest result; you can stop a running session or remove a finished one from the list. The conversation is kept either way and can be continued with `/resume`.
 
 Paths inside the slot are the same as on the host, and each mount also has a shortcut of the same name under `~` (with `/home/you/project` mounted, `cd ~/project` works inside the slot). If the current directory is not mounted yet you are asked which level to mount. Your whole home directory cannot be mounted; mount specific project directories.
 
