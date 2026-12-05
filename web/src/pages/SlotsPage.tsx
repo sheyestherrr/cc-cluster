@@ -30,14 +30,19 @@ import { routeHash } from "@/lib/route";
 import { dotTone, failedChecks, isRunning, isWired } from "@/lib/slot-state";
 import { formatBytes, rateText, relativeTime, workerStatsText } from "@/lib/utils";
 
-/** 停止或重建 worker 之前，说明将中断的 Claude Code 会话与网页终端中的 shell；没有时为空，各自查询失败时不计入。
- *  网页终端中的 Claude Code 已作为交互式会话计入。 */
-async function sessionsNote(s: Slot): Promise<string> {
-  if (s.state === "absent" || s.state === "stopped") return "";
+/** 槽位中将被中断的 Claude Code 会话与网页终端中的 shell，如“1 个正在执行的后台会话、1 个网页终端中的 shell”；
+ *  没有时为空，各自查询失败时不计入。网页终端中的 Claude Code 已作为交互式会话计入。claude 表示其中有 Claude Code 会话。 */
+async function interrupted(s: Slot): Promise<{ note: string; claude: boolean }> {
+  if (s.state === "absent" || s.state === "stopped") return { note: "", claude: false };
   const [sessions, terms] = await Promise.all([api.slotSessions(s.id).catch(() => []), api.terminals().catch(() => [])]);
   const claude = interruptNote(sessions);
   const shells = terms.filter((t) => t.slot === s.id && t.kind === "shell").length;
-  const note = [claude, shells && `${shells} 个网页终端中的 shell`].filter(Boolean).join("、");
+  return { note: [claude, shells && `${shells} 个网页终端中的 shell`].filter(Boolean).join("、"), claude: !!claude };
+}
+
+/** 停止或重建 worker 之前的说明，如“其中有 1 个正在执行的后台会话，Claude Code 的对话记录保留。”；没有时为空。 */
+async function sessionsNote(s: Slot): Promise<string> {
+  const { note, claude } = await interrupted(s);
   if (!note) return "";
   return claude ? `其中有 ${note}，Claude Code 的对话记录保留。` : `其中有 ${note}。`;
 }
@@ -208,6 +213,43 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
     }
   };
 
+  // 批量启动与停止：逐个进行，某个失败时照常显示原因，继续处理其余的。手动断网的槽位须先解除，不在其内。
+  const startable = slots?.filter((s) => s.state === "stopped" || s.state === "absent") ?? [];
+  const stoppable = slots?.filter(isRunning) ?? [];
+  const startAll = async () => {
+    const list = startable;
+    let ok = 0;
+    for (const s of list) {
+      if (await run(s, "启动中…", () => api.slotUp(s.id, false), (r) => upDone(s.id, r.data))) ok++;
+    }
+    if (ok < list.length) notify({ tone: "warning", text: `已启动 ${ok} 个槽位，${list.length - ok} 个启动失败，原因见各自的提示。` });
+  };
+  const stopAll = async () => {
+    const list = stoppable;
+    const found = await Promise.all(list.map(interrupted));
+    const notes = list.map((s, i) => (found[i].note ? `${s.id} 有 ${found[i].note}` : "")).filter(Boolean);
+    const claude = found.some((f) => f.claude);
+    confirm({
+      title: `停止全部 ${list.length} 个运行中的槽位？`,
+      text: `将依次停止 ${list.map((s) => s.id).join("、")} 的 worker 容器并断开接线，槽内正在运行的程序会中断。${notes.length ? `其中 ${notes.join("；")}${claude ? "，Claude Code 的对话记录保留" : ""}。` : ""}`,
+      action: "全部停止",
+      onConfirm: async () => {
+        for (const s of list) await run(s, "停止中…", () => api.slotStop(s.id), `已停止 ${s.id}`);
+      },
+    });
+  };
+  const bulk = slots !== null && slots.length > 0 && (
+    <Menu
+      label="批量操作"
+      // 有槽位正在启动、停止等时不可用，免得同一个槽位被重复操作。
+      disabled={!!state?.docker_error || slots.some((s) => busy(s.id))}
+      items={[
+        { label: `全部启动（${startable.length}）`, icon: Play, onSelect: () => void startAll(), disabled: startable.length === 0 },
+        { label: `全部停止（${stoppable.length}）`, icon: Power, onSelect: () => void stopAll(), disabled: stoppable.length === 0 },
+      ]}
+    />
+  );
+
   const alerts = (
     <>
       {loadError && <ErrorBox text={loadError} />}
@@ -310,6 +352,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
                 恢复接线（{restorable.length}）
               </Button>
             )}
+            {bulk}
             <Button onClick={() => add()} disabled={!canAdd}>
               <Plus />
               新建槽位

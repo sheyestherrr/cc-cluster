@@ -121,6 +121,8 @@ If you have no landing node of your own, a new slot can use a subscription node 
 
 To create a slot with settings close to an existing one, choose "以此为模板新建…" (New from this template) in that slot's card menu. The dialog is prefilled with its project directories, route, resource limits, read-only .git, host bridge and similar settings. Choose the name and the exit again; the identity (user name, host name, MAC address and so on) is generated anew.
 
+The "批量操作" (Bulk actions, …) menu in the header of the 槽位 (Slots) page starts all stopped slots or stops all running ones. Slots are handled one at a time, and a failure does not stop the rest; before stopping, the confirmation lists the sessions that will be interrupted in each slot. Slots on hold must be released first and are not included in "全部启动" (Start all).
+
 ### 2. Work in the terminal
 
 In a terminal on the host, run `cc-cluster` in a project directory (you can also use the 终端 (Terminal) page of the web UI; see [Screenshots](#screenshots)):
