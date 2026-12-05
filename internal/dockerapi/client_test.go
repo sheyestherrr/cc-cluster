@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeDaemon 在临时目录的 Unix socket 上起一个假的 Docker 守护进程。
@@ -264,6 +265,88 @@ func TestExecTTYWithoutUpgradeFails(t *testing.T) {
 	var de *Error
 	if !errors.As(err, &de) || de.Status != http.StatusConflict || !strings.Contains(de.Message, "not running") {
 		t.Fatalf("应报出守护进程的错误: %v", err)
+	}
+}
+
+// inputDaemon 是带标准输入的 exec 的假守护进程：升级连接后读取至多 want 字节（相当于 head -c），
+// 把读到的内容写回标准输出，再以 code 结束。want 为负时什么都不读，等连接关闭。
+func inputDaemon(t *testing.T, want int, code int, gotCreate *map[string]any) *Client {
+	return fakeDaemon(t, "1.44", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/containers/w1/exec"):
+			_ = json.NewDecoder(r.Body).Decode(gotCreate)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"Id":"i1"}`))
+		case strings.HasSuffix(r.URL.Path, "/exec/i1/start"):
+			// 启动请求的正文（JSON）先读完，之后的字节才是标准输入。
+			_, _ = io.Copy(io.Discard, r.Body)
+			if r.Header.Get("Upgrade") != "tcp" {
+				http.Error(w, "需要升级", http.StatusBadRequest)
+				return
+			}
+			conn, buf, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.Close()
+			_, _ = buf.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+			_ = buf.Flush()
+			if want < 0 {
+				_, _ = io.Copy(io.Discard, buf)
+				return
+			}
+			got := make([]byte, want)
+			n, _ := io.ReadFull(buf, got)
+			_, _ = conn.Write(frame(1, fmt.Sprintf("%d:%s", n, got[:n])))
+			_, _ = conn.Write(frame(2, "done"))
+		case strings.HasSuffix(r.URL.Path, "/exec/i1/json"):
+			_, _ = fmt.Fprintf(w, `{"ExitCode":%d,"Running":false}`, code)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestExecInputWritesStdin(t *testing.T) {
+	var gotCreate map[string]any
+	c := inputDaemon(t, 5, 0, &gotCreate)
+	res, err := c.ExecInput(context.Background(), "w1", []string{"sh", "-c", "head -c 5"}, strings.NewReader("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 0 || res.Stdout != "5:hello" || res.Stderr != "done" {
+		t.Fatalf("结果不对: %+v", res)
+	}
+	if gotCreate["AttachStdin"] != true || gotCreate["Tty"] != nil {
+		t.Fatalf("exec 创建请求不对: %v", gotCreate)
+	}
+}
+
+func TestExecInputCommandEndsEarly(t *testing.T) {
+	var gotCreate map[string]any
+	c := inputDaemon(t, 2, 4, &gotCreate)
+	// 命令只读 2 字节就以 4 结束：其余的写入失败或留在缓冲区中，都不应卡住，退出码照常返回（输出可能丢失）。
+	res, _ := c.ExecInput(context.Background(), "w1", []string{"sh"}, bytes.NewReader(make([]byte, 4<<20)))
+	if res.ExitCode != 4 || (res.Stdout != "" && !strings.HasPrefix(res.Stdout, "2:")) {
+		t.Fatalf("结果不对: %+v", res)
+	}
+}
+
+func TestExecInputStopsWithContext(t *testing.T) {
+	var gotCreate map[string]any
+	c := inputDaemon(t, -1, 0, &gotCreate)
+	// 标准输入一直没有数据（如上传的一方停住）：ctx 结束时关闭连接并返回，不一直等下去。
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := c.ExecInput(ctx, "w1", []string{"sh"}, pr); err == nil {
+		t.Fatal("应当报错")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("等了 %v 才返回", d)
 	}
 }
 

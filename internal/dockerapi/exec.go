@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -179,6 +180,82 @@ func (c *Client) ExecState(ctx context.Context, id string) (running bool, code i
 		return false, 0, err
 	}
 	return st.Running, st.ExitCode, nil
+}
+
+// ExecInput 在运行中的容器里执行命令，把 in 的内容写入它的标准输入，等它结束后收集输出。
+// 升级后的连接不能只关闭写入的一侧，命令读不到标准输入的结束，须按约定的长度读取（例如 head -c）。
+// 读取 in 出错时关闭连接，命令随即读到标准输入的结束；ctx 结束时同样关闭连接。命令提前结束、写入失败时
+// 不关闭，照常读完输出。命令结束后返回其结果；写入失败时同时返回错误，调用方先看退出码与标准错误。
+func (c *Client) ExecInput(ctx context.Context, container string, cmd []string, in io.Reader) (RunResult, error) {
+	var created struct {
+		ID string `json:"Id"`
+	}
+	body := map[string]any{"AttachStdin": true, "AttachStdout": true, "AttachStderr": true, "Cmd": cmd}
+	if err := c.do(ctx, http.MethodPost, "/containers/"+container+"/exec", nil, body, &created); err != nil {
+		return RunResult{}, err
+	}
+	conn, err := c.upgrade(ctx, "/exec/"+created.ID+"/start", []byte(`{"Detach":false,"Tty":false}`))
+	if err != nil {
+		return RunResult{}, err
+	}
+	var once sync.Once
+	closeConn := func() { once.Do(func() { _ = conn.Close() }) }
+	defer context.AfterFunc(ctx, closeConn)()
+	defer closeConn()
+
+	written := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, rerr := in.Read(buf)
+			if n > 0 {
+				if _, err := conn.Write(buf[:n]); err != nil {
+					written <- err
+					return
+				}
+			}
+			if rerr == io.EOF {
+				written <- nil
+				return
+			}
+			if rerr != nil {
+				closeConn()
+				written <- rerr
+				return
+			}
+		}
+	}()
+	var o, e bytes.Buffer
+	derr := demux(conn, &o, &e)
+	closeConn()
+	// 命令已结束：写入已完成，或因连接关闭而失败。in 一直读不出数据时不等它，直到 ctx 结束。
+	var werr error
+	select {
+	case werr = <-written:
+	case <-ctx.Done():
+		werr = ctx.Err()
+	}
+	// 命令提前结束时守护进程带着未读的输入关闭连接，这一侧读输出可能报连接被重置，已缓冲的输出随之丢失；
+	// 退出码照常向守护进程查询，输出只作参考。
+	running, code, err := c.ExecState(ctx, created.ID)
+	switch {
+	case err != nil && werr != nil:
+		return RunResult{}, fmt.Errorf("写入标准输入: %w", werr)
+	case err != nil && derr != nil:
+		return RunResult{}, derr
+	case err != nil:
+		return RunResult{}, err
+	case running:
+		return RunResult{}, fmt.Errorf("docker: exec 的输出流已结束但进程仍在运行")
+	}
+	res := RunResult{ExitCode: code, Stdout: o.String(), Stderr: e.String()}
+	switch {
+	case werr != nil:
+		return res, fmt.Errorf("写入标准输入: %w", werr)
+	case derr != nil:
+		return res, derr
+	}
+	return res, nil
 }
 
 // File 是要放进容器的一个文件。
