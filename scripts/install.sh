@@ -22,6 +22,18 @@ BIN_DIR=${CC_CLUSTER_BIN_DIR:-$HOME/.local/bin}
 DATA=${CC_CLUSTER_DATA:-$HOME/.cc-cluster}
 
 say() { printf '%s\n' "$*"; }
+# cmd <参数…>：输出一条让使用者照着执行的命令。数据目录不是默认的那个时带上 --data-dir：
+# 安装时以 CC_CLUSTER_DATA=… 指定的数据目录，在之后的终端里不再生效。
+cmd() {
+	if [ "$DATA" = "$HOME/.cc-cluster" ]; then
+		say "cc-cluster $*"
+		return
+	fi
+	case $DATA in
+	*[!A-Za-z0-9/._+:@-]*) say "cc-cluster --data-dir '$DATA' $*" ;;
+	*) say "cc-cluster --data-dir $DATA $*" ;;
+	esac
+}
 die() {
 	printf '安装失败：%s\n' "$*" >&2
 	exit 1
@@ -96,12 +108,12 @@ elif [ -e "$DATA" ]; then
 	say "数据目录 $DATA 已存在，未作改动；镜像设置保持不变。"
 	# 镜像只在有改动的版本中更新：由新安装的程序对照它使用的镜像，镜像设置较旧时给出提示（v0.0.12 起）。
 	# 更早的版本不支持 --after-update，给出通用的提示。
-	if ! "$BIN_DIR/cc-cluster" --data-dir "$DATA" update --after-update 2>/dev/null; then
-		if [ "$DATA" = "$HOME/.cc-cluster" ]; then
-			say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：cc-cluster update --images"
-		else
-			say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：cc-cluster --data-dir $DATA update --images"
-		fi
+	# 不把 CC_CLUSTER_DATA 传给程序：否则程序认为使用者的终端里也指定了这个数据目录，给出的命令不带 --data-dir。
+	if ! (
+		unset CC_CLUSTER_DATA
+		"$BIN_DIR/cc-cluster" --data-dir "$DATA" update --after-update
+	) 2>/dev/null; then
+		say "如需将镜像更新至 $VERSION，请在槽位空闲时执行：$(cmd update --images)"
 	fi
 else
 	pull_images
@@ -129,5 +141,6 @@ else
 fi
 say ""
 say "安装完成。后续步骤："
-say "  cc-cluster doctor      检查本机环境"
-say "  cc-cluster web         启动网页界面"
+doctor=$(cmd doctor)
+w=$((${#doctor} + 4))
+printf "  %-${w}s  %s\n" "$doctor" "检查本机环境" "$(cmd web)" "启动网页界面"
