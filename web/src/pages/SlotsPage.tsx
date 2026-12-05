@@ -1,19 +1,19 @@
 // 槽位：一格一张卡片，点开是带页签的详情页（概况、流量与连接、环境与挂载、运维）。
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
-import { ArrowDown, ArrowLeftRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, Ban, Box, CopyPlus, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useActions } from "@/components/Actions";
 import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
 import { ExitCard } from "@/components/ExitCard";
-import { ExitPicker, choiceReady, initialChoice, type ExitChoice } from "@/components/ExitPicker";
+import { ExitPicker, choiceOf, choiceReady, initialChoice, type ExitChoice } from "@/components/ExitPicker";
 import { RegionIcon } from "@/components/Flag";
 import { ERRORS, FORMAT, Field, FormGrid, FormSection, NameInput, SwitchItem } from "@/components/Form";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { NOTE_PLACEHOLDER, NoteDialog, type NoteTarget } from "@/components/NoteDialog";
 import { SlotBridgeCalls, tmuxModeHints, tmuxModeNames } from "@/components/SlotBridgeCalls";
 import { SlotCheckCard } from "@/components/SlotCheck";
-import { SlotEditDialog, type SlotEditMode } from "@/components/SlotEditDialog";
+import { SlotEditDialog, memoryInput, type SlotEditMode } from "@/components/SlotEditDialog";
 import { SlotForwards } from "@/components/SlotForwards";
 import { interruptNote, SlotSessions } from "@/components/SlotSessions";
 import { ErrorBox, Fact, Page, PageHeader, Tabs, Tag, TileTitle, tabPanelProps, tileProps } from "@/components/PageHeader";
@@ -101,6 +101,8 @@ interface Actions {
   note: (s: Slot) => void;
   edit: (s: Slot) => void;
   changeExit: (s: Slot) => void;
+  /** 以该槽位为模板新建：复制设置，名称与出口重新选择。 */
+  copy: (s: Slot) => void;
   /** 添加一个挂载目录；成功时返回 true。 */
   mount: (s: Slot, dir: string) => Promise<boolean>;
   unmount: (s: Slot, target: string) => void;
@@ -117,6 +119,7 @@ function menuItems(s: Slot, a: Actions): (MenuEntry | "sep")[] {
     { label: "备注…", icon: Pencil, onSelect: () => a.note(s) },
     { label: "更换出口…", icon: ArrowLeftRight, onSelect: () => a.changeExit(s) },
     { label: "修改配置…", icon: SlidersHorizontal, onSelect: () => a.edit(s) },
+    { label: "以此为模板新建…", icon: CopyPlus, onSelect: () => a.copy(s) },
     "sep",
     { label: "删除…", icon: Trash2, onSelect: () => a.remove(s), danger: true },
   ];
@@ -145,8 +148,15 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const busy = (id: string): string | undefined => allBusy[`slot:${id}`];
   const run = <T,>(s: Slot, label: string, action: () => Promise<T>, done?: string | ((r: T) => string)) => runAction(`slot:${s.id}`, label, action, done);
   const [adding, setAdding] = useState(false);
+  // 新建槽位时作为模板的槽位；从“新建槽位”按钮打开时为空。
+  const [template, setTemplate] = useState<Slot | null>(null);
+  const add = (t: Slot | null = null) => {
+    setTemplate(t);
+    setAdding(true);
+  };
   useEffect(() => {
     if (!addRequested) return;
+    setTemplate(null);
     setAdding(true);
     onAddHandled();
   }, [addRequested, onAddHandled]);
@@ -174,6 +184,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
     note: (s) => setNoting({ kind: "slots", what: "槽位", id: s.id, note: s.note }),
     edit: (s) => setEditing({ slot: s, mode: "config" }),
     changeExit: (s) => setEditing({ slot: s, mode: "exit" }),
+    copy: (s) => add(s),
     mount: (s, dir) => run(s, "保存中…", () => api.slotMountAdd(s.id, dir), `已为 ${s.id} 添加挂载 ${dir}，重建 worker 后生效`),
     unmount: (s, target) => void run(s, "保存中…", () => api.slotMountRemove(s.id, target), `已移除 ${s.id} 的挂载 ${target}，重建 worker 后生效`),
     remove: (s) => {
@@ -209,6 +220,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
       {state && (
         <AddSlotDialog
           open={adding}
+          template={template}
           state={state}
           refresh={refresh}
           onClose={() => setAdding(false)}
@@ -298,7 +310,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
                 恢复接线（{restorable.length}）
               </Button>
             )}
-            <Button onClick={() => setAdding(true)} disabled={!canAdd}>
+            <Button onClick={() => add()} disabled={!canAdd}>
               <Plus />
               新建槽位
             </Button>
@@ -321,7 +333,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
             <p className="text-[15px] font-semibold text-fg">暂无槽位</p>
             <p className="max-w-[460px] text-center text-[13px]">{canAdd ? "新建槽位时选择出口（自己的落地，或订阅中的节点），并指定要挂载的项目目录。" : `${NEED_EXIT}。`}</p>
             {canAdd ? (
-              <Button onClick={() => setAdding(true)}>新建槽位</Button>
+              <Button onClick={() => add()}>新建槽位</Button>
             ) : (
               <div className="flex flex-wrap justify-center gap-2">
                 <Button onClick={goNetwork}>前往“节点与网关”</Button>
@@ -685,7 +697,22 @@ function Op({ title, hint, children }: { title: string; hint: string; children: 
 
 const emptySlot = (): SlotInput => ({ id: "", note: "", gateway: "", landing: "", mounts: [], memory: "", cpus: 0, user: "user", hostname: "", tz: "", fake_dmi: false, fake_proc: false, git_read_only: false, tmux_bridge: false, tmux_mode: "confirm" });
 
-function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boolean; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[], start: boolean) => void }) {
+/**
+ * 以现有槽位为模板的初始取值：复制资源上限、机型与 /proc 的显示方式、.git 只读与宿主桥接；
+ * 名称、备注、用户名与主机名（身份）、时区（随出口而定）不复制。项目目录与线路另行复制。
+ */
+const fromTemplate = (t: Slot): SlotInput => ({
+  ...emptySlot(),
+  memory: memoryInput(t.memory_bytes),
+  cpus: t.cpus ?? 0,
+  fake_dmi: !!t.fake_dmi,
+  fake_proc: !!t.fake_proc,
+  git_read_only: !!t.git_read_only,
+  tmux_bridge: !!t.tmux_bridge,
+  tmux_mode: t.tmux_mode ?? "confirm",
+});
+
+function AddSlotDialog({ open, template, state, refresh, onClose, onCreated }: { open: boolean; template: Slot | null; state: State; refresh: () => Promise<void>; onClose: () => void; onCreated: (id: string, warnings: string[], start: boolean) => void }) {
   const [slot, setSlot] = useState<SlotInput>(emptySlot);
   const [mounts, setMounts] = useState("");
   const [saving, setSaving] = useState(false);
@@ -693,14 +720,14 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
   const [wasOpen, setWasOpen] = useState(false);
   const [exit, setExit] = useState<ExitChoice>(() => initialChoice(state));
 
-  // 每次打开时重置表单，并预选第一个落地与线路。
+  // 每次打开时重置表单，并预选第一个落地与线路；以槽位为模板时填入它的设置、项目目录与线路，出口仍按默认预选。
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) {
-      setSlot(emptySlot());
-      setMounts("");
+      setSlot(template ? fromTemplate(template) : emptySlot());
+      setMounts(template ? template.mounts.map((m) => m.source).join("\n") : "");
       setError("");
-      setExit(initialChoice(state));
+      setExit(template ? { ...initialChoice(state), gateway: choiceOf(template, state).gateway } : initialChoice(state));
     }
   }
 
@@ -724,12 +751,12 @@ function AddSlotDialog({ open, state, refresh, onClose, onCreated }: { open: boo
     <Dialog
       open={open}
       onClose={onClose}
-      title="新建槽位"
+      title={template ? `以 ${template.id} 为模板新建槽位` : "新建槽位"}
       busy={saving}
       error={error}
       form
       onSubmit={() => void save(true)}
-      description="“创建并启动”在创建后探测链路与出口，通过后为槽位接线；“仅创建”只保存配置，之后在槽位上点击“启动”。"
+      description={`${template ? `已填入槽位 ${template.id} 的项目目录、线路、资源上限、.git 只读与宿主桥接等设置；名称与出口需重新选择，身份（用户名、主机名、MAC 等）重新生成。` : ""}“创建并启动”在创建后探测链路与出口，通过后为槽位接线；“仅创建”只保存配置，之后在槽位上点击“启动”。`}
       className="!w-[min(840px,calc(100vw-36px))]"
       footer={
         <>

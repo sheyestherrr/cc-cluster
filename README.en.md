@@ -119,6 +119,8 @@ Four steps in the UI get you a working slot:
 
 If you have no landing node of your own, a new slot can use a subscription node as its exit. That node is registered for that slot alone and is removed when the slot switches to another exit or is deleted. To share one exit between several slots, add it as a landing node first.
 
+To create a slot with settings close to an existing one, choose "以此为模板新建…" (New from this template) in that slot's card menu. The dialog is prefilled with its project directories, route, resource limits, read-only .git, host bridge and similar settings. Choose the name and the exit again; the identity (user name, host name, MAC address and so on) is generated anew.
+
 ### 2. Work in the terminal
 
 In a terminal on the host, run `cc-cluster` in a project directory (you can also use the 终端 (Terminal) page of the web UI; see [Screenshots](#screenshots)):
