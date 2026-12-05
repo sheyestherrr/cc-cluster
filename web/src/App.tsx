@@ -15,6 +15,7 @@ import { SystemPage } from "@/pages/SystemPage";
 // 终端页带着 xterm.js，按需加载，不计入其他页面的加载量。
 const TerminalPage = lazy(() => import("@/pages/TerminalPage").then((m) => ({ default: m.TerminalPage })));
 import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
+import { ADD_PAGE, type AddKind } from "@/lib/onboarding";
 
 /** 页面开着的时候每隔这么久重新读取一次现状：容器可能被命令行或别的操作改动。 */
 const REFRESH_MS = 8000;
@@ -111,6 +112,14 @@ export default function App() {
     go("terminal");
   }, [go]);
 
+  // 从总览的“开始使用”请求打开的对话框：切到对应页面后由该页打开。
+  const [addRequest, setAddRequest] = useState<AddKind | null>(null);
+  const requestAdd = useCallback((k: AddKind) => {
+    setAddRequest(k);
+    go(ADD_PAGE[k]);
+  }, [go]);
+  const addHandled = useCallback(() => setAddRequest(null), []);
+
   // 没有令牌（第一次用这个浏览器，或令牌换过）：只显示怎么拿到链接，不显示一堆读取失败的页面。
   if (locked) {
     return (
@@ -135,10 +144,10 @@ export default function App() {
       onVersionClick={() => setUpdateOpen(true)}
       status={state ? { ready, total: state.slots.length } : null}
     >
-      {page === "overview" && <OverviewPage state={state} loadError={loadError} go={go} />}
-      {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} openTerminal={openTerminal} />}
-      {page === "network" && <NetworkPage state={state} loadError={loadError} refresh={refresh} goSubs={() => go("subs")} open={networkOpen} setOpen={(o) => (o ? go("network", o.kind, o.id) : go("network"))} />}
-      {page === "subs" && <SubsPage state={state} loadError={loadError} refresh={refresh} open={one} setOpen={(id) => (id ? go("subs", id) : go("subs"))} />}
+      {page === "overview" && <OverviewPage state={state} loadError={loadError} go={go} add={requestAdd} openTerminal={() => openTerminal({})} />}
+      {page === "slots" && <SlotsPage state={state} loadError={loadError} refresh={refresh} goNetwork={() => go("network")} goSubs={() => go("subs")} open={one} setOpen={(id) => (id ? go("slots", id) : go("slots"))} openTerminal={openTerminal} addRequested={addRequest === "slot"} onAddHandled={addHandled} />}
+      {page === "network" && <NetworkPage state={state} loadError={loadError} refresh={refresh} goSubs={() => go("subs")} open={networkOpen} setOpen={(o) => (o ? go("network", o.kind, o.id) : go("network"))} addRequested={addRequest === "node"} onAddHandled={addHandled} />}
+      {page === "subs" && <SubsPage state={state} loadError={loadError} refresh={refresh} open={one} setOpen={(id) => (id ? go("subs", id) : go("subs"))} addRequested={addRequest === "sub"} onAddHandled={addHandled} />}
       {page === "pool" && <PoolPage state={state} loadError={loadError} refresh={refresh} goSub={(id) => go("subs", id)} />}
       {page === "system" && <SystemPage state={state} loadError={loadError} refresh={refresh} />}
       {termMounted && (

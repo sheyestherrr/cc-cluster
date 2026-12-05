@@ -27,6 +27,9 @@ interface Props {
   /** 打开着详情页的订阅（取自地址栏）；null 时显示订阅列表。 */
   open: string | null;
   setOpen: (id: string | null) => void;
+  /** 从总览的“开始使用”请求打开对话框：为真时打开，随即调用 onAddHandled。 */
+  addRequested: boolean;
+  onAddHandled: () => void;
 }
 
 
@@ -89,12 +92,17 @@ function SubStatus({ s }: { s: Sub }) {
   return <Badge variant="success">正常</Badge>;
 }
 
-export function SubsPage({ state, loadError, refresh, open, setOpen }: Props) {
+export function SubsPage({ state, loadError, refresh, open, setOpen, addRequested, onAddHandled }: Props) {
   const toast = useToast();
   const { busy: allBusy, run: runAction, notify, confirm } = useActions();
   const busy = (id: string): string | undefined => allBusy[`sub:${id}`];
   const run = <T,>(id: string, label: string, action: () => Promise<T>, done?: string | ((r: T) => string)) => runAction(`sub:${id}`, label, action, done);
   const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!addRequested) return;
+    setAdding(true);
+    onAddHandled();
+  }, [addRequested, onAddHandled]);
   // 打开着编辑面板的订阅；面板中的数据取自最新的现状。
   const [editing, setEditing] = useState<string | null>(null);
   const [q, setQ] = useState("");

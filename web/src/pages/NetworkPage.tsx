@@ -33,6 +33,9 @@ interface Props {
   /** 打开着详情页的对象（取自地址栏）；null 时显示卡片网格。 */
   open: Selection | null;
   setOpen: (o: Selection | null) => void;
+  /** 从总览的“开始使用”请求打开对话框：为真时打开，随即调用 onAddHandled。 */
+  addRequested: boolean;
+  onAddHandled: () => void;
 }
 
 type Selection = { readonly kind: "gateway" | "node"; readonly id: string };
@@ -50,10 +53,15 @@ function KV({ k, children, mono }: { k: string; children: React.ReactNode; mono?
   );
 }
 
-export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen }: Props) {
+export function NetworkPage({ state, loadError, refresh, goSubs, open, setOpen, addRequested, onAddHandled }: Props) {
   const toast = useToast();
   const { busy, run, confirm, notify } = useActions();
   const [dialog, setDialog] = useState<"gateway" | "node" | null>(null);
+  useEffect(() => {
+    if (!addRequested) return;
+    setDialog("node");
+    onAddHandled();
+  }, [addRequested, onAddHandled]);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
   const [editing, setEditing] = useState<NodeInfo | null>(null);
   const opened = useRef(open);

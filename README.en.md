@@ -108,6 +108,8 @@ This starts the web UI in the background and prints a local address carrying an 
 - **The port** defaults to 7878. If it is taken (for example by another user on the same machine) the next free port is used, so go by the printed address.
 - The background process also runs the continuous exit checks, records traffic and refreshes subscriptions, so leave it running. After a reboot, run the command again (entering a slot also starts it); to have it start at boot, run `cc-cluster service install`.
 
+On first use, the "开始使用" (Getting started) card at the top of the overview lists three steps: add an exit, create a slot, open a terminal. Each step's button opens the matching dialog. The card disappears once all three are done (a slot has Claude Code installed) or after you click "不再显示" (Don't show again).
+
 Four steps in the UI get you a working slot:
 
 1. **节点与网关 → 添加节点** (Nodes & gateways → Add node): register your landing node (a SOCKS5 or HTTP proxy). It is the slot's exit.

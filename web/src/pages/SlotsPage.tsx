@@ -2,7 +2,7 @@
 // “卡片网格 + 详情页”的版面和样式取自 Resin（MIT）webui 的 features/platforms/PlatformPage.tsx 与 PlatformDetailPage.tsx，内容是本项目的。
 import { ArrowDown, ArrowLeftRight, Ban, Box, Loader2, Pencil, Play, Plus, Power, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import type React from "react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useActions } from "@/components/Actions";
 import type { OpenTerminalPreset } from "@/components/OpenTerminalDialog";
 import { ExitCard } from "@/components/ExitCard";
@@ -25,6 +25,7 @@ import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type SlotState, type State, type TmuxMode } from "@/lib/api";
 import { usePolling } from "@/lib/live";
+import { hasExit } from "@/lib/onboarding";
 import { routeHash } from "@/lib/route";
 import { dotTone, isRunning, isWired } from "@/lib/slot-state";
 import { formatBytes, rateText, relativeTime } from "@/lib/utils";
@@ -52,6 +53,9 @@ interface Props {
   setOpen: (id: string | null) => void;
   /** 打开“打开终端”对话框（在“终端”页）。 */
   openTerminal: (p: OpenTerminalPreset) => void;
+  /** 从总览的“开始使用”请求打开对话框：为真时打开，随即调用 onAddHandled。 */
+  addRequested: boolean;
+  onAddHandled: () => void;
 }
 
 export const stateText: Record<SlotState, string> = {
@@ -133,7 +137,7 @@ function MainAction({ s, a, busy, size = "sm" }: { s: Slot; a: Actions; busy?: s
   return <Button variant={size === "sm" ? "success" : "default"} size={size} onClick={() => a.up(s)} disabled={s.state === "unknown"}><Play />启动</Button>;
 }
 
-export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, setOpen, openTerminal }: Props) {
+export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, setOpen, openTerminal, addRequested, onAddHandled }: Props) {
   const toast = useToast();
   const { busy: allBusy, run: runAction, notify, confirm } = useActions();
   const opened = useRef(open);
@@ -141,6 +145,11 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
   const busy = (id: string): string | undefined => allBusy[`slot:${id}`];
   const run = <T,>(s: Slot, label: string, action: () => Promise<T>, done?: string | ((r: T) => string)) => runAction(`slot:${s.id}`, label, action, done);
   const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!addRequested) return;
+    setAdding(true);
+    onAddHandled();
+  }, [addRequested, onAddHandled]);
   const [deleting, setDeleting] = useState<Slot | null>(null);
   const [noting, setNoting] = useState<NoteTarget | null>(null);
   const [editing, setEditing] = useState<{ slot: Slot; mode: SlotEditMode } | null>(null);
@@ -176,7 +185,7 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
 
   const slots = state?.slots ?? null;
   // 有落地或订阅就能新建：不经中转时网关自动创建。
-  const canAdd = !!state && (state.nodes.some((n) => n.role === "landing" && !n.direct) || state.subs.length > 0);
+  const canAdd = !!state && hasExit(state);
   const current = open ? slots?.find((s) => s.id === open) : undefined;
 
   // 宿主或 Docker 重启后：此前已就绪的槽位都未接线，可一次全部启动。逐个进行，遇到失败即停，原因留在页面上。

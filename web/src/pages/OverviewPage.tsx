@@ -7,12 +7,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { PageId } from "@/components/AppShell";
 import { ChartEmpty, ChartPending, ConnsChart, DelayBars, Legend, SubUsableChart, TrafficChart, WatchTimeline, watchLegend } from "@/components/charts";
 import { RegionIcon } from "@/components/Flag";
+import { GettingStarted } from "@/components/GettingStarted";
 import { ErrorBox, Page, PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/input";
 import { api, errorText, type Delay, type History, type Slot, type SlotLive, type State } from "@/lib/api";
 import { usePolled, usePolling } from "@/lib/live";
+import { hasExit, type AddKind } from "@/lib/onboarding";
 import { opDetail, opName } from "@/lib/ops";
 import type { Navigate } from "@/lib/route";
 import { dotTone, isWired } from "@/lib/slot-state";
@@ -23,6 +25,10 @@ interface Props {
   state: State | null;
   loadError: string | null;
   go: Navigate;
+  /** 切到对应页面并打开添加节点、添加订阅或新建槽位的对话框。 */
+  add: (k: AddKind) => void;
+  /** 打开“打开终端”对话框（在“终端”页）。 */
+  openTerminal: () => void;
 }
 
 interface Notice {
@@ -65,7 +71,7 @@ function notices(state: State): Notice[] {
 /** “最近操作”中最多列出的条数；卡片内可滚动。 */
 const RECENT_OPS = 30;
 
-export function OverviewPage({ state, loadError, go }: Props) {
+export function OverviewPage({ state, loadError, go, add, openTerminal }: Props) {
   const [delays, setDelays] = useState<Record<string, Delay[]> | null>(null);
   const [delayError, setDelayError] = useState("");
   const [hours, setHours] = useState(24);
@@ -153,6 +159,7 @@ export function OverviewPage({ state, loadError, go }: Props) {
       {header}
       {loadError && <ErrorBox text={loadError} />}
       {state.docker_error && <ErrorBox text={`无法连接 Docker，无法读取槽位与网关的状态：${state.docker_error}`} />}
+      <GettingStarted state={state} add={add} openTerminal={openTerminal} />
 
       <div className="dashboard-kpi-grid">
         <Kpi icon={<Waves size={20} />} tone="waves" label="实时吞吐" value={sampled ? rateText(downNow + upNow) : "—"}>
@@ -217,7 +224,7 @@ export function OverviewPage({ state, loadError, go }: Props) {
             <div className="empty-box plain">
               <Sparkles size={16} />
               <p>暂无槽位。槽位是隔离的工作环境，流量只经其落地出口发出。</p>
-              <Button size="sm" onClick={() => go("slots")}>添加槽位</Button>
+              <Button size="sm" onClick={() => (hasExit(state) ? add("slot") : go("slots"))}>新建槽位</Button>
             </div>
           )}
         </Card>

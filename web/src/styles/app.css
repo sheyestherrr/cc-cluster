@@ -606,6 +606,78 @@ select.field {
   padding: 16px;
 }
 
+/* “开始使用”：三步横排，窄时竖排。当前一步以主色描边，完成的一步编号换成勾。 */
+.onboard-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.onboard-step {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-strong);
+}
+
+.onboard-step-current {
+  border-color: rgba(20, 112, 255, 0.45);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.onboard-step h4 {
+  margin: 2px 0 0;
+  font-size: 14px;
+}
+
+.onboard-step p {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.onboard-step-done h4 {
+  color: var(--text-muted);
+}
+
+.onboard-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.onboard-step-current .onboard-mark {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.onboard-step-done .onboard-mark {
+  border-color: rgba(4, 136, 103, 0.3);
+  background: rgba(4, 136, 103, 0.12);
+  color: var(--success);
+}
+
+.onboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .dashboard-kpi-icon {
   width: 40px;
   height: 40px;

@@ -33,7 +33,7 @@ Resin 的图标、名称和接口代码没有使用。分享链接的解析取�
 
 ## 本项目自己写的部分与其他依赖
 
-`src/lib/api.ts`、`src/lib/live.ts`（定时取数）、`src/lib/terminal-stream.ts`（网页终端的连接）、`src/lib/terminal-prefs.ts`（网页终端的字号与快捷键）、`src/App.tsx`、`src/components/NoteDialog.tsx`、`src/components/Flag.tsx`、`src/favicon.svg`，
+`src/lib/api.ts`、`src/lib/live.ts`（定时取数）、`src/lib/terminal-stream.ts`（网页终端的连接）、`src/lib/terminal-prefs.ts`（网页终端的字号与快捷键）、`src/lib/onboarding.ts` 与 `src/components/GettingStarted.tsx`（总览的“开始使用”）、`src/App.tsx`、`src/components/NoteDialog.tsx`、`src/components/Flag.tsx`、`src/favicon.svg`，
 以及各页面的内容、各对话框的业务逻辑是本项目自己写的：页面经 HTTP 调用 cc-cluster 的 Go 接口（`internal/web`）。
 订阅的拉取与解析在 Go 一侧完成（`internal/subscription`）。
 
