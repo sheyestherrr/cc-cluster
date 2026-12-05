@@ -112,16 +112,16 @@ On first use, the "开始使用" (Getting started) card at the top of the overvi
 
 Four steps in the UI get you a working slot:
 
-1. **节点与网关 → 添加节点** (Nodes & gateways → Add node): register your landing node (a SOCKS5 or HTTP proxy). It is the slot's exit.
-2. **订阅管理 → 添加订阅** (Subscriptions → Add, optional): enter a subscription URL or paste share links, test latency and download speed, and register one node as the transit. Skip this if you do not want a transit hop.
-3. **节点与网关 → 新建网关** (New gateway, optional): choose the transit from the previous step. Skip this if you do not want a transit hop: choose "不经中转" (no transit) when creating the slot and the gateway is created automatically.
-4. **槽位 → 新建槽位 → 启动** (Slots → New slot → Start): choose the exit (a landing node, or a subscription node) and the route (no transit, or through a gateway's transit). Starting probes the chain and the exit, and the slot is only wired up if that passes. The exit address shown on the card should be the exit you chose.
+1. **节点与网关 → 添加节点** (Nodes & gateways → Add node): add your landing node, which is the slot's exit. Enter a SOCKS5 or HTTP proxy by hand, paste a share link, pick a node from a subscription, or paste a Mihomo fragment.
+2. **订阅管理 → 添加订阅** (Subscriptions → Add, optional): enter a subscription URL or paste share links, then test latency and download speed. Skip this if you do not want a transit hop.
+3. **节点与网关 → 新建网关** (New gateway, optional): choose the transit (you can add one from a subscription in the dialog and set backup transits; each transit's whole line can be tested through the landing for latency and speed). Skip this if you do not want a transit hop: choose "不经中转" (no transit) when creating the slot and the gateway it needs is created automatically.
+4. **槽位 → 新建槽位 → 创建并启动** (Slots → New slot → Create and start): choose the exit (an added landing node, or a subscription node) and the route (no transit, or through a gateway's transit); you can evaluate the exit on the spot. Starting probes the chain and the exit, and the slot is only wired up if that passes. The exit address shown on the card should be the exit you chose. To save the configuration only, choose "仅创建" (Create only) and click "启动" (Start) on the slot later.
 
-If you have no landing node of your own, a new slot can use a subscription node as its exit. That node belongs to the slot and is removed when the slot switches to another exit or is deleted; the exit can be changed later in either direction.
+If you have no landing node of your own, a new slot can use a subscription node as its exit. That node is registered for that slot alone and is removed when the slot switches to another exit or is deleted. To share one exit between several slots, add it as a landing node first.
 
 ### 2. Work in the terminal
 
-You enter slots from a terminal; the web UI has no terminal. Run `cc-cluster` in a project directory:
+In a terminal on the host, run `cc-cluster` in a project directory (you can also use the 终端 (Terminal) page of the web UI; see [Screenshots](#screenshots)):
 
 ```console
 $ cd ~/projects/shop
@@ -140,6 +140,8 @@ $ cc-cluster
 
 It lists the slots with their state and exit, asks which one, then whether to start Claude Code or a shell. A stopped slot is started first. The last choice is remembered per directory, so next time two Enter presses take you in. The first time Claude Code is started in a slot you are asked whether to install it.
 
+Closing the terminal ends the programs it started inside the slot. To keep Claude Code running after you close the terminal, press `←` or type `/bg` in Claude Code to send the session to the background; the next time you enter from that directory you can attach to it.
+
 Paths inside the slot are the same as on the host, and each mount also has a shortcut of the same name under `~` (with `/home/you/project` mounted, `cd ~/project` works inside the slot). If the current directory is not mounted yet you are asked which level to mount. Your whole home directory cannot be mounted; mount specific project directories.
 
 Every step above has a command as well (for example `cc-cluster claude work` enters slot `work` directly), meant for scripts and agents. See the [CLI documentation](docs/cli.md) (Chinese).
@@ -150,11 +152,15 @@ Every step above has a command as well (for example `cc-cluster claude work` ent
 
 ![Slots](docs/images/slots.png)
 
-**Slot detail**: traffic over time, current connections and destinations. This is connection-level data (host, port, bytes), not the contents of HTTPS traffic. On the "环境与挂载" (Environment and mounts) tab you can change an existing slot's configuration (landing node, gateway, resource limits, time zone) and add or remove mounted directories; the changes apply once the slot is wired again. Changing the landing node or gateway disconnects the slot at once; it comes back after you start it again and the exit is verified.
+**Slot detail**: traffic over time, current connections and destinations. This is connection-level data (host, port, bytes), not the contents of HTTPS traffic. "更换出口" (Change exit; in the card menu and on the "概况" (Overview) and "运维" (Operations) tabs of the detail) changes the exit (a landing node or a subscription node) and the route. The two kinds of exit can be swapped either way without stopping the slot or putting it on hold first: after saving, the slot is disconnected, "重新探测并接线" (Probe and wire again) runs, and the slot comes back once the exit check passes. On the "环境与挂载" (Environment and mounts) tab you can change the remaining configuration, such as resource limits and time zone, and add or remove mounted directories; the changes apply once the slot is wired again.
 
 ![Slot traffic and connections](docs/images/slot-traffic.png)
 
-**Nodes and gateways**: landing nodes show where the exit is and third-party assessments of that IP.
+**Terminal** (终端): run Claude Code or a shell in a ready slot ("打开终端" (Open terminal) in a slot card's menu or the slot detail, or the 终端 page). Several terminals can be open at once, one per tab; if the directory has background sessions you can attach to one of them. If Claude Code is not installed in the slot yet, choose an install method and it is installed in the terminal first. The tools on the right of the tab bar search the output (Ctrl+Shift+F), change the font size (saved in the browser), and enter focus mode (Ctrl+Shift+Enter), where the terminal fills the window. "上传文件" (Upload files; you can also drag files onto the terminal or paste a screenshot into it) writes files to `~/uploads/` in the slot's HOME and pastes their paths into the terminal, so Claude Code can read the image or file. Each file can be up to 100 MB; a number is appended when the name is taken, and uploaded files are never deleted automatically.
+
+The terminal is held by the web UI: closing the page, hiding it or losing the network does not stop the program inside, and reopening shows the output produced in between (the most recent 512 KB if there is more). Closing the terminal in the web page ends its program, just like closing a local terminal. When the web UI stops, or restarts after an update, the program keeps running under dtach inside the slot and the web UI reconnects when it starts again; the program redraws the screen and earlier output is not shown. If the worker image has no dtach (a custom image, or an old image not yet updated), the programs end when the web UI stops; to keep a Claude Code session, first press `←` or type `/bg` in it to send it to the background.
+
+**Nodes and gateways**: landing nodes show where the exit is and third-party assessments of that IP. "修改…" (Edit) in a node's menu changes its connection, time zone and expected exit: after a change such as a new password for a landing node is saved, the slots using it are disconnected and checked again, and come back automatically if the exit is unchanged.
 
 ![Nodes and gateways](docs/images/network.png)
 
@@ -162,7 +168,7 @@ Every step above has a command as well (for example `cc-cluster claude work` ent
 
 ![Subscription](docs/images/subscription.png)
 
-**Node pool** (节点池): every node from all subscriptions in one table with its exit IP, region, latency, last test time, consecutive failures and status (usable, unusable, untested); filter by subscription, region, protocol, exit IP and status. Click a node to open its details, where you can test its latency or speed, evaluate its exit, or register it as a node. While the web UI or `cc-cluster watch` is running, the latency of every subscription's nodes is tested once an hour by default, and each node's exit IP is fetched at most once a day; change the interval or turn it off on this page or the System page. Scheduled tests reach the test URL through each node and count toward the node's traffic.
+**Node pool** (节点池): every node from all subscriptions in one table with its exit IP, region, latency, speed, last test time, consecutive failures and status (usable, unusable, untested); filter by subscription, region, protocol, exit IP and status, and sort by latency or speed. "测试速度" (Test speed) tests the speed of up to 10 usable nodes with the lowest latency in the current filter, downloading at most 50 MB per node, and asks for confirmation first. Click a node to open its details, where you can test its latency or speed, evaluate its exit, or register it as a node. While the web UI or `cc-cluster watch` is running, the latency of every subscription's nodes is tested once an hour by default, and each node's exit IP is fetched at most once a day; change the interval or turn it off on this page or the System page. Scheduled tests reach the test URL through each node and count toward the node's traffic.
 
 ![Node pool](docs/images/pool.png)
 
@@ -179,12 +185,14 @@ The data in the screenshots is made up. A recent browser is required (Chrome 111
 | Term | Meaning |
 | --- | --- |
 | **Slot** | A working environment: a worker container plus its HOME, identity and exit |
-| **Landing** | The slot's exit node, the address websites see. Usually your own fixed-IP proxy |
+| **Landing** | An exit node you add yourself; websites see its address. Usually your own fixed-IP proxy. A slot's exit can also be a subscription node |
 | **Transit** | A first hop shared by several slots, usually from a subscription. Optional |
 | **Gateway** | The container that forwards traffic for slots. Several slots can share one |
-| **Direct exit** | Using a subscription node as the exit when you have no landing node |
+| **Route** (线路) | The path from the slot to its exit: no transit, or through a gateway's transit |
 
-The exit does not change behind your back. If the landing node is unreachable the slot has no network; it does not leave through the transit instead. If the continuous check sees the exit address change, it cuts that slot off and holds it.
+The exit does not change behind your back. If the landing node is unreachable the slot has no network; it does not leave through the transit instead. If the continuous check sees the exit address change, it cuts that slot off and holds it. If the exit differs from last time when slots are restored automatically after a host restart, the slot is not wired either.
+
+To confirm that the isolation works, click "运行自检" (Run self-check) on the "概况" (Overview) tab of the slot detail (on the command line, `cc-cluster slot check <slot>`). From the worker's position it checks network interfaces and routes, routes reaching only the core, private networks and the host, UDP, DNS, IPv6, the exit, and time zone and language; each item is reported as passed, failed or not verified, with the evidence.
 
 ## Documentation
 
@@ -192,7 +200,7 @@ These documents are in Chinese.
 
 | Document | Contents |
 | --- | --- |
-| [CLI](docs/cli.md) | All commands: from scratch, subscriptions, daily use, direct exit, backup transits, traffic and connections, backup and migration, names and notes |
+| [CLI](docs/cli.md) | All commands: quick start, subscriptions, daily use, the two kinds of exit, backup transits, traffic and connections, backup and migration, names and notes |
 | [Host tmux bridge](docs/tmux-bridge.md) | Let Claude Code inside a slot drive programs on the host (optional) |
 | [Notifications](docs/notify.md) | Send a notification when an exit changes, a slot becomes unreachable and so on: webhook, Telegram, Bark, ntfy, WeCom, Feishu, DingTalk (optional) |
 | [Architecture](ARCHITECTURE.md) | Wiring, routing and failure behaviour |
@@ -202,7 +210,7 @@ These documents are in Chinese.
 
 - **Re-wire after a restart.** When a worker or gateway container restarts, its link is not restored automatically; until then the slot has no network. After the host or Docker restarts, run `cc-cluster up` (or click "恢复接线" (Restore) on the 槽位 (Slots) page) to restart the slots that were ready before; slots you stopped or put on hold yourself are left alone. After `cc-cluster service install`, the web UI starts at boot and restores the slots; see the [CLI documentation](docs/cli.md).
 - **Ports inside a slot cannot be reached from the host directly.** To open a dev server running in a slot in your browser, or to finish a login that calls back to `localhost`, turn on port forwarding on the "运维" (Operations) tab of the slot, or run `cc-cluster forward <slot> <port>`.
-- **Notifications are available for problems.** By default problems are only shown in the web UI. Once you add a notification channel on the 系统 (System) page, a notification is sent when an exit changes, a slot becomes unreachable, a subscription refresh fails and so on; see [Notifications](docs/notify.md).
+- **Notifications are available for problems.** By default problems are only shown in the web UI. Once you add a notification channel on the 系统 (System) page, a notification is sent when an exit changes, a slot becomes unreachable, a subscription refresh fails, or a Claude Code background session is waiting for confirmation, finishes or fails; see [Notifications](docs/notify.md).
 - **TCP and DNS only.** UDP and ping do not work.
 - **Time zone.** If the landing node has no time zone set, the first start sets it from the detected exit location and it is not changed afterwards. If that cannot be determined, `America/Los_Angeles` is used with a warning. You can also set it on the landing node or the slot.
 - **DNS is resolved on the landing side.** Inside a slot, names resolve to mapped addresses in `100.64.0.0/10`; the real resolution is done by the landing node, so the resolver seen from outside is where the landing node is.
@@ -213,7 +221,9 @@ These documents are in Chinese.
 - **Claude Code is installed in the slot's own HOME** and persists with it. Installation and updates go out through that slot's exit.
 - **Login uses your own browser.** When logging in to Claude Code inside a slot, the authorisation step happens in the browser where you open the link, over that machine's network, not through the slot's exit. Claude Code's own traffic afterwards goes through the slot's exit.
 - **Hardware information.** There is no `/.dockerenv` inside a slot and DMI is masked by default. When creating a slot you can additionally override the machine model and the CPU and memory shown in `/proc` (`/proc/stat` still shows the host's core count).
-- **Credentials.** Subscription URLs and node passwords are not shown again once saved. On the command line they are read from files and never appear in arguments. The data directory is mode 0700 and contains these credentials; back it up and store it with care.
+- **Membership of the docker group is equivalent to root on the host.** A user who can run docker directly can start a container that mounts any host directory and read or write the host as root. cc-cluster needs this permission; add only trusted users to the docker group.
+- **A mounted project with write access can be used to run code on the host.** From inside a slot, `.git/hooks` and `.git/config` in a mounted project can be changed, and the commands in them then run with the host user's permissions the next time you run `git` on that project on the host. The same applies to scripts in `Makefile` and `package.json`, `.envrc`, and editor task configuration. You can turn on ".git 只读" (.git read-only; `--git-readonly` on the command line) when creating or editing a slot, at the cost of not being able to commit inside the slot; see the [CLI documentation](docs/cli.md). For other files, review the changes made in the slot before running or loading them on the host.
+- **Credentials.** Node passwords are not shown again once saved. Subscription URLs and the content of local subscriptions are shown only when you edit a subscription's source (`sub show` on the command line). On the command line, credentials are read from files and never appear in arguments. The data directory is mode 0700 and contains these credentials; back it up and store it with care.
 - **Where it has been run.** Used for real on RHEL 8.6 and Ubuntu with real subscriptions and residential landing nodes, including installing Claude Code in a slot, logging in and daily use, and the host tmux bridge. The macOS binaries are only known to compile; they have not been run. Hosts with SELinux container labelling enabled have not been tried. Every push also runs the unit tests and an end-to-end test with fake nodes on GitHub Actions.
 
 ## License and credits
