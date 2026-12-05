@@ -17,7 +17,7 @@ import { usePolled, usePolling } from "@/lib/live";
 import { hasExit, type AddKind } from "@/lib/onboarding";
 import { opDetail, opName } from "@/lib/ops";
 import type { Navigate } from "@/lib/route";
-import { dotTone, isWired } from "@/lib/slot-state";
+import { dotTone, failedChecks, isWired } from "@/lib/slot-state";
 import { bytesText, rateText, relativeTime } from "@/lib/utils";
 import { stateText } from "@/pages/SlotsPage";
 
@@ -50,6 +50,8 @@ function notices(state: State): Notice[] {
     const at = { page: "slots" as const, path: [s.id] };
     if (s.watch?.status === "changed") out.push({ key: `slot:${s.id}:changed`, tone: "danger", text: `槽位 ${s.id} 的出口已变更，已自动断网：${s.watch.detail ?? ""}`, ...at });
     else if (s.watch?.status === "unreachable") out.push({ key: `slot:${s.id}:unreachable`, tone: "warning", text: `槽位 ${s.id} 自${relativeTime(s.watch.since)}起无法连接出口`, ...at });
+    const fails = failedChecks(s);
+    if (fails.length) out.push({ key: `slot:${s.id}:check`, tone: "danger", text: `槽位 ${s.id} 的自检有 ${fails.length} 项未通过：${fails.map((i) => i.name).join("、")}`, ...at });
     if (s.state === "hold") out.push({ key: `slot:${s.id}:hold`, tone: "warning", text: `槽位 ${s.id} 已手动断网${s.hold_reason ? `：${s.hold_reason}` : ""}`, ...at });
     else if (s.state === "offline") out.push({ key: `slot:${s.id}:offline`, tone: "warning", text: `槽位 ${s.id} 正在运行，但未接线（无网络）`, ...at });
     else if (s.state === "pending") out.push({ key: `slot:${s.id}:pending`, tone: "warning", text: `槽位 ${s.id} 的配置已修改，尚未应用`, ...at });

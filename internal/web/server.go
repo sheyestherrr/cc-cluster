@@ -151,10 +151,11 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	// 接管上一次运行时留下的网页终端。
 	go s.adoptTerminals(ctx, open, s.terms.adopting())
 	// 网页开着的时候顺带做持续检测：隔一段时间看一眼各槽的连通性与出口，出口变了就断网保持。
-	// 同时读取后台会话的状态：转为等待确认或结束时发通知。
+	// 同时读取后台会话的状态：转为等待确认或结束时发通知；槽位接线后在后台自检一次。
 	if !s.opt.NoWatch {
 		go engine.Watch(ctx, s.opt.WatchInterval, open)
 		go engine.SessionLoop(ctx, s.sessions, 0, open)
+		go engine.CheckLoop(ctx, 0, open)
 	}
 	// 没有浏览器开着页面时也按时查看新版本，有新版本时发通知。
 	go s.notifyUpdateLoop(ctx)
@@ -217,6 +218,15 @@ func (s *Server) Handler(port int) http.Handler {
 			return nil, err
 		}
 		return nil, c.eng.SetExitReportAuto(in.Auto)
+	})
+	api("POST /api/settings/auto-check", false, func(c *call) (any, error) {
+		var in struct {
+			Auto bool `json:"auto"`
+		}
+		if err := c.body(&in); err != nil {
+			return nil, err
+		}
+		return nil, c.eng.SetAutoCheck(in.Auto)
 	})
 	api("POST /api/settings/sub-test", false, func(c *call) (any, error) {
 		var in struct {
@@ -679,6 +689,8 @@ type stateView struct {
 
 	// ExitReportAuto 表示启动槽位时顺带查询出口评估。
 	ExitReportAuto bool `json:"exit_report_auto"`
+	// AutoCheck 表示槽位接线后在后台自动运行槽内自检。
+	AutoCheck bool `json:"auto_check"`
 	// SubTestEveryMin 是定期测试订阅节点的间隔（分钟），0 表示关闭。
 	SubTestEveryMin int `json:"sub_test_every_min"`
 }
@@ -692,7 +704,7 @@ func (s *Server) state(c *call) (any, error) {
 		dataDir = s.opt.DataDir
 	}
 	out := stateView{
-		Version: s.opt.Version, DataDir: dataDir, Cluster: c.eng.Cluster(), ExitReportAuto: c.eng.ExitReportAuto(), LandingLimit: model.MaxSlotsPerLanding,
+		Version: s.opt.Version, DataDir: dataDir, Cluster: c.eng.Cluster(), ExitReportAuto: c.eng.ExitReportAuto(), AutoCheck: c.eng.AutoCheck(), LandingLimit: model.MaxSlotsPerLanding,
 		Gateways: []gatewayView{}, Slots: []slotView{}, Nodes: []nodeView{}, Subs: []subView{},
 		SubTestEveryMin: int(c.eng.SubTestEvery() / time.Minute),
 	}

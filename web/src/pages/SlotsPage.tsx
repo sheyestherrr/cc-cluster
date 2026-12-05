@@ -27,7 +27,7 @@ import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotI
 import { usePolling } from "@/lib/live";
 import { hasExit } from "@/lib/onboarding";
 import { routeHash } from "@/lib/route";
-import { dotTone, isRunning, isWired } from "@/lib/slot-state";
+import { dotTone, failedChecks, isRunning, isWired } from "@/lib/slot-state";
 import { formatBytes, rateText, relativeTime } from "@/lib/utils";
 
 /** 停止或重建 worker 之前，说明将中断的 Claude Code 会话与网页终端中的 shell；没有时为空，各自查询失败时不计入。
@@ -355,11 +355,17 @@ export function SlotsPage({ state, loadError, refresh, goNetwork, goSubs, open, 
 }
 
 function StateBadges({ s }: { s: Slot }) {
+  const fails = failedChecks(s);
   return (
     <>
       {s.state === "hold" && <Badge variant="danger" title={s.hold_reason}>已断网</Badge>}
       {s.watch?.status === "changed" && <Badge variant="danger" title={s.watch.detail}>出口已变更</Badge>}
       {s.watch?.status === "unreachable" && <Badge variant="warning" title={s.watch.detail}>无法连接</Badge>}
+      {fails.length > 0 && (
+        <Badge variant="danger" title={`${fails.length} 项未通过：${fails.map((i) => i.name).join("、")}。详情见槽位的“概况”页签。`}>
+          自检未通过
+        </Badge>
+      )}
       {s.tmux_bridge && (
         <Badge variant="warning" title={`宿主桥接已开启，权限为“${tmuxModeNames[s.tmux_mode ?? "open"]}”：槽内经它执行的命令在宿主上运行，使用宿主的权限与网络，不受该槽位的网络限制，断网对其无效。${s.tmux_alive ? "宿主 tmux 正在运行。" : "宿主 tmux 未运行。"}`}>
           宿主桥接

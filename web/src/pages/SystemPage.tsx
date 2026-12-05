@@ -94,6 +94,16 @@ export function SystemPage({ state, loadError, refresh }: Props) {
     }
   };
 
+  const setAutoCheck = async (auto: boolean) => {
+    setError("");
+    try {
+      await api.setAutoCheck(auto);
+      await refresh();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
   const setSubTest = async (minutes: number) => {
     setError("");
     try {
@@ -149,6 +159,13 @@ export function SystemPage({ state, loadError, refresh }: Props) {
             checked={state?.exit_report_auto ?? false}
             disabled={!state}
             onChange={setExitReport}
+          />
+          <SwitchItem
+            label="槽位接线后自动自检"
+            hint="在后台运行一次槽内自检，有未通过的项时在槽位卡片与总览上标出；仅在 cc-cluster web 或 cc-cluster watch 运行期间执行。"
+            checked={state?.auto_check ?? false}
+            disabled={!state}
+            onChange={setAutoCheck}
           />
           <div className="subscription-switch-item">
             <div className="min-w-0">

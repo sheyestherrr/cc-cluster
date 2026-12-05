@@ -194,7 +194,7 @@ The data in the screenshots is made up. A recent browser is required (Chrome 111
 
 The exit does not change behind your back. If the landing node is unreachable the slot has no network; it does not leave through the transit instead. If the continuous check sees the exit address change, it cuts that slot off and holds it. If the exit differs from last time when slots are restored automatically after a host restart, the slot is not wired either.
 
-To confirm that the isolation works, click "运行自检" (Run self-check) on the "概况" (Overview) tab of the slot detail (on the command line, `cc-cluster slot check <slot>`). From the worker's position it checks network interfaces and routes, routes reaching only the core, private networks and the host, UDP, DNS, IPv6, the exit, and time zone and language; each item is reported as passed, failed or not verified, with the evidence.
+To confirm that the isolation works, click "运行自检" (Run self-check) on the "概况" (Overview) tab of the slot detail (on the command line, `cc-cluster slot check <slot>`). From the worker's position it checks network interfaces and routes, routes reaching only the core, private networks and the host, UDP, DNS, IPv6, the exit, and time zone and language; each item is reported as passed, failed or not verified, with the evidence. After a slot is wired, the check also runs once in the background while the web UI is running; failed items are flagged on the slot card and under "需要关注" (Needs attention) on the overview. You can turn this off on the "系统" (System) page (on the command line, `cc-cluster auto-check off`).
 
 ## Documentation
 

@@ -64,6 +64,9 @@ type Cluster struct {
 	// NoExitReport 关掉启动槽位时顺带进行的出口评估查询（它经该槽的链路访问第三方接口）。
 	// 手动的重新查询不受影响。
 	NoExitReport bool `json:"no_exit_report,omitempty"`
+	// NoAutoCheck 关掉槽位接线后在后台自动运行的槽内自检。自动自检随持续检测进行
+	// （cc-cluster web 运行期间，或 cc-cluster watch）；手动的自检不受影响。
+	NoAutoCheck bool `json:"no_auto_check,omitempty"`
 	// SubTestEveryMin 是定期测试订阅节点的间隔（分钟）：为空时用默认值，0 表示关闭。
 	// 定期测试随持续检测进行（cc-cluster web 运行期间，或 cc-cluster watch）。
 	SubTestEveryMin *int `json:"sub_test_every_min,omitempty"`

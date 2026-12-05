@@ -295,6 +295,40 @@ func (a *app) exitReportCmd() *cobra.Command {
 	})
 }
 
+// autoCheckCmd 查看或更改“槽位接线后自动自检”这个设置。
+func (a *app) autoCheckCmd() *cobra.Command {
+	return noTimeout(&cobra.Command{
+		Use:               "auto-check [on|off]",
+		Short:             "槽位接线后是否自动运行槽内自检；不带参数时显示当前设置",
+		Args:              posArgs(0, 1),
+		ValidArgsFunction: words(cobra.CompletionWithDesc("on", "开启"), cobra.CompletionWithDesc("off", "关闭")),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			v := ""
+			if len(args) > 0 {
+				v = args[0]
+			}
+			if v != "" && v != "on" && v != "off" {
+				return usageErrorf(cmd, "取值 %q 无效，应为 on 或 off", v)
+			}
+			eng, _, err := a.open(cmd.Context(), false)
+			if err != nil {
+				return err
+			}
+			if v != "" {
+				if err := eng.SetAutoCheck(v == "on"); err != nil {
+					return err
+				}
+			}
+			if eng.AutoCheck() {
+				fmt.Fprintln(a.out, "自动自检：已开启。槽位接线后在后台运行一次槽内自检；仅在 cc-cluster web 或 cc-cluster watch 运行期间执行")
+			} else {
+				fmt.Fprintln(a.out, "自动自检：已关闭。仍可通过 slot check <槽位> 或网页界面的“运行自检”手动运行")
+			}
+			return nil
+		},
+	})
+}
+
 func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",

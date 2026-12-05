@@ -11,3 +11,6 @@ export const isRunning = (s: HasState) => isWired(s) || s.state === "offline";
 
 /** 状态圆点的颜色：已接线为绿，手动断网为红，在运行但未接线为黄，其余为灰。 */
 export const dotTone = (s: HasState) => (isWired(s) ? "ok" : s.state === "hold" ? "bad" : s.state === "offline" ? "warn" : "");
+
+/** 最近一次自检中未通过的项。槽位未接线时不算：结果属于上一次接线。 */
+export const failedChecks = (s: Pick<Slot, "state" | "check">) => (isWired(s) ? (s.check?.items ?? []).filter((i) => i.status === "fail") : []);

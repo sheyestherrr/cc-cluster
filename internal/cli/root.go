@@ -112,7 +112,7 @@ func (a *app) newRoot() *cobra.Command {
 	}
 	for _, c := range []*cobra.Command{
 		a.initCmd(), a.doctorCmd(), a.subCmd(), a.nodeCmd(), a.gatewayCmd(), a.slotCmd(), a.renderCmd(),
-		a.notifyCmd(), a.exitReportCmd(), a.imagesCmd(), a.updateCmd(), a.completionCmd(), a.exportCmd(), a.importCmd(), a.versionCmd(),
+		a.notifyCmd(), a.exitReportCmd(), a.autoCheckCmd(), a.imagesCmd(), a.updateCmd(), a.completionCmd(), a.exportCmd(), a.importCmd(), a.versionCmd(),
 	} {
 		c.GroupID = groupConfig
 		root.AddCommand(c)

@@ -301,6 +301,8 @@ export interface State {
   data_dir: string;
   cluster: { name: string; gateway_image: string; worker_image: string };
   exit_report_auto: boolean;
+  /** 槽位接线后在后台自动运行槽内自检。 */
+  auto_check: boolean;
   /** 定期测试订阅节点的间隔（分钟），0 表示关闭。 */
   sub_test_every_min: number;
   docker_error?: string;
@@ -694,6 +696,7 @@ export const api = {
   /** 去掉网关的中转，改为不经中转。 */
   unsetTransit: (gw: string, skipCheck = false) => request<TransitChange>("DELETE", `gateways/${id(gw)}/transits${skipCheck ? "?skip_check=1" : ""}`),
   setExitReportAuto: (auto: boolean) => post("settings/exit-report", { auto }),
+  setAutoCheck: (auto: boolean) => post("settings/auto-check", { auto }),
   setSubTestEvery: (minutes: number) => post("settings/sub-test", { minutes }),
   setImages: (gateway_image: string, worker_image: string) => post("settings/images", { gateway_image, worker_image }),
   oldImages: () => get<OldImages>("images/old"),

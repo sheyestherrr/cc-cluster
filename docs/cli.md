@@ -144,7 +144,7 @@ cc-cluster panel                   # 交互式菜单
 
 **在脚本中执行**：不在终端中运行时（脚本、管道），`enter` / `claude` 带命令或参数执行（例如 `cc-cluster claude work -- -p "…"`）与 `slot exec` 的退出码即槽内命令的退出码，管理器不另外输出；管理器自身出错时退出码为 1（用法错误为 2），并在 stderr 输出“错误：…”。这些命令不设时限。
 
-**持续检测**：`cc-cluster watch` 默认每 2 分钟检测一次各槽位的连通性与出口（`--interval` 可改）；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点，并每 30 秒读取各槽位后台会话的状态，用于[通知](notify.md)。网页界面运行期间自动进行，间隔由 `web --watch` 指定（0 表示不检测，也不读取后台会话的状态）；`watch --once` 仅检测一次。
+**持续检测**：`cc-cluster watch` 默认每 2 分钟检测一次各槽位的连通性与出口（`--interval` 可改）；出口地址变更时将该槽位断网并保持，需执行 `slot release` 后重新 `slot up`。运行期间同时按设置自动刷新订阅、定期测试订阅节点、在槽位接线后[自检](#槽内自检)，并每 30 秒读取各槽位后台会话的状态，用于[通知](notify.md)。网页界面运行期间自动进行，间隔由 `web --watch` 指定（0 表示不检测，也不读取后台会话的状态、不自动自检）；`watch --once` 仅检测一次。
 
 **流量与连接**：`cc-cluster traffic` 列出各槽位的当前速率与最近 24 小时的流量；`cc-cluster traffic work` 列出该槽位的当前连接与这段时间内访问过的目标。
 
@@ -177,6 +177,8 @@ cc-cluster gateway unset-transit main         # 去掉中转（连同备用中�
 ### 槽内自检
 
 `cc-cluster slot check <槽位>` 在 worker 的位置逐项检查隔离与出口，约需 5～15 秒；网页界面中为槽位详情“概况”页签的“运行自检”。槽位须已就绪。只检查，不改变槽位的状态：有未通过的项时，是否断网（`slot hold`）由使用者决定。
+
+槽位接线后，`cc-cluster web` 或 `cc-cluster watch` 运行期间会在后台自动自检一次（约 15 秒内开始），操作记录中注明“接线后自动运行”；网页界面在槽位卡片与总览上标出未通过的项。`auto-check off` 关闭，`auto-check on` 开启（默认开启）；网页界面中为“系统”页的“槽位接线后自动自检”。
 
 每项的结果为通过、未通过或未验证（未取得足以判断的证据）；有未通过的项时退出码为 1。
 
@@ -248,6 +250,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `render <网关>` | 预览网关的核心配置（默认隐藏凭据） |
 | `notify add\|list\|test\|rm\|rounds` | [通知渠道](notify.md)：出口变更、槽位无法连接、后台会话等待确认等情况发生时发送通知 |
 | `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估 |
+| `auto-check [on\|off]` | 槽位接线后是否自动运行[槽内自检](#槽内自检) |
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
 | `images prune [--yes]` | 删除不再使用的旧版本镜像 |
 | `update [--check] [--version 版本] [--images]` | 更新 `cc-cluster` 至最新或指定的版本 |
@@ -402,9 +405,9 @@ cc-cluster claude work /data/projects/shop -- -p "总结最近的改动"   # 以
 
 | 影响 | 命令 |
 | --- | --- |
-| 只读 | `status`、`version`、`doctor`、`slot list`、`node list`、`gateway list`、`sub list`、`notify list`、`sub nodes`、`slot mounts`、`slot sessions`、`traffic`、`render`（默认隐藏凭据）、`service status`、`tmux <槽位> --log`、`tmux <槽位> --socket`、`completion bash\|zsh\|fish`；不带参数的 `exit-report`、`images`、`sub auto-test`、`notify rounds` |
+| 只读 | `status`、`version`、`doctor`、`slot list`、`node list`、`gateway list`、`sub list`、`notify list`、`sub nodes`、`slot mounts`、`slot sessions`、`traffic`、`render`（默认隐藏凭据）、`service status`、`tmux <槽位> --log`、`tmux <槽位> --socket`、`completion bash\|zsh\|fish`；不带参数的 `exit-report`、`auto-check`、`images`、`sub auto-test`、`notify rounds` |
 | 访问外部地址，不改变槽位 | `slot check`（经出口探测，结果写入数据目录）、`sub test`、`sub report`、`node test`、`node report`、`notify test`（发送测试消息）、`update --check`；`sub add`、`sub set`、`sub refresh` 下载远程订阅 |
-| 只修改配置，执行 `slot up` 等之后生效 | `init`、各对象的 `add` 与 `note`、`sub enable\|disable`、`node resolve`、`slot set`（更换出口或网关除外）、`slot mount\|unmount`、`tmux <槽位> --on\|--off`；带参数的 `exit-report`、`images`、`sub auto-test`、`notify rounds` |
+| 只修改配置，执行 `slot up` 等之后生效 | `init`、各对象的 `add` 与 `note`、`sub enable\|disable`、`node resolve`、`slot set`（更换出口或网关除外）、`slot mount\|unmount`、`tmux <槽位> --on\|--off`；带参数的 `exit-report`、`auto-check`、`images`、`sub auto-test`、`notify rounds` |
 | 启动或接线 | `slot up`、`up`、`gateway up`、`slot release`（只解除手动断网的标记），以及槽位未就绪时的 `enter`、`claude` |
 | 使槽位断网或中断槽内的程序 | `slot stop`、`slot hold`、`slot up --recreate`、`slot rm`、`slot set`（更换出口或网关时立即撤线）、`node set`（落地的连接改变时，使用它的槽位先撤线；中转的连接改变时，网关重新应用配置）、`sub set`、`sub refresh`（取自订阅且正在使用的节点，连接改变时与 `node set` 相同）、`gateway down --force`、`gateway set-transit\|unset-transit`（网关运行时立即生效）、`watch`（发现出口变更时断网并保持，含 `--once`）、带 `--yes` 挂载目录的 `enter`、`claude`（重建 worker） |
 | 删除数据 | `slot rm --purge`（HOME 与身份，不可恢复）、`node rm`、`sub rm`、`gateway rm`、`notify rm`、`images prune`；节点、网关仍被使用时拒绝删除 |

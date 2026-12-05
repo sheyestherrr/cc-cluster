@@ -77,13 +77,21 @@ type checkTarget struct {
 }
 
 // SlotCheck 在一个已就绪的槽位上运行槽内自检，保存并返回结果。
-func (e *Engine) SlotCheck(ctx context.Context, id string) (res model.SlotCheck, err error) {
+func (e *Engine) SlotCheck(ctx context.Context, id string) (model.SlotCheck, error) {
+	return e.slotCheck(ctx, id, false)
+}
+
+// slotCheck 是 SlotCheck 的实现；auto 表示接线后自动运行，操作记录中注明。
+func (e *Engine) slotCheck(ctx context.Context, id string, auto bool) (res model.SlotCheck, err error) {
 	defer func() {
-		detail := ""
-		if err == nil {
-			detail = checkSummary(res)
+		var parts []string
+		if auto {
+			parts = append(parts, "接线后自动运行")
 		}
-		e.record("slot.check", id, err, detail)
+		if err == nil {
+			parts = append(parts, checkSummary(res))
+		}
+		e.record("slot.check", id, err, strings.Join(parts, "；"))
 	}()
 	start := time.Now()
 	st, err := e.SlotStatus(ctx, id)
@@ -195,6 +203,10 @@ func (e *Engine) SlotCheck(ctx context.Context, id string) (res model.SlotCheck,
 	res = model.SlotCheck{At: start.UTC().Truncate(time.Second), Duration: time.Since(start).Round(100 * time.Millisecond).Seconds()}
 	for _, k := range checkOrder {
 		res.Items = append(res.Items, items[k])
+	}
+	// 检查期间槽位重新接线或撤线时，结果属于上一次接线：不保存，免得新的接线被当作已经自检过。
+	if now, _, err := e.st.Applied(id); err != nil || !now.AppliedAt.Equal(applied.AppliedAt) {
+		return res, fmt.Errorf("自检期间槽位 %s 重新接线或撤线，结果已丢弃；请在槽位就绪后重新自检", id)
 	}
 	return res, e.st.SaveCheck(id, res)
 }
