@@ -303,6 +303,10 @@ export interface State {
   exit_report_auto: boolean;
   /** 槽位接线后在后台自动运行槽内自检。 */
   auto_check: boolean;
+  /** 本网页服务在进行持续检测；为假（以 --watch 0 运行）时持续检测与自动自检都不进行。 */
+  watch: boolean;
+  /** watch 为假时，改为进行持续检测需依次执行的命令。 */
+  watch_commands?: string[];
   /** 定期测试订阅节点的间隔（分钟），0 表示关闭。 */
   sub_test_every_min: number;
   docker_error?: string;

@@ -93,7 +93,7 @@ func TestFind(t *testing.T) {
 }
 
 func TestStateText(t *testing.T) {
-	for in, want := range map[string]string{"enabled": "已启用", "inactive": "未运行", "masked": "masked", "": ""} {
+	for in, want := range map[string]string{"enabled": "已启用", "inactive": "未运行", "transient": "临时", "masked": "已屏蔽", "deactivating": "停止中", "something-new": "something-new", "": ""} {
 		if got := StateText(in); got != want {
 			t.Errorf("StateText(%q) = %q，应为 %q", in, got, want)
 		}

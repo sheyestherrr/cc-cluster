@@ -2,6 +2,7 @@
 // 卡片、键值格与数据表的样式取自 Resin（MIT）webui 的样式表，内容是本项目的。
 import { CheckCircle2, Loader2, Pencil, RefreshCw, Stethoscope, Trash2, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { CommandLine } from "@/components/CopyButton";
 import { Field, FormGrid, SwitchItem } from "@/components/Form";
 import { ExportPanel } from "@/components/ExportPanel";
 import { NotifyPanel } from "@/components/NotifyPanel";
@@ -160,6 +161,18 @@ export function SystemPage({ state, loadError, refresh }: Props) {
             disabled={!state}
             onChange={setAutoCheck}
           />
+          {state && !state.watch && (
+            <div className="subscription-switch-item !block space-y-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="field-label">持续检测</div>
+                  <p className="field-hint !mt-0.5">本网页界面以 --watch 0 运行，持续检测与自动自检都不进行。需要进行时依次执行：</p>
+                </div>
+                <Badge variant="warning">未进行</Badge>
+              </div>
+              {state.watch_commands?.map((c) => <CommandLine key={c} text={c} />)}
+            </div>
+          )}
           <div className="subscription-switch-item">
             <div className="min-w-0">
               <div className="field-label">定期测试订阅节点</div>

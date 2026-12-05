@@ -697,6 +697,10 @@ type stateView struct {
 	ExitReportAuto bool `json:"exit_report_auto"`
 	// AutoCheck 表示槽位接线后在后台自动运行槽内自检。
 	AutoCheck bool `json:"auto_check"`
+	// Watch 表示本网页服务在进行持续检测；为假（以 --watch 0 运行）时持续检测与自动自检都不进行，
+	// WatchCommands 是改为进行时依次执行的命令。
+	Watch         bool     `json:"watch"`
+	WatchCommands []string `json:"watch_commands,omitempty"`
 	// SubTestEveryMin 是定期测试订阅节点的间隔（分钟），0 表示关闭。
 	SubTestEveryMin int `json:"sub_test_every_min"`
 }
@@ -713,6 +717,10 @@ func (s *Server) state(c *call) (any, error) {
 		Version: s.opt.Version, DataDir: dataDir, Cluster: c.eng.Cluster(), ExitReportAuto: c.eng.ExitReportAuto(), AutoCheck: c.eng.AutoCheck(), LandingLimit: model.MaxSlotsPerLanding,
 		Gateways: []gatewayView{}, Slots: []slotView{}, Nodes: []nodeView{}, Subs: []subView{},
 		SubTestEveryMin: int(c.eng.SubTestEvery() / time.Minute),
+		Watch:           !s.opt.NoWatch,
+	}
+	if s.opt.NoWatch {
+		out.WatchCommands = []string{SelfCommand(dataDir, "web stop"), SelfCommand(dataDir, "web --watch "+strings.TrimSuffix(engine.DefaultWatchInterval.String(), "0s"))}
 	}
 	slots, err := c.st.Slots()
 	if err != nil {

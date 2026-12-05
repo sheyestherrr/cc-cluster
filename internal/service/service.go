@@ -97,10 +97,17 @@ func Render(exe, dataDir string, port int, env map[string]string) string {
 	return b.String()
 }
 
-// states 是 systemctl is-enabled 与 is-active 常见输出的说明；其余的输出原样显示。
+// states 是 systemctl is-enabled 与 is-active 输出的说明（取值见 systemctl(1)）；其余的输出原样显示。
 var states = map[string]string{
+	// is-enabled
 	"enabled": "已启用", "disabled": "未启用",
-	"active": "运行中", "inactive": "未运行", "activating": "启动中", "failed": "运行失败",
+	"enabled-runtime": "本次运行期间启用", "linked": "已链接", "linked-runtime": "本次运行期间已链接",
+	"alias": "别名", "masked": "已屏蔽", "masked-runtime": "本次运行期间已屏蔽",
+	"static": "静态", "indirect": "间接启用", "generated": "自动生成", "transient": "临时", "bad": "单元文件有误",
+	"not-found": "未找到",
+	// is-active
+	"active": "运行中", "inactive": "未运行", "activating": "启动中", "deactivating": "停止中",
+	"reloading": "重新加载中", "failed": "运行失败",
 }
 
 // StateText 把 systemctl is-enabled 或 is-active 的输出换成说明文字；没有输出时为空。
