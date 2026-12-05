@@ -38,6 +38,8 @@ export interface TermControl {
   find: (text: string, how: "type" | "next" | "prev") => void;
   clearSearch: () => void;
   focus: () => void;
+  /** 像粘贴一样输入文字：程序开启了括号粘贴模式时以粘贴的形式发送（Claude Code 据此识别其中的文件路径）。 */
+  paste: (text: string) => void;
 }
 
 /** 高亮的匹配项至多这么多个；超过时 SearchResults.count 停在这个数。 */
@@ -140,6 +142,7 @@ export function TerminalView({ id, active, fontSize, onStatus, control, onSearch
         term.clearSelection();
       },
       focus: () => term.focus(),
+      paste: (text) => term.paste(text),
     });
     return () => {
       ctl.current?.(null);

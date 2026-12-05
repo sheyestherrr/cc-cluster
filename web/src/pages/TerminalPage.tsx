@@ -1,7 +1,7 @@
 // “终端”页：网页进程持有的终端，以页签切换。页面切走后各终端保持连接（见 App），返回时不必重新回放。
-// 页签栏右侧是工具：在输出中搜索（Ctrl+Shift+F）、字号、专注模式（Ctrl+Shift+Enter，终端铺满窗口）。
+// 页签栏右侧是工具：上传文件（也可拖入或粘贴截图）、在输出中搜索（Ctrl+Shift+F）、字号、专注模式（Ctrl+Shift+Enter，终端铺满窗口）。
 // Esc 留给终端中的程序（Claude Code 用它中断执行），不用于退出专注模式。
-import { AArrowDown, AArrowUp, ChevronDown, ChevronUp, Maximize2, Minimize2, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { AArrowDown, AArrowUp, ChevronDown, ChevronUp, Loader2, Maximize2, Minimize2, Plus, Search, SquareTerminal, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActions } from "@/components/Actions";
 import { OpenTerminalDialog, type OpenTerminalPreset } from "@/components/OpenTerminalDialog";
@@ -9,8 +9,9 @@ import { ErrorBox, Page, PageHeader } from "@/components/PageHeader";
 import { SEARCH_LIMIT, TerminalView, type SearchResults, type TermControl, type TermStatus } from "@/components/TerminalView";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api, errorText, type State, type TermView } from "@/lib/api";
+import { api, errorText, UPLOAD_MAX_MB, type State, type TermView } from "@/lib/api";
 import { clampFontSize, FONT_SIZE_MAX, FONT_SIZE_MIN, isSearchEnter, loadFontSize, saveFontSize, termShortcut } from "@/lib/terminal-prefs";
+import { hasFiles, pastedFiles, pasteName, pathsText } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 
 const POLL_MS = 5000;
@@ -54,7 +55,7 @@ export function TerminalPage({ state, active, open, go, preset, clearPreset }: {
   preset: OpenTerminalPreset | null;
   clearPreset: () => void;
 }) {
-  const { confirm } = useActions();
+  const { confirm, notify } = useActions();
   // 页签：服务端的终端，以及已结束但尚未关闭页签的终端。
   const [tabs, setTabs] = useState<TermView[]>([]);
   const [status, setStatus] = useState<Record<string, TermStatus>>({});
@@ -157,6 +158,54 @@ export function TerminalPage({ state, active, open, go, preset, clearPreset }: {
     if (!hasTabs) setSearchOpen(false);
   }, [hasTabs]);
 
+  // 上传文件到当前终端所在槽位的 ~/uploads/：按钮选择、拖入终端或粘贴图片。上传完成后把路径粘贴进该终端。
+  // 一次只进行一批；进度显示在终端右下角，可取消。
+  const [upload, setUpload] = useState<{ name: string; index: number; total: number; progress: number } | null>(null);
+  const uploadAbort = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const canUpload = !!current && status[current.id]?.state !== "ended" && !upload;
+  const uploadFiles = async (list: File[], pasted: boolean) => {
+    const t = current;
+    if (!t || !list.length) return;
+    if (!canUpload) {
+      notify({ tone: "warning", text: upload ? "正在上传文件。完成或取消后再上传其他文件。" : "终端中的程序已结束，无法上传文件。" });
+      return;
+    }
+    const tooBig = list.filter((f) => f.size > UPLOAD_MAX_MB * 2 ** 20);
+    if (tooBig.length) notify({ tone: "error", text: `文件超过 ${UPLOAD_MAX_MB} MB，未上传：${tooBig.map((f) => f.name).join("、")}` });
+    const files = list.filter((f) => f.size <= UPLOAD_MAX_MB * 2 ** 20);
+    if (!files.length) return;
+    const ac = new AbortController();
+    uploadAbort.current = ac;
+    const paths: string[] = [];
+    let name = "";
+    try {
+      for (const [i, f] of files.entries()) {
+        name = pasted ? pasteName(f, new Date()) : f.name;
+        setUpload({ name, index: i + 1, total: files.length, progress: 0 });
+        paths.push(await api.upload(t.slot, f, name, { signal: ac.signal, onProgress: (p) => setUpload((u) => u && { ...u, progress: p }) }));
+      }
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) notify({ tone: "error", text: `上传 ${name} 失败：${errorText(e)}` });
+    } finally {
+      uploadAbort.current = null;
+      setUpload(null);
+      // 已上传完的照常粘贴进终端（取消或失败时只含之前的文件）。
+      const c = controls.current[t.id];
+      if (paths.length && c) {
+        c.paste(pathsText(paths));
+        c.focus();
+      }
+    }
+  };
+  // 拖入文件时盖住终端显示提示。dragenter 与 dragleave 在子元素之间成对出现，按层数计。
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const endDrag = () => {
+    dragDepth.current = 0;
+    setDragging(false);
+  };
+
   // 快捷键：在捕获阶段先于终端处理，不交给其中的程序。打开终端的对话框显示时不处理。
   const shortcuts = useRef({ openSearch, toggleFocus });
   shortcuts.current = { openSearch, toggleFocus };
@@ -239,6 +288,21 @@ export function TerminalPage({ state, active, open, go, preset, clearPreset }: {
               })}
             </div>
             <div className="term-tools" role="group" aria-label="终端工具">
+              <button type="button" className="term-tool" aria-label="上传文件" title="上传文件到槽位的 ~/uploads/，完成后路径粘贴进终端（也可拖入文件或粘贴截图）" disabled={!canUpload} onClick={() => fileInput.current?.click()}>
+                <Upload size={15} />
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  void uploadFiles(files, false);
+                }}
+              />
+              <span className="term-tool-sep" aria-hidden />
               <button type="button" className="term-tool" aria-label="在输出中搜索" aria-expanded={searchOpen} aria-keyshortcuts="Control+Shift+F" title="在输出中搜索（Ctrl+Shift+F）" onClick={() => (searchOpen ? closeSearch() : openSearch())}>
                 <Search size={15} />
               </button>
@@ -256,7 +320,55 @@ export function TerminalPage({ state, active, open, go, preset, clearPreset }: {
               </button>
             </div>
           </div>
-          <div className="term-stack">
+          <div
+            className="term-stack"
+            onDragEnter={(e) => {
+              if (!hasFiles(e.dataTransfer)) return;
+              e.preventDefault();
+              dragDepth.current += 1;
+              setDragging(true);
+            }}
+            onDragOver={(e) => {
+              if (!hasFiles(e.dataTransfer)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = canUpload ? "copy" : "none";
+            }}
+            onDragLeave={(e) => {
+              if (!hasFiles(e.dataTransfer)) return;
+              dragDepth.current -= 1;
+              if (dragDepth.current <= 0) endDrag();
+            }}
+            onDrop={(e) => {
+              if (!hasFiles(e.dataTransfer)) return;
+              e.preventDefault();
+              endDrag();
+              void uploadFiles(Array.from(e.dataTransfer.files), false);
+            }}
+            // 粘贴的只有文件（截图）时上传，先于终端处理；有文字时照常交给终端。搜索框中的粘贴不处理。
+            onPasteCapture={(e) => {
+              if ((e.target as HTMLElement).closest(".term-search")) return;
+              const files = pastedFiles(e.clipboardData);
+              if (!files) return;
+              e.preventDefault();
+              e.stopPropagation();
+              void uploadFiles(files, true);
+            }}
+          >
+            {dragging && current && (
+              <div className="term-drop" aria-hidden>
+                {canUpload ? `松开鼠标，上传到槽位 ${current.slot} 的 ~/uploads/` : upload ? "正在上传文件，完成后再拖入" : "终端中的程序已结束，无法上传文件"}
+              </div>
+            )}
+            {upload && (
+              <div className="term-upload" role="status">
+                <Loader2 size={14} className="spin" aria-hidden />
+                <span className="truncate">
+                  正在上传 {upload.name}
+                  {upload.total > 1 && `（${upload.index}/${upload.total}）`} {Math.round(upload.progress * 100)}%
+                </span>
+                <Button size="sm" variant="outline" onClick={() => uploadAbort.current?.abort()}>取消</Button>
+              </div>
+            )}
             {searchOpen && (
               <div className="term-search" role="search" aria-label="在输出中搜索">
                 <Input

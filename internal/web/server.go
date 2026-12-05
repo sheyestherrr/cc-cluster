@@ -434,6 +434,7 @@ func (s *Server) Handler(port int) http.Handler {
 	api("POST /api/slots/{id}/check", true, func(c *call) (any, error) { return c.eng.SlotCheck(c.ctx, c.id) })
 	api("GET /api/terminals", false, s.termList)
 	api("POST /api/slots/{id}/terminals", true, s.termOpen)
+	api("POST /api/slots/{id}/upload", false, s.upload)
 	api("DELETE /api/terminals/{id}", false, s.termClose)
 	api("POST /api/terminals/{id}/ticket", false, s.termTicket)
 	mux.HandleFunc("GET /api/terminals/{id}/ws", s.termSocket)

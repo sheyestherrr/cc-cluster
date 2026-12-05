@@ -71,6 +71,42 @@ const post = <T = null>(path: string, body: unknown = {}) => request<T>("POST", 
 const del = (path: string) => request<null>("DELETE", path);
 const id = encodeURIComponent;
 
+/** 上传的单个文件的大小上限（MB），与服务端的 MaxUploadBytes 一致。 */
+export const UPLOAD_MAX_MB = 100;
+
+/**
+ * 把文件上传到槽位 HOME 下的 uploads 目录，返回它在槽内的路径（重名时服务端在名称后加序号）。
+ * 用 XMLHttpRequest 而不是 fetch：需要上传进度。onProgress 收到已发送的比例（0～1）；signal 取消上传。
+ */
+function uploadFile(slot: string, file: Blob, name: string, opts: { onProgress?: (p: number) => void; signal?: AbortSignal } = {}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `./api/slots/${id(slot)}/upload?name=${id(name)}`);
+    xhr.setRequestHeader("X-CC-Token", token);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (e) => e.lengthComputable && opts.onProgress?.(e.loaded / e.total);
+    xhr.onload = () => {
+      let payload: { data?: { path: string }; error?: string; log?: string[] };
+      try {
+        payload = JSON.parse(xhr.responseText);
+      } catch {
+        reject(new ApiError(`无法解析服务端的响应（HTTP ${xhr.status}）`, [], xhr.status));
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && payload.data?.path) resolve(payload.data.path);
+      else reject(new ApiError(payload.error ?? `HTTP ${xhr.status}`, payload.log ?? [], xhr.status));
+    };
+    xhr.onerror = () => reject(new ApiError("无法连接 cc-cluster。网页界面可能已停止，请在终端执行 cc-cluster web 重新启动。"));
+    xhr.onabort = () => reject(new DOMException("已取消上传", "AbortError"));
+    if (opts.signal?.aborted) {
+      reject(new DOMException("已取消上传", "AbortError"));
+      return;
+    }
+    opts.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
+
 export function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -689,6 +725,7 @@ export const api = {
   terminalOpen: (slot: string, input: TermInput) => post<TermView>(`slots/${id(slot)}/terminals`, input),
   terminalClose: (term: string) => del(`terminals/${id(term)}`),
   terminalTicket: async (term: string) => (await post<{ ticket: string }>(`terminals/${id(term)}/ticket`)).data.ticket,
+  upload: uploadFile,
 };
 
 /** 网页终端运行的内容：Claude Code 或登录 shell。 */

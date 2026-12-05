@@ -4,11 +4,15 @@ package e2e
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -149,4 +153,53 @@ func (w *webTest) input(v *termViewer, s string) {
 // alive 报告槽位中这些进程是否在运行，例如“alive gone ”。
 func (w *webTest) alive(slot string, pids ...string) string {
 	return w.e.wsh(slot, "for p in "+strings.Join(pids, " ")+"; do kill -0 $p 2>/dev/null && echo alive || echo gone; done | tr '\\n' ' '")
+}
+
+// upload 经网页接口向槽位上传文件并核对：文件名整理、重名时加序号、内容与属主；
+// 上传中断（内容少于声明的长度）时不留下文件。
+func (w *webTest) upload(r webRunning, slot string) {
+	t := w.e.t
+	t.Helper()
+	data := make([]byte, 1<<20+7)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	sum := sha256.Sum256(data)
+	send := func(want string) string {
+		t.Helper()
+		code, body := w.call(r, "POST", "/api/slots/"+slot+"/upload?name="+url.QueryEscape("my shot.png"), string(data))
+		var out struct {
+			Data struct{ Path string } `json:"data"`
+		}
+		if code != 200 || json.Unmarshal([]byte(body), &out) != nil || !strings.HasSuffix(out.Data.Path, "/uploads/"+want) {
+			t.Fatalf("上传应得到 %s: %d %s", want, code, body)
+		}
+		return out.Data.Path
+	}
+	p := send("my_shot.png")
+	send("my_shot-1.png")
+	w.e.expect("上传的内容", "^"+hex.EncodeToString(sum[:])+`\s`, w.e.wsh(slot, "sha256sum "+p))
+	w.e.expect("属主为槽位的用户", `^same\s*$`, w.e.wsh(slot, `[ "$(stat -c %u `+p+`)" = "$(id -u)" ] && echo same`))
+
+	// 声明 10 字节、只发 5 字节后断开：服务端读到请求体提前结束，删除未完成的文件。
+	req, _ := http.NewRequestWithContext(w.ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/api/slots/%s/upload?name=short.bin", r.port, slot), strings.NewReader("12345"))
+	req.Header.Set(web.TokenHeader, r.srv.Token())
+	req.ContentLength = 10
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		resp.Body.Close()
+	}
+	dir := path.Dir(p)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		out := w.e.wsh(slot, "LC_ALL=C ls -A "+dir)
+		if !strings.Contains(out, "short") {
+			w.e.expect("中断后剩下的文件", `^my_shot-1\.png\s+my_shot\.png\s*$`, out)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("上传中断后未完成的文件仍在: %q", out)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	w.e.wsh(slot, "rm -rf "+dir)
 }

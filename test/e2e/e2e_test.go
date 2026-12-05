@@ -1324,6 +1324,7 @@ func TestEndToEnd(t *testing.T) {
 		wt := &webTest{e: e, ctx: ctx}
 		w1 := wt.start()
 		id, dir := wt.open(w1, "b")
+		wt.upload(w1, "b")
 		// 没有安装 Claude Code、也没有选安装方式时，说明须选择安装方式，不打开终端。
 		if code, body := wt.call(w1, "POST", "/api/slots/b/terminals", `{"kind":"claude"}`); code == 200 || !strings.Contains(body, "尚未安装 Claude Code") {
 			t.Fatalf("未安装 Claude Code 时应报错: %d %s", code, body)
@@ -2047,6 +2048,7 @@ func TestEndToEnd(t *testing.T) {
 		wt := &webTest{e: e, ctx: ctx}
 		w1 := wt.start()
 		id, dir := wt.open(w1, "dt")
+		wt.upload(w1, "dt")
 		v1 := wt.connect(w1, id, -1)
 		wt.input(v1, "echo $$ >/tmp/e2e-dt-shell; sleep 1234 & echo $! >/tmp/e2e-dt-sleep; echo T1-$((6*7)) $TERM; stty size\r")
 		wt.readUntil(v1, "运行命令", `T1-42 xterm-256color\r\n30 100\r\n`)
