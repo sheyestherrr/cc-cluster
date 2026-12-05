@@ -12,12 +12,14 @@ export interface Notice {
   log?: string[];
 }
 
-/** 执行前需要确认的操作：会中断正在运行的程序，或无法撤销。 */
+/** 执行前需要确认的操作：会中断正在运行的程序，或无法撤销；也用于会消耗流量等资源的操作（tone 为 default）。 */
 export interface Confirm {
   title: string;
   text: ReactNode;
   /** 确认按钮上的文字。 */
   action: string;
+  /** 确认按钮的样式：默认 destructive（中断或无法撤销）；只消耗资源、不会破坏什么的用 default。 */
+  tone?: "destructive" | "default";
   /** 不满足条件时确认按钮不可用，原因写在 text 中。 */
   blocked?: boolean;
   onConfirm: () => void;
@@ -89,7 +91,7 @@ export function ActionsProvider({ refresh, children }: { refresh: () => Promise<
           <>
             <Button variant="outline" onClick={() => confirm(null)}>取消</Button>
             <Button
-              variant="destructive"
+              variant={confirming?.tone ?? "destructive"}
               disabled={confirming?.blocked}
               onClick={() => {
                 confirm(null);

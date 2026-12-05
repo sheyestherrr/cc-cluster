@@ -1,8 +1,9 @@
 // 节点池：全部订阅中的节点（不含提示项）与最近一次的测试结果，在一张表中按订阅、地区、协议、出口 IP 与状态筛选；
-// 点开一个节点查看详情，可单独测试延迟或速度、评估出口，并添加为节点。
+// 点开一个节点查看详情，可单独测试延迟或速度、评估出口，并添加为节点。筛选后可一次测试其中延迟最低的几个节点的速度。
 // 版面取自 Resin（MIT）webui 的节点池页（筛选卡片、数据表、右侧的节点详情），内容是本项目的。
 import { Download, Eraser, Gauge, Loader2, Plus, RefreshCw, Rss, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useActions } from "@/components/Actions";
 import { Flag, regionName } from "@/components/Flag";
 import { Menu, type MenuEntry } from "@/components/Menu";
 import { ErrorBox, Page, PageHeader, Tag } from "@/components/PageHeader";
@@ -10,10 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Badge, Card } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Input, Select } from "@/components/ui/input";
-import { useErrorToast } from "@/components/ui/toast";
+import { useErrorToast, useToast } from "@/components/ui/toast";
 import { api, errorText, type Delay, type ExitEvaluation, type Pool, type State } from "@/lib/api";
 import { clockTime, plainName, relativeTime } from "@/lib/utils";
-import { DELAY_HINT, ExitDialog, ExitIPCell, OpItem, RegionCell, RegisterDialog, SPEED_LIMIT, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
+import { DELAY_HINT, ExitDialog, ExitIPCell, OpItem, RegionCell, RegisterDialog, SPEED_LIMIT, SPEED_MAX_MB, SPEED_MAX_NODES, delayKey, delayLabel, latestExit, regionOf, speedLabel, tally } from "@/pages/SubsPage";
 
 interface Props {
   state: State | null;
@@ -47,7 +48,13 @@ export function subTestOptions(current: number): [number, string][] {
 /** 定期测试的说明，与命令行 sub auto-test 的输出一致。 */
 export const SUB_TEST_HINT = "按此间隔测试各订阅全部节点的延迟，出口 IP 每个节点每天至多取一次；仅在 cc-cluster web 或 cc-cluster watch 运行期间执行。";
 
-type Sort = "sub" | "delay" | "fails" | "name";
+type Sort = "sub" | "delay" | "speed" | "fails" | "name";
+
+/** 按速度排序的键：测得的速度从快到慢，其次是测速地址无法访问的，未测速的在最后。 */
+function speedKey(d: Delay): number {
+  if (d.speed?.bps) return -d.speed.bps;
+  return d.speed ? 1 : 2;
+}
 
 interface Filters {
   q: string;
@@ -66,7 +73,8 @@ const LIMIT = 150;
 /** 节点在池中的标识：所在的订阅加名称。 */
 const keyOf = (d: Delay) => `${d.sub}\n${d.name}`;
 
-type Testing = { key: string; kind: "delay" | "speed" | "exit" };
+/** 进行中的测试：key 是单个节点；批量测速时 keys 是尚未测完的节点。 */
+type Testing = { key: string; kind: "delay" | "speed" | "exit" | "batch"; keys?: string[] };
 
 export function PoolPage({ state, loadError, refresh, goSub }: Props) {
   const [pool, setPool] = useState<Pool | null>(null);
@@ -75,6 +83,8 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
   const [error, setError] = useState("");
   // 列表加载不出来时原因留在页面上；之后的测试与刷新失败以提示条显示。
   useErrorToast(pool ? error : "");
+  const toast = useToast();
+  const { confirm } = useActions();
   const [f, setF] = useState<Filters>(NO_FILTERS);
   const [sort, setSort] = useState<Sort>("sub");
   const [showAll, setShowAll] = useState(false);
@@ -177,12 +187,49 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
         (!q || d.name.toLowerCase().includes(q) || d.server.toLowerCase().includes(q) || (d.nodes ?? []).some((n) => n.includes(q))),
     );
     if (sort === "delay") list.sort((x, y) => delayKey(x) - delayKey(y));
+    if (sort === "speed") list.sort((x, y) => speedKey(x) - speedKey(y));
     if (sort === "fails") list.sort((x, y) => (y.fails ?? 0) - (x.fails ?? 0));
     if (sort === "name") list.sort((x, y) => x.name.localeCompare(y.name, "zh-CN"));
     return list;
   }, [nodes, f, sort]);
   const usable = shown.filter((d) => d.delay_ms > 0);
   const ips = new Set(usable.map((d) => latestExit(d)?.ip).filter(Boolean)).size;
+
+  // 批量测速：筛选结果中可用的节点按延迟取最低的至多 SPEED_MAX_NODES 个，确认后按订阅分组依次测试。
+  const batch = [...usable].sort((x, y) => x.delay_ms - y.delay_ms).slice(0, SPEED_MAX_NODES);
+  const testBatch = () => {
+    const list = batch;
+    confirm({
+      title: `测试 ${list.length} 个节点的速度？`,
+      text: `测试当前筛选结果中延迟最低的 ${list.length} 个可用节点。${SPEED_LIMIT}，共计最多下载 ${list.length * SPEED_MAX_MB} MB，消耗订阅的流量。`,
+      action: "测试速度",
+      tone: "default",
+      onConfirm: () => void runBatch(list),
+    });
+  };
+  const runBatch = async (list: Delay[]) => {
+    const bySub = new Map<string, string[]>();
+    for (const d of list) bySub.set(d.sub!, [...(bySub.get(d.sub!) ?? []), d.name]);
+    let left = list.map(keyOf);
+    setTesting({ key: "", kind: "batch", keys: left });
+    setError("");
+    const failed: string[] = [];
+    for (const [sub, names] of bySub) {
+      try {
+        await api.speedSub(sub, "", { names });
+      } catch (e) {
+        failed.push(`订阅 ${sub}：${errorText(e)}`);
+      }
+      // 每测完一个订阅的节点就重读，结果逐步显示出来。
+      left = left.filter((k) => !names.some((n) => k === `${sub}\n${n}`));
+      setTesting({ key: "", kind: "batch", keys: left });
+      reload();
+    }
+    setTesting(null);
+    void refresh();
+    if (failed.length) setError(`部分节点测速失败。${failed.join("；")}`);
+    else toast(`已测试 ${list.length} 个节点的速度`);
+  };
   const visible = showAll ? shown : shown.slice(0, LIMIT);
   const detail = open ? (nodes.find((d) => keyOf(d) === open) ?? null) : null;
   const filtered = JSON.stringify(f) !== JSON.stringify(NO_FILTERS);
@@ -239,10 +286,21 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
           <Select aria-label="排序" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="!w-auto">
             <option value="sub">按订阅</option>
             <option value="delay">按延迟</option>
+            <option value="speed">按速度</option>
             <option value="fails">按连续失败</option>
             <option value="name">按名称</option>
           </Select>
           <span className="ml-auto flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={testBatch}
+              disabled={!!testing || !batch.length}
+              title={batch.length ? `测试当前筛选结果中延迟最低的 ${batch.length} 个可用节点的速度；${SPEED_LIMIT}` : "当前筛选结果中没有可用的节点；请先测试延迟"}
+            >
+              {testing?.kind === "batch" ? <Loader2 className="spin" /> : <Download />}
+              {testing?.kind === "batch" ? "测速中…" : "测试速度"}
+            </Button>
             <Button variant="outline" size="sm" onClick={reload} disabled={loading}><RefreshCw className={loading ? "spin" : undefined} />刷新</Button>
             <Button variant="outline" size="sm" onClick={() => setF(NO_FILTERS)} disabled={!filtered}><Eraser />重置</Button>
           </span>
@@ -254,13 +312,14 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
         {pool && !!nodes.length && !shown.length && <div className="empty-box plain"><p>没有符合条件的节点。</p></div>}
         {!!visible.length && (
           <div className="data-table-wrap !mt-0 !max-h-none">
-            <table className="data-table compact !min-w-[960px]">
+            <table className="data-table compact !min-w-[1060px]">
               <thead>
                 <tr>
                   <th>节点</th>
                   <th>地区</th>
                   <th>出口 IP</th>
                   <th className="right" title={DELAY_HINT}>延迟</th>
+                  <th className="right">速度</th>
                   <th>上次测试</th>
                   <th className="right">连续失败</th>
                   <th>状态</th>
@@ -285,12 +344,13 @@ export function PoolPage({ state, loadError, refresh, goSub }: Props) {
                       <td><RegionCell d={d} /></td>
                       <ExitIPCell d={d} />
                       <td className="right mono whitespace-nowrap">{delayLabel(d)}</td>
+                      <td className="right whitespace-nowrap">{speedLabel(d)}</td>
                       <td className="whitespace-nowrap text-muted" title={d.tested_at ? clockTime(d.tested_at) : undefined}>{d.tested_at ? relativeTime(d.tested_at) : "—"}</td>
                       <td className="right mono">{d.fails ? <span className="text-danger">{d.fails}</span> : <span className="text-faint">0</span>}</td>
                       <td><StatusBadge d={d} /></td>
                       <td className="right">
                         <span className="inline-flex items-center gap-1.5">
-                          {testing?.key === k && <Loader2 className="spin size-4 text-muted" aria-label={testing.kind === "exit" ? "评估中…" : "测试中…"} />}
+                          {(testing?.key === k || testing?.keys?.includes(k)) && <Loader2 className="spin size-4 text-muted" aria-label={testing.kind === "exit" ? "评估中…" : "测试中…"} />}
                           <Button variant="outline" size="sm" disabled={!!testing} title="测试延迟，并取得出口 IP" onClick={() => void testDelay(d)}>
                             <Gauge />测试
                           </Button>

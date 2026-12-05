@@ -280,7 +280,10 @@ type Sort = "recommend" | "delay" | "name";
 
 /** 测试速度的个数（未指定节点时：延迟最低的前几个）与每个节点的下载上限，与后端一致。 */
 const SPEED_TOP = 5;
-export const SPEED_LIMIT = "每个节点最多下载 50 MB、最长 10 秒";
+/** 每个节点测速时下载量的上限（MB）与一次最多测速的节点数，与引擎的 SpeedMaxBytes、MaxSpeedNodes 相同。 */
+export const SPEED_MAX_MB = 50;
+export const SPEED_MAX_NODES = 10;
+export const SPEED_LIMIT = `每个节点最多下载 ${SPEED_MAX_MB} MB、最长 10 秒`;
 /** 延迟一栏的说明：核心开启了 unified-delay，取已建立的连接上第二次请求的耗时。 */
 export const DELAY_HINT = "在已建立的连接上请求一次的耗时，约为经整条线路的一个往返";
 /** 超过这个时间的速度结果标为“结果较旧”。 */
