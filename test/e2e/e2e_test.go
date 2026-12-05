@@ -57,6 +57,10 @@ const (
 	fakenet          = "/opt/e2e/fakenet"
 )
 
+// echoURLs 是网关的出口探测地址：与生产的默认值一样给两个（同一个假目标、不同的路径），一个失败时换下一个。
+// worker 侧的探测对每个地址只试一次，只有一个地址时一次瞬时的连接超时就会让槽位撤线（CI 中出现过）。
+var echoURLs = []string{"http://" + ipTarget + "/json", "http://" + ipTarget + "/json?second"}
+
 type env struct {
 	t     *testing.T
 	ctx   context.Context
@@ -159,7 +163,7 @@ func setup(t *testing.T) *env {
 	must(t, e.eng.AddNode(e.ctx, model.Node{ID: "ldead", Role: model.RoleLanding, Proxy: socks("198.51.100.98")}))
 	must(t, e.eng.AddGateway(model.Gateway{
 		ID: "main", Transit: "transit", EgressNetwork: netEgress,
-		DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: []string{"http://" + ipTarget + "/json"},
+		DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: echoURLs,
 		ConnectURLs: []string{"http://" + ipTarget + "/"},
 	}))
 	e.addSlot("a", "la")
@@ -780,7 +784,7 @@ func TestEndToEnd(t *testing.T) {
 		must(t, e.eng.AddNode(e.ctx, model.Node{ID: "lt", Role: model.RoleLanding, Proxy: map[string]any{"type": "socks5", "server": ipTransit2Egress, "port": 1080}, ExpectExitIP: ipTransit2Remote}))
 		must(t, e.eng.AddGateway(model.Gateway{
 			ID: "flip", EgressNetwork: netEgress, Pool: "10.213.240.0/24",
-			DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: []string{"http://" + ipTarget + "/json"},
+			DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: echoURLs,
 			ConnectURLs: []string{"http://" + ipTarget + "/"},
 		}))
 		_, _, err := e.eng.AddSlot(e.ctx, model.Slot{
@@ -1675,7 +1679,7 @@ func TestEndToEnd(t *testing.T) {
 		// 不经中转时的网关由管理器按默认值创建；这里先建好同名的，让它用测试的网络与探测地址。
 		must(t, e.eng.AddGateway(model.Gateway{
 			ID: engine.DirectGatewayID, EgressNetwork: netEgress, Pool: "10.213.249.0/24",
-			DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: []string{"http://" + ipTarget + "/json"},
+			DNS: []string{"tcp://" + ipTarget + ":53"}, EchoURLs: echoURLs,
 			ConnectURLs: []string{"http://" + ipTarget + "/"},
 		}))
 		sub, err := e.st.Sub("s")
@@ -1888,7 +1892,20 @@ func TestEndToEnd(t *testing.T) {
 		paneOut, err := exec.Command(tmuxBin, "-S", sock, "list-panes", "-a", "-F", "#{pane_id}").Output()
 		must(t, err)
 		pane := strings.TrimSpace(strings.Split(string(paneOut), "\n")[0])
-		raw := e.exec(worker, "node", filepath.Join(proj, "mcpclient.js"), sock, pane)
+		// runMCP 运行一次 MCP 客户端；失败（等不到应答等）时记下原因与工具的标准错误，重启再试一次。
+		// CI 中出现过一次重建 worker 后 20 秒等不到 tools/list 的应答，本机复现不了；保留记录，不让整轮失败。
+		runMCP := func(args ...string) string {
+			t.Helper()
+			cmd := append([]string{"node", filepath.Join(proj, "mcpclient.js"), sock, pane}, args...)
+			raw := e.exec(worker, cmd...)
+			var out struct{ Fatal, Stderr string }
+			if json.Unmarshal([]byte(raw), &out) == nil && out.Fatal != "" {
+				t.Logf("MCP 客户端失败，重试一次：%s；tmux-mcp-rs 的标准错误：%s", out.Fatal, truncateForLog(out.Stderr))
+				raw = e.exec(worker, cmd...)
+			}
+			return raw
+		}
+		raw := runMCP()
 		type toolResult struct {
 			IsError bool   `json:"isError"`
 			Text    string `json:"text"`
@@ -1969,7 +1986,7 @@ func TestEndToEnd(t *testing.T) {
 		must(t, err)
 		_, err = e.eng.SlotUp(e.ctx, "t", engine.UpOptions{Recreate: true})
 		must(t, err)
-		raw = e.exec(worker, "node", filepath.Join(proj, "mcpclient.js"), sock, pane, "list")
+		raw = runMCP("list")
 		var listed struct {
 			Fatal string   `json:"fatal"`
 			Tools []string `json:"tools"`

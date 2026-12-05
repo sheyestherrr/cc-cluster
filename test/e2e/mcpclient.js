@@ -4,7 +4,10 @@
 const { spawn } = require('child_process');
 const [sock, pane, only] = process.argv.slice(2);
 
-const p = spawn('tmux-mcp-rs', ['--socket', sock, '--config', '/etc/tmux-mcp/config.toml'], { stdio: ['pipe', 'pipe', 'ignore'] });
+const p = spawn('tmux-mcp-rs', ['--socket', sock, '--config', '/etc/tmux-mcp/config.toml'], { stdio: ['pipe', 'pipe', 'pipe'] });
+// 标准错误只留最后一段，失败时一并打印，便于定位（CI 中出现过等不到应答的情况）。
+let stderr = '';
+p.stderr.on('data', (d) => (stderr = (stderr + d).slice(-2000)));
 let buf = '';
 let seq = 0;
 const waiting = new Map();
@@ -57,7 +60,7 @@ async function tool(name, args) {
   p.kill();
   process.exit(0);
 })().catch((e) => {
-  console.log(JSON.stringify({ fatal: String(e) }));
+  console.log(JSON.stringify({ fatal: String(e), stderr }));
   p.kill();
   process.exit(1);
 });
