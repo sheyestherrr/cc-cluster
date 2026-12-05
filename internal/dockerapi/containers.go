@@ -116,6 +116,9 @@ type Container struct {
 		// Binds 是创建时指定的挂载，写法为 "宿主路径:容器路径[:选项]"。
 		Binds  []string `json:"Binds"`
 		Mounts []Mount  `json:"Mounts"`
+		// Memory、NanoCPUs 是内存与 CPU 的上限；0 表示不限制。
+		Memory   int64 `json:"Memory"`
+		NanoCPUs int64 `json:"NanoCpus"`
 	} `json:"HostConfig"`
 	NetworkSettings struct {
 		Networks map[string]EndpointSettings `json:"Networks"`

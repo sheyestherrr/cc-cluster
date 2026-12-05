@@ -322,6 +322,21 @@ export interface Release {
   notes?: string;
 }
 
+/** worker 容器当前的资源占用，以及容器实际生效的上限。 */
+export interface WorkerStats {
+  /** 最近约 1 秒内平均占用的核数。 */
+  cpu: number;
+  /** CPU 上限（核），0 表示不限制。 */
+  cpu_limit: number;
+  host_cpus: number;
+  /** 不含可回收的文件缓存。 */
+  mem_used: number;
+  /** 内存上限，0 表示不限制；mem_total 是不限制时可用的内存。 */
+  mem_limit: number;
+  mem_total: number;
+  pids: number;
+}
+
 /** 开机自动运行（systemd 用户服务）的状态。网页不代为安装，只给出命令。 */
 export interface ServiceInfo {
   /** 假表示不能使用 systemd 用户服务，原因见 reason。 */
@@ -746,6 +761,8 @@ export const api = {
   slotForwards: (slot: string) => get<Forward[]>(`slots/${id(slot)}/forwards`),
   /** all 为真时包括已结束的后台会话，并附上任务与最新结果（“运维”页签）。 */
   slotSessions: (slot: string, all = false) => get<ClaudeSession[]>(`slots/${id(slot)}/sessions${all ? "?all=1" : ""}`),
+  /** worker 的 CPU 与内存占用；约需 1～2 秒。 */
+  slotStats: (slot: string) => get<WorkerStats>(`slots/${id(slot)}/stats`),
   sessionStop: (slot: string, session: string) => post(`slots/${id(slot)}/sessions/${id(session)}/stop`),
   sessionRemove: (slot: string, session: string) => post(`slots/${id(slot)}/sessions/${id(session)}/rm`),
   bridgeCalls: (slot: string) => get<BridgeCall[]>(`slots/${id(slot)}/bridge-calls`),

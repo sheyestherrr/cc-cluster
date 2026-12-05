@@ -24,11 +24,11 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { ID_HINT, NOTE_MAX, api, errorText, type NodeInfo, type Slot, type SlotInput, type SlotLive, type SlotState, type State, type TmuxMode } from "@/lib/api";
-import { usePolling } from "@/lib/live";
+import { usePolled, usePolling } from "@/lib/live";
 import { hasExit } from "@/lib/onboarding";
 import { routeHash } from "@/lib/route";
 import { dotTone, failedChecks, isRunning, isWired } from "@/lib/slot-state";
-import { formatBytes, rateText, relativeTime } from "@/lib/utils";
+import { formatBytes, rateText, relativeTime, workerStatsText } from "@/lib/utils";
 
 /** 停止或重建 worker 之前，说明将中断的 Claude Code 会话与网页终端中的 shell；没有时为空，各自查询失败时不计入。
  *  网页终端中的 Claude Code 已作为交互式会话计入。 */
@@ -467,6 +467,9 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
   const gateway = state.gateways.find((g) => g.id === s.gateway);
   const gatewayUp = gateway?.container === "running" && gateway.core_ready;
   const limits = [s.cpus ? `${s.cpus} 核` : "", formatBytes(s.memory_bytes)].filter(Boolean).join(" · ");
+  // worker 的 CPU 与内存占用：在运行时每 5 秒读取一次（每次约 1～2 秒）。
+  const running = isRunning(s);
+  const { data: stats } = usePolled(() => (running ? api.slotStats(s.id) : Promise.resolve(null)), 5_000, [s.id, running]);
   const fakes = [s.fake_dmi ? "机型信息" : "", s.fake_proc ? "CPU 与内存" : ""].filter(Boolean).join("、");
   const inheritsTZ = !!s.tz && s.tz === landing?.tz;
   const arrow = <ArrowDown size={14} className="chain-arrow" aria-hidden />;
@@ -510,6 +513,7 @@ function SlotDetail({ s, state, live, busy, a, alerts, onBack }: DetailProps) {
               <StateBadges s={s} />
             </div>
             <span>{live ? `↓ ${rateText(live.down_bps)} · ↑ ${rateText(live.up_bps)} · ${live.conns} 条连接` : "无实时流量"}</span>
+            {running && stats && <span title={`worker 中有 ${stats.pids} 个进程；内存不含可回收的文件缓存`}>{workerStatsText(stats)}</span>}
           </div>
         </div>
         <div className="platform-detail-header-footer">

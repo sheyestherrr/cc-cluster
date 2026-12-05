@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bytesText, formatBytes, imageName, plainName, rateText, relativeTime, spanText } from "./utils.ts";
+import { bytesText, formatBytes, imageName, plainName, rateText, relativeTime, spanText, workerStatsText } from "./utils.ts";
 
 test("plainName 去掉开头的国旗表情", () => {
   assert.equal(plainName("🇸🇬 新加坡 07"), "新加坡 07");
@@ -58,3 +58,10 @@ test("relativeTime 相对现在的说法", () => {
   assert.equal(relativeTime(ago(2 * 86_400_000)), "2 天前");
 });
 
+
+test("workerStatsText 有上限时写“已用 / 上限”，不限制时括注宿主的总量", () => {
+  const base = { cpu: 0.348, host_cpus: 8, mem_used: 768 * 2 ** 20, mem_total: 16 * 2 ** 30 };
+  assert.equal(workerStatsText({ ...base, cpu_limit: 2, mem_limit: 4 * 2 ** 30 }), "CPU 0.35 / 2 核 · 内存 768 MiB / 4 GiB");
+  assert.equal(workerStatsText({ ...base, cpu_limit: 0, mem_limit: 0 }), "CPU 0.35 核（宿主 8 核） · 内存 768 MiB（宿主 16 GiB）");
+  assert.equal(workerStatsText({ ...base, cpu: 12.34, cpu_limit: 0, mem_used: 0, mem_limit: 0 }), "CPU 12.3 核（宿主 8 核） · 内存 0 MiB（宿主 16 GiB）");
+});

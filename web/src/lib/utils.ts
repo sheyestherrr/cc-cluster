@@ -82,3 +82,12 @@ export function formatBytes(n?: number): string {
   const gib = n / 2 ** 30;
   return gib >= 1 ? `${+gib.toFixed(1)} GiB` : `${Math.round(n / 2 ** 20)} MiB`;
 }
+
+/** worker 的资源占用，如“CPU 0.35 / 2 核 · 内存 768 MiB / 4 GiB”；不限制时括注宿主的总量。 */
+export function workerStatsText(s: { cpu: number; cpu_limit: number; host_cpus: number; mem_used: number; mem_limit: number; mem_total: number }): string {
+  const cores = s.cpu >= 10 ? s.cpu.toFixed(1) : s.cpu.toFixed(2);
+  const cpu = s.cpu_limit ? `CPU ${cores} / ${+s.cpu_limit.toFixed(2)} 核` : `CPU ${cores} 核${s.host_cpus ? `（宿主 ${s.host_cpus} 核）` : ""}`;
+  const used = formatBytes(s.mem_used) || "0 MiB";
+  const mem = s.mem_limit ? `内存 ${used} / ${formatBytes(s.mem_limit)}` : `内存 ${used}${s.mem_total ? `（宿主 ${formatBytes(s.mem_total)}）` : ""}`;
+  return `${cpu} · ${mem}`;
+}

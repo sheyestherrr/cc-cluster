@@ -441,6 +441,7 @@ func (s *Server) Handler(port int) http.Handler {
 		return c.eng.ConnLog(c.id, time.Now(), hoursParam(c.r), limit)
 	})
 	api("GET /api/slots/{id}/sessions", true, s.slotSessions)
+	api("GET /api/slots/{id}/stats", true, func(c *call) (any, error) { return c.eng.WorkerStats(c.ctx, c.id) })
 	api("POST /api/slots/{id}/sessions/{sid}/stop", true, func(c *call) (any, error) {
 		return nil, c.eng.StopClaudeSession(c.ctx, c.id, c.r.PathValue("sid"))
 	})
