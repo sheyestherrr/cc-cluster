@@ -1,5 +1,7 @@
 // 一个网页终端的画面：xterm.js 渲染，连接见 terminal-stream。尺寸随容器变化，只在行列数改变时通知服务端。
+// 字号由页面给出，改变后重新计算行列数；输出内的搜索用 xterm 的搜索插件，由页面经 TermControl 调用。
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -25,16 +27,56 @@ export interface TermStatus extends StreamInfo {
   state: StreamState;
 }
 
+/** 搜索的结果：index 是当前一项（从 0 起），匹配过多、超出高亮上限时为 -1。 */
+export interface SearchResults {
+  index: number;
+  count: number;
+}
+
+/** 页面对一个终端的操作。find 的 how：type 为输入时逐字查找（停在当前一项上），next、prev 为下一项、上一项。 */
+export interface TermControl {
+  find: (text: string, how: "type" | "next" | "prev") => void;
+  clearSearch: () => void;
+  focus: () => void;
+}
+
+/** 高亮的匹配项至多这么多个；超过时 SearchResults.count 停在这个数。 */
+export const SEARCH_LIMIT = 1000;
+
+/** 匹配项的高亮（须为 #RRGGBB）：全部匹配为蓝灰底，当前一项为暗黄底加边框，前景色不变也看得清。 */
+const SEARCH_DECORATIONS = {
+  matchBackground: "#3b4a5c",
+  matchOverviewRuler: "#61afef",
+  activeMatchBackground: "#7a5c16",
+  activeMatchBorder: "#e5c07b",
+  activeMatchColorOverviewRuler: "#e5c07b",
+};
+
 /** 估算一个新终端的行列数（打开时还没有画面）；连接后按实际尺寸调整。 */
 export function guessSize(): { rows: number; cols: number } {
   return { rows: Math.max(10, Math.floor((window.innerHeight - 230) / 17)), cols: Math.max(40, Math.floor((window.innerWidth - 330) / 8.4)) };
 }
 
-export function TerminalView({ id, active, onStatus }: { id: string; active: boolean; onStatus: (s: TermStatus) => void }) {
+export function TerminalView({ id, active, fontSize, onStatus, control, onSearchResults }: {
+  id: string;
+  active: boolean;
+  fontSize: number;
+  onStatus: (s: TermStatus) => void;
+  /** 终端建立时交出操作，销毁时交出 null。 */
+  control?: (c: TermControl | null) => void;
+  onSearchResults?: (r: SearchResults) => void;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const status = useRef(onStatus);
   status.current = onStatus;
+  const ctl = useRef(control);
+  ctl.current = control;
+  const results = useRef(onSearchResults);
+  results.current = onSearchResults;
+  const font = useRef(fontSize);
+  font.current = fontSize;
+  const refit = useRef<() => void>(() => {});
   const [renderer, setRenderer] = useState<"webgl" | "dom">("dom");
 
   useEffect(() => {
@@ -42,7 +84,7 @@ export function TerminalView({ id, active, onStatus }: { id: string; active: boo
     if (!el) return;
     const term = new Terminal({
       fontFamily: FONT,
-      fontSize: 14,
+      fontSize: font.current,
       cursorBlink: true,
       scrollback: 10_000,
       allowProposedApi: true,
@@ -54,6 +96,9 @@ export function TerminalView({ id, active, onStatus }: { id: string; active: boo
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
     term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri, "_blank", "noopener,noreferrer")));
+    const search = new SearchAddon({ highlightLimit: SEARCH_LIMIT });
+    term.loadAddon(search);
+    search.onDidChangeResults((r) => results.current?.({ index: r.resultIndex, count: r.resultCount }));
     term.open(el);
     // 优先用 WebGL 渲染；不支持或上下文丢失时改用 DOM 渲染。
     try {
@@ -83,7 +128,22 @@ export function TerminalView({ id, active, onStatus }: { id: string; active: boo
     });
     ro.observe(el);
     fitNow();
+    refit.current = fitNow;
+    ctl.current?.({
+      find: (text, how) => {
+        const opts = { decorations: SEARCH_DECORATIONS };
+        if (how === "prev") search.findPrevious(text, opts);
+        else search.findNext(text, { ...opts, incremental: how === "type" });
+      },
+      clearSearch: () => {
+        search.clearDecorations();
+        term.clearSelection();
+      },
+      focus: () => term.focus(),
+    });
     return () => {
+      ctl.current?.(null);
+      refit.current = () => {};
       ro.disconnect();
       cancelAnimationFrame(frame);
       stream.dispose();
@@ -91,6 +151,14 @@ export function TerminalView({ id, active, onStatus }: { id: string; active: boo
       termRef.current = null;
     };
   }, [id]);
+
+  // 字号改变：重新计算行列数（隐藏的终端在显示时再计算）。
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term || term.options.fontSize === fontSize) return;
+    term.options.fontSize = fontSize;
+    refit.current();
+  }, [fontSize]);
 
   useEffect(() => {
     if (active) termRef.current?.focus();

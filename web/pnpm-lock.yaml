@@ -17,6 +17,9 @@ importers:
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.336
         version: 0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)
+      '@xterm/addon-search':
+        specifier: 0.17.0-beta.334
+        version: 0.17.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-unicode11':
         specifier: 0.10.0-beta.334
         version: 0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)
@@ -655,6 +658,11 @@ packages:
 
   '@xterm/addon-fit@0.12.0-beta.336':
     resolution: {integrity: sha512-GaP1onQgAR6DD7vSqg6Yv+RgPpWNweu0nAgjV2/iNCfxSK77K7McV4Z6K1g9NBl2WO5Y8LcHm4Ei9WAni44qXg==}
+    peerDependencies:
+      '@xterm/xterm': ^6.1.0-beta.340
+
+  '@xterm/addon-search@0.17.0-beta.334':
+    resolution: {integrity: sha512-EWfEkYY5Dx7/NxPkjsd/11s81TXgdnPa2fSpDmI9dEzqrk3OTdNqFArmDlunmKs6WSsawwjGpacxfkihDfRvTA==}
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.340
 
@@ -1369,6 +1377,10 @@ snapshots:
       vite: 8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)
 
   '@xterm/addon-fit@0.12.0-beta.336(@xterm/xterm@6.1.0-beta.340)':
+    dependencies:
+      '@xterm/xterm': 6.1.0-beta.340
+
+  '@xterm/addon-search@0.17.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.340
 
