@@ -4,6 +4,42 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.15
+
+每个槽位可打开一个浏览器，登录 Claude 时授权也经过该槽位的出口；出口评估增加 hCaptcha 检查；点击弹窗以外的区域可关闭弹窗。
+
+- **槽位浏览器**（可选，默认关闭）：在“终端”页打开一个经该槽位出口上网的 Chromium，画面显示在网页界面中，与终端以页签切换。在终端中运行 `claude`，复制授权地址到浏览器中登录，再将授权码粘贴回终端；也可直接在其中使用 claude.ai。
+  - 登录状态保存在槽位中，各槽位互不相通，槽内的程序不能直接读取，也不包含在导出文件中。
+  - 登录 claude.ai 后占用的内存约 1.3 GB。“停止浏览器”或关闭页签即停止并释放内存，10 分钟没有页面显示画面时自动停止，登录状态均保留。槽位菜单中的“清除浏览器数据”删除登录状态。
+  - 网络与槽位相同：手动断网或网关停止时，浏览器同时断网，不会改用宿主的网络。
+  - 该镜像关闭了 Chromium 自身的沙箱，请仅用于登录与访问可信的网站。能否登录仍取决于出口 IP。
+  - 命令行为 `cc-cluster browser`。用法与限制见[槽位浏览器](https://github.com/sheyestherrr/cc-cluster/blob/master/docs/browser.md)。
+- **hCaptcha 检查**：登录 claude.ai 需要加载 hCaptcha 的脚本，加载失败时提示 `missing_client_attestation`。评估出口时经该出口请求该脚本 3 次，结果为“正常”“不稳定”或“无法加载”，显示在出口评估与 `sub report`、`node report`、`slot up` 的输出中。仅作提醒，不影响启动槽位；只请求该脚本，不访问 claude.ai。结果为“正常”不代表一定能够登录。
+- **弹窗**：点击弹窗以外的区域即可关闭；内容修改过时先询问是否放弃修改，按 Esc 相同。
+
+升级：
+
+1. 执行 `cc-cluster update`。本版本未修改网关与 worker 镜像，由 v0.0.14 升级时不需要更新镜像，也不需要重建槽位。
+2. 需要使用槽位浏览器时，在“系统”页开启，并按页面显示的命令拉取浏览器镜像（下载约 700 MB，占用磁盘约 2.9 GB）。
+
+---
+
+Each slot can open a browser, so that authorization also goes through the slot's exit when signing in to Claude; exit reports gain an hCaptcha check; dialogs close when you click outside them.
+
+- **Slot browser** (optional, off by default): open a Chromium that goes online through the slot's exit on the 终端 (Terminal) page. It is shown in the web UI, in a tab next to the terminals. Run `claude` in a terminal, copy the authorization URL into the browser and sign in, then paste the code back into the terminal; you can also use claude.ai in it directly.
+  - Sign-in state is kept in the slot and is separate for each slot. Programs in the slot cannot read it directly, and it is not included in exports.
+  - It uses about 1.3 GB of memory once signed in to claude.ai. 停止浏览器 (stop browser) or closing the tab stops it and frees the memory, and it stops automatically after 10 minutes without a page showing it; sign-in state is kept in each case. 清除浏览器数据 (clear browser data) in the slot menu deletes the sign-in state.
+  - It shares the slot's network: when the slot is manually disconnected or its gateway stops, the browser is offline too and does not fall back to the host's network.
+  - The image turns off Chromium's own sandbox, so use it only to sign in and to visit sites you trust. Whether signing in succeeds still depends on the exit IP.
+  - The command is `cc-cluster browser`. See [Slot browser](https://github.com/sheyestherrr/cc-cluster/blob/master/docs/browser.md) (Chinese) for usage and limits.
+- **hCaptcha check**: signing in to claude.ai needs the hCaptcha script, and fails with `missing_client_attestation` when it cannot be loaded. Evaluating an exit now requests that script 3 times through the exit and reports 正常 (normal), 不稳定 (unstable) or 无法加载 (cannot be loaded) in the exit report and in the output of `sub report`, `node report` and `slot up`. It is only a reminder and does not affect starting slots; it requests only this script and does not visit claude.ai. A normal result does not guarantee that signing in will succeed.
+- **Dialogs**: click outside a dialog to close it; if you have changed its contents, it asks before discarding them, and Esc does the same.
+
+To upgrade:
+
+1. Run `cc-cluster update`. This release does not change the gateway and worker images; when upgrading from v0.0.14 there is no need to update the images or recreate slots.
+2. To use the slot browser, turn it on on the 系统 (System) page and pull the browser image with the command shown there (about 700 MB to download, about 2.9 GB on disk).
+
 ## v0.0.14
 
 VLESS + REALITY 的分享链接可开启 X25519MLKEM768，用于连接 Xray v26.9.9 及以上的服务端；网关的 Mihomo 升级至 v1.19.36。

@@ -163,6 +163,8 @@ Every step above has a command as well (for example `cc-cluster claude work` ent
 
 The terminal is held by the web UI: closing the page, hiding it or losing the network does not stop the program inside, and reopening shows the output produced in between (the most recent 512 KB if there is more). Closing the terminal in the web page ends its program, just like closing a local terminal. When the web UI stops, or restarts after an update, the program keeps running under dtach inside the slot and the web UI reconnects when it starts again; the program redraws the screen and earlier output is not shown. If the worker image has no dtach (a custom image, or an old image not yet updated), the programs end when the web UI stops; to keep a Claude Code session, first press `←` or type `/bg` in it to send it to the background.
 
+**Slot browser** (optional): on the 终端 (Terminal) page, open a browser that goes online through the slot's exit, for signing in to Claude and other sites. Sign-in state is kept in the slot, and the browser can be stopped at any time to free memory. It is off by default; turn it on on the 系统 (System) page. See [Slot browser](docs/browser.md) (Chinese).
+
 **Nodes and gateways**: landing nodes show where the exit is and third-party assessments of that IP. "修改…" (Edit) in a node's menu changes its connection, time zone and expected exit: after a change such as a new password for a landing node is saved, the slots using it are disconnected and checked again, and come back automatically if the exit is unchanged.
 
 ![Nodes and gateways](docs/images/network.png)
@@ -205,6 +207,7 @@ These documents are in Chinese.
 | --- | --- |
 | [CLI](docs/cli.md) | All commands: quick start, subscriptions, daily use, the two kinds of exit, backup transits, traffic and connections, backup and migration, names and notes |
 | [Host tmux bridge](docs/tmux-bridge.md) | Let Claude Code inside a slot drive programs on the host (optional) |
+| [Slot browser](docs/browser.md) | Sign in to Claude and other sites through a slot's exit (optional) |
 | [Notifications](docs/notify.md) | Send a notification when an exit changes, a slot becomes unreachable and so on: webhook, Telegram, Bark, ntfy, WeCom, Feishu, DingTalk (optional) |
 
 ## Things to know
@@ -215,7 +218,7 @@ These documents are in Chinese.
 - **TCP and DNS only.** UDP and ping do not work.
 - **Time zone.** If the landing node has no time zone set, the first start sets it from the detected exit location and it is not changed afterwards. If that cannot be determined, `America/Los_Angeles` is used with a warning. You can also set it on the landing node or the slot.
 - **DNS is resolved on the landing side.** Inside a slot, names resolve to mapped addresses in `100.64.0.0/10`; the real resolution is done by the landing node, so the resolver seen from outside is where the landing node is.
-- **Exit assessment.** Starting a slot queries third-party services once, through that slot's chain, for their view of the exit IP (datacentre, proxy and abuse flags). It is for display only and failure does not affect use. You can also assess an exit before using it: on a landing's detail page, or via 评估出口 (Assess exit) in a subscription node's menu, this host reaches the node through a disposable container and runs the query. Results are kept per exit IP for 24 hours and carry over when the node is added as a landing. These are database opinions, not the verdict of any particular service. Turn the automatic query at slot start off on the 系统 (System) page.
+- **Exit assessment.** Starting a slot queries third-party services once, through that slot's chain, for their view of the exit IP (datacentre, proxy and abuse flags). It is for display only and failure does not affect use. You can also assess an exit before using it: on a landing's detail page, or via 评估出口 (Assess exit) in a subscription node's menu, this host reaches the node through a disposable container and runs the query. Results are kept per exit IP for 24 hours and carry over when the node is added as a landing. These are database opinions, not the verdict of any particular service. The assessment also loads the hCaptcha script three times through that exit, because signing in to claude.ai needs it: you are warned if it loads unreliably or not at all, and the slot still starts. The check does not contact claude.ai and cannot tell whether signing in will ask for human verification. Turn the automatic query at slot start off on the 系统 (System) page.
 - **A landing node serves at most 5 slots at a time.**
 - **Slots sharing a gateway are affected together.** If the gateway's core crashes, all its slots lose network; a supervisor restarts the core and the slots recover automatically.
 - **History is recorded only while the background service runs.** Traffic curves, the check timeline and connection records are written while the web UI (`cc-cluster web`, in the background by default) or `cc-cluster watch` is running. They are kept for 30 days under `history/` in the data directory and include the hosts each slot connected to. Delete that directory if you do not want them.

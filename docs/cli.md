@@ -107,6 +107,7 @@ cc-cluster node report home-jp                  # 已添加的落地：无需先
 
 - 在一次性容器中经该节点访问出口探测地址，得到出口 IP、时区、国家与运营商，再经该出口查询两家第三方评估（与启动槽位时的出口评估相同）。不需要网关或槽位，测完即删除容器。
 - 已添加的落地：使用该落地的槽位在运行时经其链路查询；否则用一次性容器，该落地被带中转的网关使用时先经该网关的主用中转，否则由本机直连。落地尚未设置时区时，按探测到的时区设置。
+- 同时经该节点加载 3 次 hCaptcha 的脚本（`js.hcaptcha.com`），结果为正常、不稳定或无法加载。登录 claude.ai 的页面需要这个脚本，加载不到时登录失败。检查不访问 claude.ai，也不能预知登录时是否要求人机验证；只反映检查时的情况，时断时续的节点可能恰好全部成功。启动槽位时，同一出口 24 小时内全部成功过的不重复检查。
 - 第三方评估按出口 IP 保存 24 小时（只取到一家时为 1 小时），期间同一 IP 不重复查询，启动槽位时也沿用。
 - 订阅中的节点评估后 24 小时内添加为落地（含作为槽位的出口），沿用评估结果；未指定 `--tz` 时采用探测到的时区。
 - 探测到出口后用同一探测地址再测两次。先后得到不同地址时，提示“出口地址不固定”，网页上标为“地址不固定”：这类节点每次连接可能换一个出口地址，无法保证槽内账号的出口 IP 一致，不适合作为槽位的出口。
@@ -241,7 +242,7 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | --- | --- |
 | `init` / `doctor` / `version` | 初始化数据目录 / 检查运行环境 / 显示版本 |
 | `sub add\|list\|nodes\|note\|show\|set\|enable\|disable\|test\|auto-test\|report\|refresh\|rm` | 订阅：远程订阅地址，或本地的订阅内容与分享链接；`show` 输出地址或内容，`set` 修改来源与自动刷新，`enable` / `disable` 启用或停用，`auto-test` 设置定期测试，`report` 评估节点的出口 |
-| `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估，无需先启动槽位；`test` 经落地测试已添加的中转 |
+| `node add\|list\|note\|set\|resolve\|report\|test\|rm` | 代理节点（中转 / 落地）；`set` [修改节点](#修改节点)，`report` 重新查询落地出口的第三方评估并检查 hCaptcha，无需先启动槽位；`test` 经落地测试已添加的中转 |
 | `gateway add\|list\|note\|set-transit\|unset-transit\|up\|down\|rm` | 网关；`set-transit` 加上或更换中转，`unset-transit` 去掉中转 |
 | `slot add\|list\|note\|set\|up\|stop\|hold\|release\|rm\|exec\|enter\|mounts\|mount\|unmount\|sessions\|check` | 槽位；`set` 修改已有槽位的配置，`mount` / `unmount` 增删挂载的目录，`sessions` 列出槽内的 Claude Code 会话，`check` [槽内自检](#槽内自检) |
 | `enter` / `claude` / `tmux` | 进入槽位 / 直接启动 Claude Code / [宿主 tmux 桥接](tmux-bridge.md)：开关与权限（`--on --mode`）、桥接记录（`--log`） |
@@ -250,7 +251,8 @@ cc-cluster slot add research --sub "air:节点名" && cc-cluster slot up researc
 | `up` / `service install\|uninstall\|status` | 宿主重启后恢复此前已就绪的槽位 / 开机自动运行（systemd 用户服务） |
 | `render <网关>` | 预览网关的核心配置（默认隐藏凭据） |
 | `notify add\|list\|test\|rm\|rounds` | [通知渠道](notify.md)：出口变更、槽位无法连接、后台会话等待确认等情况发生时发送通知 |
-| `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估 |
+| `browser [on\|off\|start\|stop\|clear]` | [槽位浏览器](browser.md)：开启或关闭，启动、停止槽位的浏览器，清除其数据；画面在网页界面中查看 |
+| `exit-report [on\|off]` | 启动槽位时是否查询出口 IP 的第三方评估并检查 hCaptcha |
 | `auto-check [on\|off]` | 槽位接线后是否自动运行[槽内自检](#槽内自检) |
 | `images [--gateway-image 镜像] [--worker-image 镜像]` | 查看或更换网关镜像与默认的 worker 镜像；运行中的容器重建后生效 |
 | `images prune [--yes]` | 删除不再使用的旧版本镜像 |
