@@ -4,6 +4,36 @@
 
 One section per release, newest first. Versions follow `vMAJOR.MINOR.PATCH`; pre-releases look like `v0.1.0-alpha.1` or `v1.0.0-rc.1`.
 
+## v0.0.14
+
+VLESS + REALITY 的分享链接可开启 X25519MLKEM768，用于连接 Xray v26.9.9 及以上的服务端；网关的 Mihomo 升级至 v1.19.36。
+
+- **REALITY 与 X25519MLKEM768**：Xray v26.9.9 及以上的 REALITY 服务端拒绝不携带 X25519MLKEM768 的客户端，而 Mihomo 默认不发送该算法。在 `vless://` 链接的 `#` 之前加上 `&support-x25519mlkem768=true` 即可开启。旧版服务端可能与该算法不兼容，因此默认不开启。
+- **VLESS 加密**：分享链接中 `mlkem768x25519plus` 格式的 `encryption` 参数此前被忽略，现写入节点配置。
+- **Mihomo**：由 v1.19.33 升级至 v1.19.36。`firefox` 与 `safari` 指纹改为较新的浏览器版本，与 `chrome` 同样携带 X25519MLKEM768；`ios`、`edge` 等指纹仍不携带。
+- **宿主 tmux 桥接**：worker 镜像中的 tmux-mcp 更新至 1.0.0。其新增的 `cancel-command`（中断命令）在“执行前确认”下需要询问，并写入桥接记录；`inspect-pane`（查看窗格）归入查看类，只读权限下可用。
+- **安装脚本**：以 `CC_CLUSTER_DATA` 指定数据目录时，更新镜像的提示与安装完成后的“后续步骤”中，命令均带上 `--data-dir`。
+
+升级：
+
+1. 执行 `cc-cluster update`。此后使用 `chrome` 指纹的节点即可开启 X25519MLKEM768，不需要更新镜像。已添加的节点不会自动开启，请在订阅中修改链接，或重新添加节点。已开启宿主 tmux 桥接的槽位显示“配置待应用”，重建 worker 后生效。
+2. 本版本修改了网关镜像，worker 镜像随之重新构建。需要使用 `firefox`、`safari` 指纹或新版 tmux-mcp 时，在槽位空闲时执行 `cc-cluster update --images`，然后将各网关停止后重新启动，并重建各槽位的 worker：命令行为 `cc-cluster gateway down <网关> --force`、`cc-cluster gateway up <网关>`、`cc-cluster slot up <槽位> --recreate`，网页中为网关的停止与启动、槽位的“重建 worker 并接线”。槽位的 HOME（含已安装的 Claude Code）与身份保留。之后可执行 `cc-cluster images prune` 删除旧版本的镜像。
+
+---
+
+VLESS + REALITY share links can turn on X25519MLKEM768 to connect to servers running Xray v26.9.9 or later, and the gateway's Mihomo is upgraded to v1.19.36.
+
+- **REALITY and X25519MLKEM768**: REALITY servers on Xray v26.9.9 or later reject clients that do not offer X25519MLKEM768, and Mihomo does not send it by default. Add `&support-x25519mlkem768=true` before the `#` of a `vless://` link to turn it on. It is off by default because older servers may be incompatible with it.
+- **VLESS encryption**: the `encryption` parameter of share links in the `mlkem768x25519plus` format was ignored and is now written to the node configuration.
+- **Mihomo**: upgraded from v1.19.33 to v1.19.36. The `firefox` and `safari` fingerprints move to newer browser versions and, like `chrome`, now offer X25519MLKEM768; `ios`, `edge` and the other fingerprints still do not.
+- **Host tmux bridge**: tmux-mcp in the worker image is updated to 1.0.0. Its new `cancel-command` tool (interrupt a command) asks first under 执行前确认 (confirm before running) and is written to the bridge log; `inspect-pane` (view a pane) counts as a viewing tool and is available with the read-only permission.
+- **Install script**: when the data directory is given by `CC_CLUSTER_DATA`, the commands in the image update hint and in the next steps after installation include `--data-dir`.
+
+To upgrade:
+
+1. Run `cc-cluster update`. Nodes with the `chrome` fingerprint can then turn on X25519MLKEM768 without an image update. It is not turned on for existing nodes; edit the link in the subscription, or add the node again. Slots with the host tmux bridge enabled show 配置待应用 (configuration pending) until their worker is recreated.
+2. This release changes the gateway image, and the worker image is rebuilt with it. To use the `firefox` or `safari` fingerprint or the new tmux-mcp, run `cc-cluster update --images` while the slots are idle, then stop and start each gateway and recreate each slot's worker: `cc-cluster gateway down <gateway> --force`, `cc-cluster gateway up <gateway>` and `cc-cluster slot up <slot> --recreate` on the command line, or stop and start the gateway and use 重建 worker 并接线 (recreate worker and connect) for the slot in the web UI. Slot HOMEs (including installed Claude Code) and identities are kept. Then run `cc-cluster images prune` to delete the old images.
+
 ## v0.0.13
 
 Claude Code 的后台会话在等待确认或结束时发送通知，并可在网页中停止与移除；网页终端中的程序在网页界面重启后继续运行，网页终端可上传文件、在输出中搜索；槽位接线后自动自检；网页中可导出设置、批量启动与停止槽位、以已有槽位为模板新建，并显示开机自动运行的状态与 worker 的资源占用。
